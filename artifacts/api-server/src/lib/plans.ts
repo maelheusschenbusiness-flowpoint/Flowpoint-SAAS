@@ -490,8 +490,10 @@ export const COMING_SOON_ADDONS = new Set<string>([
   "aiWorkflows",
 
   // ── Routes exist but not commercially released ─────────────────────────────
-  // crmIntegration: crm.ts routes are complete but addon not yet sold.
-  // Route exists and works, blocked by this set (POST /api/addons/crmIntegration/activate → 503).
+  // HubSpot (OAuth, synchronisation manuelle des contacts, webhooks signes) est
+  // implemente et teste contre une fausse API, mais JAMAIS certifie contre un vrai
+  // HubSpot ; les autres CRM repondent 501. Reste non achetable tant que la
+  // certification fournisseur (docs/CRM-INTEGRATIONS.md) n'est pas faite.
   "crmIntegration",
 
   // ssoEnterprise: sso.ts line 82 TODO, SAML_ROADMAP_PROVIDERS → 501.
