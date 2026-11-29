@@ -13,6 +13,14 @@ export default defineConfig({
     // Run only files that are self-contained (pure functions / no live DB required)
     include: [
       "src/routes/billing-verify-plan-guard.test.ts",
+      // AI GBP Posting : tables, publication reelle (jamais simulee), isolation, generation.
+      "src/services/gbp-posting-tables-db.test.ts",
+      "src/routes/gbp-posts.test.ts",
+      "src/routes/gbp-posts-org-isolation.test.ts",
+      "src/routes/gbp-posts-lifecycle-postgres.test.ts",
+      "src/services/gbp-posting-generation.test.ts",
+      "src/services/gbp-posting-publish.test.ts",
+      "src/services/gbp-publish-honesty.test.ts",
       "src/tests/stripe-webhook-addon-checkout-guard.test.ts",
       // Conversion B — fp_lid attribution
       "src/tests/conversion-b-fp-lid.test.ts",
@@ -71,9 +79,12 @@ export default defineConfig({
       "src/lib/plans.test.ts",
       // Catalogue d'add-ons : test bloquant contre addon-catalog.reference.json
       "src/lib/addon-catalog-reference.test.ts",
+      // Droits acquis : keywordDomination Ultra conserve pour les organisations anterieures a la matrice
+      "src/lib/addon-grandfathering.test.ts",
       // Lot 1 add-ons : garde prix LIVE (add-on invisible et non achetable sans variable de prix)
       "src/lib/addon-price-gate.test.ts",
       "src/lib/addon-test-price-overrides.test.ts",
+      "src/lib/addon-market-intelligence-test-price.test.ts",
       // gsc_keyword_data creee hors du bloc v3 (absente de la production)
       "src/services/gsc-keyword-data-schema-db.test.ts",
       // Local Domination Maps : local_opportunities / local_visibility_scores (absentes)
@@ -94,6 +105,16 @@ export default defineConfig({
       "src/services/conversion-observations.test.ts",
       "src/services/cro-service.test.ts",
       "src/services/revenue-leak-attribution.test.ts",
+      // CRM Integrations : OAuth HubSpot chiffre, synchronisation, webhooks, tables CRM
+      "src/services/crm-tables-db.test.ts",
+      "src/services/crm/crm-hubspot.test.ts",
+      "src/services/crm-service.test.ts",
+      "src/routes/crm-readiness.test.ts",
+      // Market Intelligence : ai_market_reports (absente) + generation de rapport
+      "src/services/market-intel-tables-db.test.ts",
+      "src/services/market-intel-service.test.ts",
+      "src/services/market-intel-window.test.ts",
+      "src/routes/market-intelligence-routes.test.ts",
       // [lot1:organicCampaignTracker]
       "src/routes/organic-campaign-tracker.test.ts",
       "src/services/organic-campaign-tracker.test.ts",
@@ -123,6 +144,8 @@ export default defineConfig({
       "src/routes/addon-activate-quantity.test.ts",
       "src/routes/gsc-site-ownership.test.ts",
       "src/services/gsc-sync-ownership.test.ts",
+      // AI Forecasting — stored forecast summary (growth sign, stale rows; PR #496)
+      "src/services/forecasting-service.test.ts",
       "src/services/ga4-property-discovery.test.ts",
       "src/routes/chat-notifications.test.ts",
       "src/routes/team-chat-reliability.test.ts",
@@ -227,6 +250,8 @@ export default defineConfig({
       // Livraison Stripe : signature reelle, cinq familles d'evenements, rejeu,
       // separation live/test et exemption des webhooks du compteur global
       "src/tests/stripe-webhook-delivery.test.ts",
+      // Prevision : requete d historique GSC (colonne date TEXT) et jour ISO.
+      "src/services/forecasting-generate-sql.test.ts",
     ],
     environment: "node",
     globals:     false,

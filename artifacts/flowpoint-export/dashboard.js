@@ -10199,6 +10199,11 @@ function renderBilling() {
       // ── Storage ──
       { key:'retention90d', cat:'Storage',    name:'Rétention 90 jours',  icon:'🗄️', color:'#ef4444', active:!!(me.addons?.retention90d), tag:'Pro inclus',      roi:'3 mois d\'historique',    desc:'Conservez 90 jours d\'historique pour tous vos audits, monitors, et rapports.', features:['90 jours d\'historique audits','Historique monitors et alertes','Export CSV de toutes les données','Comparaisons temporelles dans le dashboard','Aucune perte de données garantie'] },
       { key:'retention365d', cat:'Storage',    name:'Rétention 365 jours', icon:'🗄️', color:'#ef4444', active:!!(me.addons?.retention365d), tag:'Ultra inclus',    roi:'1 an d\'historique complet',    desc:'365 jours d\'historique. Analyses long-terme et tendances annuelles.', features:['1 an d\'historique complet','Analyses de tendances annuelles','Rapport d\'évolution YoY automatique','Export illimité CSV / JSON','Archivage automatique certifié'] },
+      // ── Packs de capacité (validés #524, vendables) : carte Billing alignée sur le catalogue backend ──
+      { key:'auditsPack200', cat:'SEO', name:'Pack audits +200', icon:'🔍', color:'#2563EB', active:!!(me.addons?.auditsPack200), tag:'Capacité', roi:'+200 audits mensuels', desc:'Ajoutez 200 audits par mois. Cumulable : chaque pack ajoute sa capacité.', features:['+200 audits mensuels par pack','Cumulable (jusqu\'à 20 packs)','Activation immédiate','Annulable à tout moment'] },
+      { key:'auditsPack1000', cat:'SEO', name:'Pack audits +1 000', icon:'🔍', color:'#2563EB', active:!!(me.addons?.auditsPack1000), tag:'Capacité', roi:'+1 000 audits mensuels', desc:'Ajoutez 1 000 audits par mois pour les gros portefeuilles. Cumulable.', features:['+1 000 audits mensuels par pack','Cumulable (jusqu\'à 20 packs)','Activation immédiate','Annulable à tout moment'] },
+      { key:'pdfPack200', cat:'Reporting', name:'Pack PDF +200', icon:'📄', color:'#eab308', active:!!(me.addons?.pdfPack200), tag:'Capacité', roi:'+200 exports PDF', desc:'Ajoutez 200 exports PDF par mois. Cumulable.', features:['+200 exports PDF par pack','Cumulable (jusqu\'à 20 packs)','Activation immédiate','Annulable à tout moment'] },
+      { key:'exportsPack1000', cat:'Reporting', name:'Pack exports +1 000', icon:'📤', color:'#eab308', active:!!(me.addons?.exportsPack1000), tag:'Capacité', roi:'+1 000 exports', desc:'Ajoutez 1 000 exports par mois. Cumulable.', features:['+1 000 exports par pack','Cumulable (jusqu\'à 20 packs)','Activation immédiate','Annulable à tout moment'] },
       // ── API ──
       { key:'advancedWebhooks', cat:'API',        name:'Webhooks Avancés', icon:'🔔', color:'#14b8a6', active:!!(me.addons?.advancedWebhooks), tag:'Pro inclus',      roi:'Alertes temps réel',    desc:'Webhooks personnalisables pour Slack, Discord, et systèmes tiers. Templates inclus.', features:['Webhooks illimités vers n\'importe quel endpoint','Templates Slack, Discord, Teams','Retry automatique en cas d\'échec','Logs de delivery en temps réel','Signatures HMAC pour la sécurité'] },
       { key:'zapierIntegration', cat:'API',        name:'Zapier/Make Integration', icon:'⚙️', color:'#14b8a6', active:!!(me.addons?.zapierIntegration), tag:'No-code',         roi:'1000+ intégrations',    desc:'Connectez FlowPoint à 1000+ applications. CRM, Slack, Notion, HubSpot, et plus.', features:['1000+ apps disponibles (Zapier + Make)','Triggers sur audits, alertes, rapports','Actions : créer tâche, envoyer email, notifier','Templates de zaps prêts à l\'emploi','Support no-code dédié'] },
@@ -10206,7 +10211,6 @@ function renderBilling() {
       // ── Enterprise ──
       { key:'customDomain', cat:'Ultra', name:'Custom Domain',  icon:'🌐', color:'#6366f1', active:me.addons?.customDomain, tag:'Ultra inclus', roi:'portal.votreagence.fr', desc:'Portail client sur votre propre domaine. SSL via votre hébergeur/proxy (Cloudflare, Caddy, Nginx).', features:['Sous-domaine personnalisé (portal.votreagence.fr)','Vérification DNS TXT incluse','Page de connexion aux couleurs de votre agence','URL partageable pour vos clients','SSL via Cloudflare, Caddy ou Let\'s Encrypt (configuration manuelle)'] },
       { key:'ssoEnterprise', cat:'Ultra', name:'SSO SAML', icon:'🔑', color:'#6366f1', active:!!(me.addons?.ssoEnterprise), tag:'Enterprise',     roi:'SAML 2.0 / OIDC', desc:'Single Sign-On enterprise. Compatible SAML 2.0, OIDC, Azure AD, et Okta.', features:['SSO SAML 2.0 et OIDC natif','Compatible Azure AD, Okta, Google Workspace','Provisioning/déprovisioning automatique (SCIM)','Logs de connexion centralisés','Support dédié configuration SSO'] },
-      { key:'aiWorkspaceLaunch', cat:'Ultra', name:'AI Workspace Launch', icon:'🤖', color:'#6366f1', active:!!(me.addons?.aiWorkspaceLaunch), tag:'IA Setup',        roi:'Workspace auto en 2 min',    desc:'L\'IA configure automatiquement votre workspace FlowPoint : dashboards, KPIs, alertes, missions et stratégie business.', features:['Configuration complète workspace en 2 min','KPIs et alertes adaptés à votre secteur','Missions et stratégie SEO pré-configurées','Dashboards personnalisés par votre métier','Accompagnement IA en continu'], wizardFn:'openAIWorkspaceLaunch' },
     ];
 
     // ── Money and bundling are injected from the server catalogue; this file
@@ -10228,6 +10232,7 @@ function renderBilling() {
       a.oneTime        = d ? !!d.oneTime : false;
       a.price          = d ? _fpEurMinor(d.priceMinor) + (d.oneTime ? '' : '/mois') : '—';
       a.includedFrom   = (_fpCat && _fpCat.includedFromByKey[a.key]) || null;
+      a.allowedPlans   = d && Array.isArray(d.allowedPlans) ? d.allowedPlans : null;
       // availability from server catalog — 'coming_soon' | 'beta' | 'available' | 'live'
       // Fallback 'live' applies only when catalog hasn't loaded yet (d===null).
       a.availability   = (d && (d.status || d.availability)) || 'live';
@@ -10249,12 +10254,12 @@ function renderBilling() {
     const planLevel = currentPlan === 'ultra' ? 2 : currentPlan === 'pro' ? 1 : 0;
     const isIncluded = a => {
       if (a.includedFrom === 'standard') return true;
-      // retention90d is superseded by retention365d on Ultra — hide it to avoid confusion
-      if (a.key === 'retention90d' && planLevel >= 2) return false;
       if (a.includedFrom === 'pro'   && planLevel >= 1) return true;
       if (a.includedFrom === 'ultra' && planLevel >= 2) return true;
       return false;
     };
+    // Plan non autorisé à l'achat (catalogue serveur : allowedPlans) : jamais de bouton « Activer ».
+    const isPlanBlocked = a => !!currentPlan && Array.isArray(a.allowedPlans) && !a.allowedPlans.includes(currentPlan);
 
     // Name -> canonical catalogue key, derived from the array above so the
     // mapping can never drift from it.
@@ -10500,10 +10505,12 @@ function renderBilling() {
                     // Quantity/cumulative add-on already active → qty selector + "Ajouter" + "Désactiver"
                     ? `<div style="display:flex;align-items:center;gap:8px"><div style="display:flex;align-items:center;gap:4px" title="Packs supplémentaires"><button onclick="window._fpAddonQtyStep('${a.key}',-1)" style="width:26px;height:26px;border:1px solid var(--fp-border);background:transparent;border-radius:6px;cursor:pointer;font-size:14px;font-weight:700;color:var(--fp-text)">−</button><input id="fp-addon-qty-${a.key}" type="number" value="1" min="1" max="20" readonly style="width:38px;text-align:center;border:1px solid var(--fp-border);border-radius:6px;padding:3px 4px;font-size:13px;background:transparent;color:var(--fp-text)"><button onclick="window._fpAddonQtyStep('${a.key}',1)" style="width:26px;height:26px;border:1px solid var(--fp-border);background:transparent;border-radius:6px;cursor:pointer;font-size:14px;font-weight:700;color:var(--fp-text)">+</button></div><button class="fp-btn fp-btn-primary" style="background:${accentColor};border-color:${accentColor}" onclick="window.fpActivateAddon&&window.fpActivateAddon(${idx})">Ajouter — ${escHtml(a.price)}</button><button class="fp-btn fp-btn-ghost fp-btn-sm" style="color:#ef4444;border-color:rgba(239,68,68,0.3)" data-addon-name="${escHtml(a.name)}" onclick="closeFloatPanel&&closeFloatPanel();window.fpDeactivateAddonByName(this.dataset.addonName)">${fpT('Désactiver')}</button></div>`
                     : `<button class="fp-btn fp-btn-ghost fp-btn-sm" style="color:#ef4444;border-color:rgba(239,68,68,0.3)" data-addon-name="${escHtml(a.name)}" onclick="closeFloatPanel&&closeFloatPanel();window.fpDeactivateAddonByName(this.dataset.addonName)">${fpT('Désactiver')}</button>`)
-                : a.wizardFn
-                  ? `<button class="fp-btn fp-btn-primary" onclick="window.${a.wizardFn}?.();closeFloatPanel&&closeFloatPanel()">🚀 Lancer →</button>`
-                  : a.availability === 'coming_soon'
-                    ? `<button class="fp-btn fp-btn-ghost" disabled style="opacity:0.6;cursor:not-allowed">⏳ Bientôt disponible</button>`
+                : a.availability === 'coming_soon'
+                  ? `<button class="fp-btn fp-btn-ghost" disabled style="opacity:0.6;cursor:not-allowed">⏳ Bientôt disponible</button>`
+                  : isPlanBlocked(a)
+                    ? `<button class="fp-btn fp-btn-ghost" disabled style="opacity:0.6;cursor:not-allowed">${fpT('Non disponible avec votre forfait')}</button>`
+                  : a.wizardFn
+                    ? `<button class="fp-btn fp-btn-primary" onclick="window.${a.wizardFn}?.();closeFloatPanel&&closeFloatPanel()">🚀 Lancer →</button>`
                   : `${_FP_QTY_ADDON_KEYS[a.key] ? `
                     <div style="display:flex;align-items:center;gap:10px">
                       <div style="display:flex;align-items:center;gap:4px" title="Nombre de packs">
@@ -10558,13 +10565,16 @@ function renderBilling() {
         return `<div class="fp-addon-grid" style="display:grid;grid-template-columns:repeat(4,1fr);gap:12px">
         ${_visibleAddons.map((a, _i) => {
           const _rc = ['#f59e0b','#2563EB','#22c55e','#ef4444'][Math.floor(_i / 4) % 4];
+          // Index dans la liste COMPLETE : le panneau de détail et l'activation lisent _fpAllAddons[idx],
+          // jamais l'index de la liste filtrée (sinon une carte ouvrirait/achèterait un autre add-on).
+          const _gi = allAddons.indexOf(a);
           const inc = isIncluded(a);
           const cardAccent = _rc;
           const _addonDark = document.documentElement.getAttribute('data-theme') !== 'light';
           const borderColor = (inc || a.active) ? cardAccent + '88' : _addonDark ? cardAccent + '33' : cardAccent + '44';
           const bgColor     = _addonDark ? 'rgba(8,13,27,0.92)' : cardAccent + '08';
           return `
-          <div onclick="window.fpShowAddonDetail(${_i})" style="border-radius:14px;border:1px solid ${borderColor};background:${bgColor};padding:16px;position:relative;overflow:hidden;cursor:pointer;transition:transform 0.15s,box-shadow 0.15s;display:flex;flex-direction:column" onmouseenter="this.style.transform='translateY(-2px)';this.style.boxShadow='0 8px 24px rgba(0,0,0,0.18)'" onmouseleave="this.style.transform='';this.style.boxShadow=''">
+          <div onclick="window.fpShowAddonDetail(${_gi})" style="border-radius:14px;border:1px solid ${borderColor};background:${bgColor};padding:16px;position:relative;overflow:hidden;cursor:pointer;transition:transform 0.15s,box-shadow 0.15s;display:flex;flex-direction:column" onmouseenter="this.style.transform='translateY(-2px)';this.style.boxShadow='0 8px 24px rgba(0,0,0,0.18)'" onmouseleave="this.style.transform='';this.style.boxShadow=''">
             ${(inc || a.active) ? `<div style="position:absolute;top:0;right:0;width:3px;height:100%;background:linear-gradient(to bottom,${cardAccent},${cardAccent}44)"></div>` : ''}
             <div style="display:flex;align-items:flex-start;gap:10px;margin-bottom:10px">
               <div style="font-size:20px;flex-shrink:0">${a.icon}</div>
@@ -10588,13 +10598,15 @@ function renderBilling() {
                 : a.active
                   ? (_FP_QTY_ADDON_KEYS[a.key]
                       // Quantity/cumulative add-on already active → offer "Ajouter +1" AND "Désactiver"
-                      ? `<div style="display:flex;gap:4px;align-items:center"><button class="fp-btn fp-btn-primary fp-btn-sm" style="font-size:10px;background:${cardAccent};border-color:${cardAccent}" onclick="window.fpShowAddonDetail(${_i})">${fpT('Ajouter +1')}</button><button class="fp-btn fp-btn-ghost fp-btn-sm" style="font-size:10px;border-color:rgba(239,68,68,0.3);color:#ef4444" data-addon-name="${escHtml(a.name)}" onclick="window.fpDeactivateAddonByName(this.dataset.addonName)">${fpT('Désactiver')}</button></div>`
+                      ? `<div style="display:flex;gap:4px;align-items:center"><button class="fp-btn fp-btn-primary fp-btn-sm" style="font-size:10px;background:${cardAccent};border-color:${cardAccent}" onclick="window.fpShowAddonDetail(${_gi})">${fpT('Ajouter +1')}</button><button class="fp-btn fp-btn-ghost fp-btn-sm" style="font-size:10px;border-color:rgba(239,68,68,0.3);color:#ef4444" data-addon-name="${escHtml(a.name)}" onclick="window.fpDeactivateAddonByName(this.dataset.addonName)">${fpT('Désactiver')}</button></div>`
                       : `<button class="fp-btn fp-btn-ghost fp-btn-sm" style="font-size:10px;border-color:rgba(239,68,68,0.3);color:#ef4444" data-addon-name="${escHtml(a.name)}" onclick="window.fpDeactivateAddonByName(this.dataset.addonName)">${fpT('Désactiver')}</button>`)
-                  : a.wizardFn
-                    ? `<button class="fp-btn fp-btn-primary fp-btn-sm" style="font-size:10px;background:${cardAccent};border-color:${cardAccent}" onclick="window.${a.wizardFn}?.()">🚀 Lancer →</button>`
-                    : a.availability === 'coming_soon'
-                      ? `<button class="fp-btn fp-btn-ghost fp-btn-sm" disabled style="font-size:10px;opacity:0.55;cursor:not-allowed">⏳ Bientôt</button>`
-                      : `<button class="fp-btn fp-btn-primary fp-btn-sm" style="font-size:10px;background:${cardAccent};border-color:${cardAccent}" onclick="window.fpShowAddonDetail(${_i})">${fpT('Activer →')}</button>`
+                  : a.availability === 'coming_soon'
+                    ? `<button class="fp-btn fp-btn-ghost fp-btn-sm" disabled style="font-size:10px;opacity:0.55;cursor:not-allowed">⏳ Bientôt</button>`
+                    : isPlanBlocked(a)
+                      ? `<button class="fp-btn fp-btn-ghost fp-btn-sm" disabled style="font-size:10px;opacity:0.55;cursor:not-allowed">${fpT('Non disponible avec votre forfait')}</button>`
+                      : a.wizardFn
+                        ? `<button class="fp-btn fp-btn-primary fp-btn-sm" style="font-size:10px;background:${cardAccent};border-color:${cardAccent}" onclick="window.${a.wizardFn}?.()">🚀 Lancer →</button>`
+                        : `<button class="fp-btn fp-btn-primary fp-btn-sm" style="font-size:10px;background:${cardAccent};border-color:${cardAccent}" onclick="window.fpShowAddonDetail(${_gi})">${fpT('Activer →')}</button>`
               }
             </div>
           </div>`;
@@ -19766,6 +19778,16 @@ function bindGlobalEvents() {
   };
   // ── FP_I18N_EN_EXTRA — auto-generated sweep of previously untranslated FR strings (task: 100% dashboard translation) ──
   var FP_I18N_EN_EXTRA = {
+    "Cette intégration CRM n’est pas encore disponible.": "This CRM integration is not available yet.",
+    "La liste des CRM disponibles est momentanément indisponible.": "The list of available CRMs is temporarily unavailable.",
+    "Indisponible pour le moment": "Unavailable for now",
+    "Données GA4 requises": "GA4 data required",
+    "Données de revenu requises": "Revenue data required",
+    "Conv. prévue": "Forecast conv.",
+    "Revenue prévu": "Forecast revenue",
+    "30 jours · GA4": "30 days · GA4",
+    "90 jours · GA4": "90 days · GA4",
+    "Revenu": "Revenue",
     "&#128508; Domination territoriale — 2 zones dominées · 3 à conquérir": "&#128508; Territorial domination — 2 areas dominated · 3 to conquer",
     "&#8593; +1 ce mois · Score 74/100": "&#8593; +1 this month · Score 74/100",
     "' : 'Sur la base d'une estimation par défaut de": "' : 'Based on a default estimate of",
@@ -21338,7 +21360,7 @@ function bindGlobalEvents() {
     "🔄 Réessayer": "🔄 Retry",
     "Retirer": "Quitar",
     "Voir tous": "Ver todos",
-    "Indisponible": "No disponible",
+    "Indisponible": "Unavailable",
     "Score indisponible": "Puntuación no disponible",
     "Indisponible — relancez une analyse": "No disponible — vuelva a ejecutar un análisis",
     "Points à vérifier": "Puntos a verificar",
@@ -21643,6 +21665,16 @@ function bindGlobalEvents() {
   var FP_I18N = {
     en: FP_I18N_EN,
     es: {
+    "Cette intégration CRM n’est pas encore disponible.": "Esta integración de CRM aún no está disponible.",
+    "La liste des CRM disponibles est momentanément indisponible.": "La lista de CRM disponibles no está disponible temporalmente.",
+    "Indisponible pour le moment": "No disponible por ahora",
+    "Données GA4 requises": "Se requieren datos de GA4",
+    "Données de revenu requises": "Se requieren datos de ingresos",
+    "Conv. prévue": "Conv. prevista",
+    "Revenue prévu": "Ingresos previstos",
+    "30 jours · GA4": "30 días · GA4",
+    "90 jours · GA4": "90 días · GA4",
+    "Revenu": "Ingresos",
     "Sites critiques à corriger": "Sitios críticos a corregir",
     "Certains sites ont un score SEO inférieur à 50/100. Corrigez en priorité les balises manquantes et la vitesse mobile.": "Algunos sitios tienen una puntuación SEO inferior a 50/100. Corrige primero las etiquetas faltantes y la velocidad móvil.",
     "À prioriser": "A priorizar",
@@ -21798,7 +21830,7 @@ function bindGlobalEvents() {
     "Analyser sentiment": "Analizar sentimiento",
     "Retirer": "Verwijderen",
     "Voir tous": "Alles bekijken",
-    "Indisponible": "Niet beschikbaar",
+    "Indisponible": "No disponible",
     "Score indisponible": "Score niet beschikbaar",
     "Indisponible — relancez une analyse": "Niet beschikbaar — voer een nieuwe analyse uit",
     "Points à vérifier": "Te controleren punten",
@@ -24735,6 +24767,16 @@ function bindGlobalEvents() {
     "Écartée": "Descartada",
     },
     de: {
+    "Cette intégration CRM n’est pas encore disponible.": "Diese CRM-Integration ist noch nicht verfügbar.",
+    "La liste des CRM disponibles est momentanément indisponible.": "Die Liste der verfügbaren CRMs ist vorübergehend nicht verfügbar.",
+    "Indisponible pour le moment": "Derzeit nicht verfügbar",
+    "Données GA4 requises": "GA4-Daten erforderlich",
+    "Données de revenu requises": "Umsatzdaten erforderlich",
+    "Conv. prévue": "Prognost. Konv.",
+    "Revenue prévu": "Prognost. Umsatz",
+    "30 jours · GA4": "30 Tage · GA4",
+    "90 jours · GA4": "90 Tage · GA4",
+    "Revenu": "Umsatz",
     "Sites critiques à corriger": "Kritische Websites zu beheben",
     "Certains sites ont un score SEO inférieur à 50/100. Corrigez en priorité les balises manquantes et la vitesse mobile.": "Einige Websites haben einen SEO-Score unter 50/100. Beheben Sie zuerst fehlende Tags und die mobile Geschwindigkeit.",
     "À prioriser": "Zu priorisieren",
@@ -27800,6 +27842,16 @@ function bindGlobalEvents() {
     "Écartée": "Verworfen",
     },
     it: {
+    "Cette intégration CRM n’est pas encore disponible.": "Questa integrazione CRM non è ancora disponibile.",
+    "La liste des CRM disponibles est momentanément indisponible.": "L’elenco dei CRM disponibili è temporaneamente non disponibile.",
+    "Indisponible pour le moment": "Al momento non disponibile",
+    "Données GA4 requises": "Dati GA4 necessari",
+    "Données de revenu requises": "Dati sui ricavi necessari",
+    "Conv. prévue": "Conv. prevista",
+    "Revenue prévu": "Ricavi previsti",
+    "30 jours · GA4": "30 giorni · GA4",
+    "90 jours · GA4": "90 giorni · GA4",
+    "Revenu": "Ricavi",
     "Sites critiques à corriger": "Siti critici da correggere",
     "Certains sites ont un score SEO inférieur à 50/100. Corrigez en priorité les balises manquantes et la vitesse mobile.": "Alcuni siti hanno un punteggio SEO inferiore a 50/100. Correggi prima i tag mancanti e la velocità mobile.",
     "À prioriser": "Da prioritizzare",
@@ -30884,6 +30936,16 @@ function bindGlobalEvents() {
     "Écartée": "Scartata",
     },
     pt: {
+    "Cette intégration CRM n’est pas encore disponible.": "Esta integração de CRM ainda não está disponível.",
+    "La liste des CRM disponibles est momentanément indisponible.": "A lista de CRMs disponíveis está temporariamente indisponível.",
+    "Indisponible pour le moment": "Indisponível por enquanto",
+    "Données GA4 requises": "Dados do GA4 necessários",
+    "Données de revenu requises": "Dados de receita necessários",
+    "Conv. prévue": "Conv. prevista",
+    "Revenue prévu": "Receita prevista",
+    "30 jours · GA4": "30 dias · GA4",
+    "90 jours · GA4": "90 dias · GA4",
+    "Revenu": "Receita",
     "Sites critiques à corriger": "Sites críticos a corrigir",
     "Certains sites ont un score SEO inférieur à 50/100. Corrigez en priorité les balises manquantes et la vitesse mobile.": "Alguns sites têm uma pontuação SEO inferior a 50/100. Corrija primeiro as tags em falta e a velocidade móvel.",
     "À prioriser": "A priorizar",
@@ -33949,6 +34011,16 @@ function bindGlobalEvents() {
     "Écartée": "Descartada",
     },
     nl: {
+    "Cette intégration CRM n’est pas encore disponible.": "Deze CRM-integratie is nog niet beschikbaar.",
+    "La liste des CRM disponibles est momentanément indisponible.": "De lijst met beschikbare CRM’s is tijdelijk niet beschikbaar.",
+    "Indisponible pour le moment": "Momenteel niet beschikbaar",
+    "Données GA4 requises": "GA4-gegevens vereist",
+    "Données de revenu requises": "Omzetgegevens vereist",
+    "Conv. prévue": "Verwachte conv.",
+    "Revenue prévu": "Verwachte omzet",
+    "30 jours · GA4": "30 dagen · GA4",
+    "90 jours · GA4": "90 dagen · GA4",
+    "Revenu": "Omzet",
     "Sites critiques à corriger": "Kritieke sites om te herstellen",
     "Certains sites ont un score SEO inférieur à 50/100. Corrigez en priorité les balises manquantes et la vitesse mobile.": "Sommige sites hebben een SEO-score onder 50/100. Herstel eerst ontbrekende tags en mobiele snelheid.",
     "À prioriser": "Te prioriteren",
@@ -37014,6 +37086,16 @@ function bindGlobalEvents() {
     "Écartée": "Afgewezen",
     },
     pl: {
+    "Cette intégration CRM n’est pas encore disponible.": "Ta integracja CRM nie jest jeszcze dostępna.",
+    "La liste des CRM disponibles est momentanément indisponible.": "Lista dostępnych systemów CRM jest tymczasowo niedostępna.",
+    "Indisponible pour le moment": "Chwilowo niedostępne",
+    "Données GA4 requises": "Wymagane dane GA4",
+    "Données de revenu requises": "Wymagane dane o przychodach",
+    "Conv. prévue": "Prognoz. konw.",
+    "Revenue prévu": "Prognoz. przychód",
+    "30 jours · GA4": "30 dni · GA4",
+    "90 jours · GA4": "90 dni · GA4",
+    "Revenu": "Przychód",
     "Sites critiques à corriger": "Krytyczne witryny do naprawy",
     "Certains sites ont un score SEO inférieur à 50/100. Corrigez en priorité les balises manquantes et la vitesse mobile.": "Niektóre witryny mają wynik SEO poniżej 50/100. Najpierw popraw brakujące tagi i szybkość mobilną.",
     "À prioriser": "Do priorytetyzacji",
@@ -40079,6 +40161,16 @@ function bindGlobalEvents() {
     "Écartée": "Odrzucona",
     },
     sv: {
+    "Cette intégration CRM n’est pas encore disponible.": "Den här CRM-integrationen är inte tillgänglig ännu.",
+    "La liste des CRM disponibles est momentanément indisponible.": "Listan över tillgängliga CRM är tillfälligt otillgänglig.",
+    "Indisponible pour le moment": "Inte tillgänglig just nu",
+    "Données GA4 requises": "GA4-data krävs",
+    "Données de revenu requises": "Intäktsdata krävs",
+    "Conv. prévue": "Prognos. konv.",
+    "Revenue prévu": "Prognos. intäkter",
+    "30 jours · GA4": "30 dagar · GA4",
+    "90 jours · GA4": "90 dagar · GA4",
+    "Revenu": "Intäkter",
     "Sites critiques à corriger": "Kritiska webbplatser att åtgärda",
     "Certains sites ont un score SEO inférieur à 50/100. Corrigez en priorité les balises manquantes et la vitesse mobile.": "Vissa webbplatser har ett SEO-betyg under 50/100. Åtgärda saknade taggar och mobil hastighet först.",
     "À prioriser": "Att prioritera",
@@ -43144,6 +43236,16 @@ function bindGlobalEvents() {
     "Écartée": "Avfärdad",
     },
     ro: {
+    "Cette intégration CRM n’est pas encore disponible.": "Această integrare CRM nu este încă disponibilă.",
+    "La liste des CRM disponibles est momentanément indisponible.": "Lista CRM-urilor disponibile este temporar indisponibilă.",
+    "Indisponible pour le moment": "Indisponibil momentan",
+    "Données GA4 requises": "Sunt necesare date GA4",
+    "Données de revenu requises": "Sunt necesare date privind veniturile",
+    "Conv. prévue": "Conv. estimată",
+    "Revenue prévu": "Venit estimat",
+    "30 jours · GA4": "30 de zile · GA4",
+    "90 jours · GA4": "90 de zile · GA4",
+    "Revenu": "Venit",
     "Sites critiques à corriger": "Site-uri critice de corectat",
     "Certains sites ont un score SEO inférieur à 50/100. Corrigez en priorité les balises manquantes et la vitesse mobile.": "Unele site-uri au un scor SEO sub 50/100. Corectați mai întâi etichetele lipsă și viteza pe mobil.",
     "À prioriser": "De prioritizat",
@@ -46209,6 +46311,16 @@ function bindGlobalEvents() {
     "Écartée": "Respinsă",
     },
     cs: {
+    "Cette intégration CRM n’est pas encore disponible.": "Tato integrace CRM zatím není k dispozici.",
+    "La liste des CRM disponibles est momentanément indisponible.": "Seznam dostupných CRM je dočasně nedostupný.",
+    "Indisponible pour le moment": "Momentálně nedostupné",
+    "Données GA4 requises": "Jsou vyžadována data GA4",
+    "Données de revenu requises": "Jsou vyžadována data o příjmech",
+    "Conv. prévue": "Předp. konv.",
+    "Revenue prévu": "Předp. příjmy",
+    "30 jours · GA4": "30 dní · GA4",
+    "90 jours · GA4": "90 dní · GA4",
+    "Revenu": "Příjmy",
     "Sites critiques à corriger": "Kritické weby k opravě",
     "Certains sites ont un score SEO inférieur à 50/100. Corrigez en priorité les balises manquantes et la vitesse mobile.": "Některé weby mají SEO skóre pod 50/100. Nejprve opravte chybějící tagy a mobilní rychlost.",
     "À prioriser": "K prioritizaci",
@@ -60815,13 +60927,21 @@ function renderDataExplorer() {
     const _hasForecast = !!(_fcData?.available && _realistic.length);
     const fMonths = _hasForecast ? _realistic.filter((_, i) => i % Math.max(1, Math.floor(_realistic.length / 6)) === 0).slice(0, 6).map(p => new Date(p.date).toLocaleDateString(getLocale(),{month:'short'})) : [];
     const fTraffic = _hasForecast ? _realistic.filter((_, i) => i % Math.max(1, Math.floor(_realistic.length / 6)) === 0).slice(0, 6).map(p => Math.round(Number(p.predictedTraffic ?? p.predictedValue ?? 0))) : [];
-    const fConv = [];
-    const fRev = [];
+    // Conversions / revenu : mesures GA4 uniquement. Le serveur renvoie null + flag false sans GA4 : on affiche « Indisponible », jamais 0.
+    const _convOk = _fcData?.conversionsAvailable === true && _fcData?.summary?.expectedConversionsIn30d != null;
+    const _revOk  = _fcData?.revenueAvailable === true && _fcData?.summary?.expectedRevenueIn90d != null;
+    const _fcUnavail = fpT('Indisponible');
+    const _scenarioMetric = function(name, key, ok) {
+      if (!ok) return _fcUnavail;
+      const rows = _points.filter(p => p.scenario === name).slice(0, key === 'predictedRevenue' ? 90 : 30);
+      if (!rows.length || rows.some(p => p[key] == null)) return _fcUnavail;
+      return rows.reduce((sum, p) => sum + Number(p[key]), 0).toLocaleString(getLocale());
+    };
     const maxF = fTraffic.length ? Math.max(...fTraffic, 1) : 1;
     const scenarios = _hasForecast ? [
-      { name: 'Scénario prudent', traffic: _scenarioValue('pessimistic').toLocaleString(getLocale()) + ' clics', conv: '—', rev: '—', color: '#64748b', desc: 'Projection GSC basse' },
-      { name: 'Scénario réaliste', traffic: _scenarioValue('realistic').toLocaleString(getLocale()) + ' clics', conv: '—', rev: '—', color: '#2563EB', desc: 'Tendance GSC observée' },
-      { name: 'Scénario ambitieux', traffic: _scenarioValue('optimistic').toLocaleString(getLocale()) + ' clics', conv: '—', rev: '—', color: '#22c55e', desc: 'Projection GSC haute' },
+      { name: 'Scénario prudent', traffic: _scenarioValue('pessimistic').toLocaleString(getLocale()) + ' clics', conv: _scenarioMetric('pessimistic','predictedConversions',_convOk), rev: _scenarioMetric('pessimistic','predictedRevenue',_revOk), color: '#64748b', desc: 'Projection GSC basse' },
+      { name: 'Scénario réaliste', traffic: _scenarioValue('realistic').toLocaleString(getLocale()) + ' clics', conv: _scenarioMetric('realistic','predictedConversions',_convOk), rev: _scenarioMetric('realistic','predictedRevenue',_revOk), color: '#2563EB', desc: 'Tendance GSC observée' },
+      { name: 'Scénario ambitieux', traffic: _scenarioValue('optimistic').toLocaleString(getLocale()) + ' clics', conv: _scenarioMetric('optimistic','predictedConversions',_convOk), rev: _scenarioMetric('optimistic','predictedRevenue',_revOk), color: '#22c55e', desc: 'Projection GSC haute' },
     ] : [];
     return `
       ${isUltra && _hasForecast
@@ -60837,8 +60957,8 @@ function renderDataExplorer() {
 
       <div class="fp-stat-row fp-mb-20">
         ${statCard('Trafic projeté', _hasForecast ? _scenarioValue('realistic').toLocaleString(getLocale()) : '—', _hasForecast ? '90 jours · source GSC' : 'Données insuffisantes', 'neutral')}
-        ${statCard('Conversion', '—', 'Données GA4 requises', 'neutral')}
-        ${statCard('Revenu', '—', 'Données de revenu requises', 'neutral')}
+        ${statCard('Conversion', _convOk ? Number(_fcData.summary.expectedConversionsIn30d).toLocaleString(getLocale()) : _fcUnavail, _convOk ? '30 jours · GA4' : 'Données GA4 requises', 'neutral')}
+        ${statCard('Revenu', _revOk ? Number(_fcData.summary.expectedRevenueIn90d).toLocaleString(getLocale()) + ' €' : _fcUnavail, _revOk ? '90 jours · GA4' : 'Données de revenu requises', 'neutral')}
         ${statCard('Confiance', _hasForecast ? (_fcData.summary?.confidenceScore ?? '—') + '%' : '—', _hasForecast ? 'historique GSC' : 'Données insuffisantes', 'neutral')}
       </div>
 
@@ -60863,12 +60983,10 @@ function renderDataExplorer() {
           `).join('')}
         </div>
         <div style="display:flex;gap:12px;padding:10px;background:rgba(37,99,235,0.06);border-radius:8px">
-          ${[{label:'Conv. prévue',vals:fConv,unit:'%'},{label:'Revenue prévu',vals:fRev,unit:'€'}].map(f => `
+          ${[{label:'Conv. prévue',ok:_convOk,val:_convOk?Number(_fcData.summary.expectedConversionsIn30d).toLocaleString(getLocale()):''},{label:'Revenue prévu',ok:_revOk,val:_revOk?Number(_fcData.summary.expectedRevenueIn90d).toLocaleString(getLocale())+' €':''}].map(f => `
             <div style="flex:1">
               <div style="font-size:10px;color:var(--fp-text-faint);margin-bottom:4px">${f.label}</div>
-              <div style="display:flex;gap:4px">
-                ${f.vals.map((v, i) => `<div style="flex:1;text-align:center;font-size:9px;color:${i===f.vals.length-1?'#22c55e':'var(--fp-text-faint)'};font-weight:${i===f.vals.length-1?700:400}">${v}${f.unit}</div>`).join('')}
-              </div>
+              <div data-fc-metric="${f.ok ? 'value' : 'unavailable'}" style="font-size:11px;font-weight:700;color:${f.ok?'#22c55e':'var(--fp-text-faint)'}">${f.ok ? f.val : _fcUnavail}</div>
             </div>
           `).join('')}
         </div>
@@ -71510,25 +71628,46 @@ window.fpTrackUsage = async function(kind) {
 window.FP_CRM_API = {
   async load() {
     try {
-      const [status, logs] = await Promise.allSettled([
+      // Retour du fournisseur apres l'autorisation OAuth (resultat uniquement, jamais de secret dans l'URL).
+      try {
+        const q = new URLSearchParams(window.location.search);
+        if (q.has('crm_connected') || q.has('crm_error')) {
+          const ok = q.has('crm_connected');
+          q.delete('crm_connected'); q.delete('crm_error'); q.delete('crm_provider');
+          const rest = q.toString();
+          window.history.replaceState(null, '', window.location.pathname + (rest ? '?' + rest : '') + window.location.hash);
+          setTimeout(() => { if (typeof showToast === 'function') showToast(ok ? 'success' : 'error', fpT(ok ? 'CRM connecté !' : 'La connexion au CRM a échoué ou a été refusée.')); }, 500);
+        }
+      } catch (_) { /* affichage seulement */ }
+      const [status, logs, providers] = await Promise.allSettled([
         apiFetch('/api/crm/status').catch(()=>null),
         apiFetch('/api/crm/logs?limit=20').catch(()=>null),
+        apiFetch('/api/crm/providers').catch(()=>null),
       ]);
       window.FP_DATA = window.FP_DATA || {};
       window.FP_DATA.crm = {
         status: status.status==='fulfilled' ? status.value : {},
         logs:   logs.status==='fulfilled' ? (logs.value?.logs||[]) : [],
+        // Source de verite : GET /api/crm/providers (champ `implemented`). null = liste indisponible => tout est desactive.
+        providers: providers.status==='fulfilled' && Array.isArray(providers.value?.providers) ? providers.value.providers : null,
         loadedAt: Date.now(),
       };
     } catch(e) { console.warn('[FP_CRM_API]', e); }
   },
+  // Un fournisseur est connectable/synchronisable uniquement si le serveur le declare `implemented`.
+  isImplemented(provider) {
+    const list = window.FP_DATA?.crm?.providers;
+    return Array.isArray(list) && list.some((p) => p && p.id === provider && p.implemented === true);
+  },
   async connect(provider, data) {
+    if (!this.isImplemented(provider)) throw new Error('CRM_PROVIDER_NOT_IMPLEMENTED');
     return await apiFetch(`/api/crm/connect/${provider}`, { method:'POST', body: JSON.stringify(data) });
   },
   async disconnect(provider) {
     return await apiFetch(`/api/crm/disconnect/${provider}`, { method:'POST', body: JSON.stringify({}) });
   },
   async sync(provider, entityType) {
+    if (!this.isImplemented(provider)) throw new Error('CRM_PROVIDER_NOT_IMPLEMENTED');
     return await apiFetch('/api/crm/sync', { method:'POST', body: JSON.stringify({ provider, entityType }) });
   },
 };
@@ -71645,7 +71784,9 @@ function renderCRM() {
     { id:'close',      name:'Close CRM',   icon:'🔑', color:'#7b68ee', desc:'CRM conçu pour les équipes sales. Calling intégré.' },
   ];
 
-  const syncEntities = ['contacts','leads','deals','companies'];
+  // Le serveur ne synchronise que les contacts (autres entites => refus).
+  const syncEntities = ['contacts'];
+  const crmImpl = (id) => window.FP_CRM_API?.isImplemented(id) === true;
 
   return `
     <div class="fp-section-header">
@@ -71702,7 +71843,9 @@ function renderCRM() {
                   <button class="fp-btn fp-btn-ghost fp-btn-sm" style="font-size:10px;color:var(--fp-danger)" onclick="window.FP_CRM_API?.disconnect('${p.id}').then(()=>{window.FP_CRM_API.load();render(STATE.currentSection)})">✕</button>
                 </div>
               ` : `
-                <button class="fp-btn fp-btn-primary fp-btn-sm" style="width:100%;font-size:11px" onclick="window._connectCrm('${p.id}','${p.name}','${p.icon}')">+ Connecter</button>
+                ${crmImpl(p.id)
+                  ? `<button class="fp-btn fp-btn-primary fp-btn-sm" style="width:100%;font-size:11px" onclick="window._connectCrm('${p.id}','${p.name}','${p.icon}')">+ Connecter</button>`
+                  : `<button class="fp-btn fp-btn-ghost fp-btn-sm" data-crm-soon="${p.id}" disabled aria-disabled="true" style="width:100%;font-size:11px;opacity:0.6;cursor:not-allowed" title="${escHtml(fpT(crmData.providers ? 'Cette intégration CRM n’est pas encore disponible.' : 'La liste des CRM disponibles est momentanément indisponible.'))}">${escHtml(fpT(crmData.providers ? 'Bientôt disponible' : 'Indisponible pour le moment'))}</button>`}
               `}
             </div>
           `;
@@ -71783,16 +71926,8 @@ function renderCRM() {
       <div class="fp-card" style="width:440px;max-width:92vw;padding:24px">
         <div id="fp-crm-modal-title" style="font-size:16px;font-weight:700;margin-bottom:16px">Connecter un CRM</div>
         <div style="display:flex;flex-direction:column;gap:12px">
-          <div>
-            <label style="font-size:11px;color:var(--fp-text-muted);display:block;margin-bottom:4px">Access Token OAuth</label>
-            <input id="crm-token" class="fp-input" placeholder="eyJ..." type="password"/>
-          </div>
-          <div>
-            <label style="font-size:11px;color:var(--fp-text-muted);display:block;margin-bottom:4px">Portal ID (optionnel)</label>
-            <input id="crm-portal" class="fp-input" placeholder="12345678"/>
-          </div>
-          <div style="font-size:10px;color:var(--fp-text-faint);padding:8px;background:rgba(37,99,235,0.06);border-radius:8px;border:1px solid rgba(37,99,235,0.15)">
-            ℹ️ En production, le flux OAuth redirige vers votre CRM pour autorisation sécurisée.
+          <div style="font-size:12px;color:var(--fp-text-muted);line-height:1.5">
+            ${fpT('Vous allez être redirigé vers votre CRM pour autoriser Flowpoint en lecture seule. Aucun jeton n’est à copier : il est échangé et chiffré côté serveur.')}
           </div>
         </div>
         <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px">
@@ -71805,28 +71940,22 @@ function renderCRM() {
     window._crmTab = window._crmTab || 'overview';
     window._currentCrmProvider = null;
     window._connectCrm = function(id, name, icon) {
+      if (!window.FP_CRM_API || !window.FP_CRM_API.isImplemented(id)) return; // jamais d'appel vers un CRM non implemente (501)
       window._currentCrmProvider = id;
       document.getElementById('fp-crm-modal-title').textContent = icon + ' Connecter ' + name;
       document.getElementById('fp-crm-modal').style.display = 'flex';
     };
     window._submitCrmConnect = async function() {
-      const token = document.getElementById('crm-token').value.trim();
-      const portal = document.getElementById('crm-portal').value.trim();
-      if (!token) { showToast('error', fpT('Access token requis')); return; }
-      showToast('info', fpT('Connexion en cours…'));
+      showToast('info', fpT('Redirection vers le CRM…'));
       try {
-        const r = await window.FP_CRM_API.connect(window._currentCrmProvider, { accessToken: token, portalId: portal || undefined });
-        if (r?.ok) {
-          document.getElementById('fp-crm-modal').style.display = 'none';
-          showToast('success', fpT('CRM connecté !'));
-          await window.FP_CRM_API.load();
-          render(STATE.currentSection);
-        } else {
-          const msg = r?.error || 'Erreur de connexion';
-          if (msg.includes('Limite')) showToast('error', fpT('Limite du plan atteinte. Passez à un plan supérieur.'));
-          else showToast('error', msg);
-        }
-      } catch(e) { showToast('error', String(e)); }
+        const r = await window.FP_CRM_API.connect(window._currentCrmProvider, {});
+        if (r?.ok && typeof r.url === 'string' && /^https:\/\//.test(r.url)) { window.location.assign(r.url); return; }
+        showToast('error', r?.error || fpT('Connexion impossible pour le moment.'));
+      } catch(e) {
+        const msg = String(e?.message || e);
+        if (/limite|limit/i.test(msg)) showToast('error', fpT('Limite du plan atteinte. Passez à un plan supérieur.'));
+        else showToast('error', fpT('Connexion impossible pour le moment.'));
+      }
     };
     </script>
   `;
