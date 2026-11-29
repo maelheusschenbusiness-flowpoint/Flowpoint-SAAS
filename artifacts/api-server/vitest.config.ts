@@ -76,6 +76,7 @@ export default defineConfig({
       // Lot 1 add-ons : garde prix LIVE (add-on invisible et non achetable sans variable de prix)
       "src/lib/addon-price-gate.test.ts",
       "src/lib/addon-test-price-overrides.test.ts",
+      "src/lib/addon-market-intelligence-test-price.test.ts",
       // gsc_keyword_data creee hors du bloc v3 (absente de la production)
       "src/services/gsc-keyword-data-schema-db.test.ts",
       // Local Domination Maps : local_opportunities / local_visibility_scores (absentes)
@@ -213,6 +214,8 @@ export default defineConfig({
       // Livraison Stripe : signature reelle, cinq familles d'evenements, rejeu,
       // separation live/test et exemption des webhooks du compteur global
       "src/tests/stripe-webhook-delivery.test.ts",
+      // Prevision : requete d historique GSC (colonne date TEXT) et jour ISO.
+      "src/services/forecasting-generate-sql.test.ts",
     ],
     environment: "node",
     globals:     false,
