@@ -19598,6 +19598,9 @@ function bindGlobalEvents() {
   };
   // ── FP_I18N_EN_EXTRA — auto-generated sweep of previously untranslated FR strings (task: 100% dashboard translation) ──
   var FP_I18N_EN_EXTRA = {
+    "Cette intégration CRM n’est pas encore disponible.": "This CRM integration is not available yet.",
+    "La liste des CRM disponibles est momentanément indisponible.": "The list of available CRMs is temporarily unavailable.",
+    "Indisponible pour le moment": "Unavailable for now",
     "Données GA4 requises": "GA4 data required",
     "Données de revenu requises": "Revenue data required",
     "Conv. prévue": "Forecast conv.",
@@ -21482,6 +21485,9 @@ function bindGlobalEvents() {
   var FP_I18N = {
     en: FP_I18N_EN,
     es: {
+    "Cette intégration CRM n’est pas encore disponible.": "Esta integración de CRM aún no está disponible.",
+    "La liste des CRM disponibles est momentanément indisponible.": "La lista de CRM disponibles no está disponible temporalmente.",
+    "Indisponible pour le moment": "No disponible por ahora",
     "Données GA4 requises": "Se requieren datos de GA4",
     "Données de revenu requises": "Se requieren datos de ingresos",
     "Conv. prévue": "Conv. prevista",
@@ -24450,6 +24456,9 @@ function bindGlobalEvents() {
     "Agressive": "Agresiva",
     },
     de: {
+    "Cette intégration CRM n’est pas encore disponible.": "Diese CRM-Integration ist noch nicht verfügbar.",
+    "La liste des CRM disponibles est momentanément indisponible.": "Die Liste der verfügbaren CRMs ist vorübergehend nicht verfügbar.",
+    "Indisponible pour le moment": "Derzeit nicht verfügbar",
     "Données GA4 requises": "GA4-Daten erforderlich",
     "Données de revenu requises": "Umsatzdaten erforderlich",
     "Conv. prévue": "Prognost. Konv.",
@@ -27391,6 +27400,9 @@ function bindGlobalEvents() {
     "Agressive": "Aggressiv",
     },
     it: {
+    "Cette intégration CRM n’est pas encore disponible.": "Questa integrazione CRM non è ancora disponibile.",
+    "La liste des CRM disponibles est momentanément indisponible.": "L’elenco dei CRM disponibili è temporaneamente non disponibile.",
+    "Indisponible pour le moment": "Al momento non disponibile",
     "Données GA4 requises": "Dati GA4 necessari",
     "Données de revenu requises": "Dati sui ricavi necessari",
     "Conv. prévue": "Conv. prevista",
@@ -30351,6 +30363,9 @@ function bindGlobalEvents() {
     "Agressive": "Aggressiva",
     },
     pt: {
+    "Cette intégration CRM n’est pas encore disponible.": "Esta integração de CRM ainda não está disponível.",
+    "La liste des CRM disponibles est momentanément indisponible.": "A lista de CRMs disponíveis está temporariamente indisponível.",
+    "Indisponible pour le moment": "Indisponível por enquanto",
     "Données GA4 requises": "Dados do GA4 necessários",
     "Données de revenu requises": "Dados de receita necessários",
     "Conv. prévue": "Conv. prevista",
@@ -33292,6 +33307,9 @@ function bindGlobalEvents() {
     "Agressive": "Agressiva",
     },
     nl: {
+    "Cette intégration CRM n’est pas encore disponible.": "Deze CRM-integratie is nog niet beschikbaar.",
+    "La liste des CRM disponibles est momentanément indisponible.": "De lijst met beschikbare CRM’s is tijdelijk niet beschikbaar.",
+    "Indisponible pour le moment": "Momenteel niet beschikbaar",
     "Données GA4 requises": "GA4-gegevens vereist",
     "Données de revenu requises": "Omzetgegevens vereist",
     "Conv. prévue": "Verwachte conv.",
@@ -36233,6 +36251,9 @@ function bindGlobalEvents() {
     "Agressive": "Agressief",
     },
     pl: {
+    "Cette intégration CRM n’est pas encore disponible.": "Ta integracja CRM nie jest jeszcze dostępna.",
+    "La liste des CRM disponibles est momentanément indisponible.": "Lista dostępnych systemów CRM jest tymczasowo niedostępna.",
+    "Indisponible pour le moment": "Chwilowo niedostępne",
     "Données GA4 requises": "Wymagane dane GA4",
     "Données de revenu requises": "Wymagane dane o przychodach",
     "Conv. prévue": "Prognoz. konw.",
@@ -39174,6 +39195,9 @@ function bindGlobalEvents() {
     "Agressive": "Agresywny",
     },
     sv: {
+    "Cette intégration CRM n’est pas encore disponible.": "Den här CRM-integrationen är inte tillgänglig ännu.",
+    "La liste des CRM disponibles est momentanément indisponible.": "Listan över tillgängliga CRM är tillfälligt otillgänglig.",
+    "Indisponible pour le moment": "Inte tillgänglig just nu",
     "Données GA4 requises": "GA4-data krävs",
     "Données de revenu requises": "Intäktsdata krävs",
     "Conv. prévue": "Prognos. konv.",
@@ -42115,6 +42139,9 @@ function bindGlobalEvents() {
     "Agressive": "Aggressiv",
     },
     ro: {
+    "Cette intégration CRM n’est pas encore disponible.": "Această integrare CRM nu este încă disponibilă.",
+    "La liste des CRM disponibles est momentanément indisponible.": "Lista CRM-urilor disponibile este temporar indisponibilă.",
+    "Indisponible pour le moment": "Indisponibil momentan",
     "Données GA4 requises": "Sunt necesare date GA4",
     "Données de revenu requises": "Sunt necesare date privind veniturile",
     "Conv. prévue": "Conv. estimată",
@@ -45056,6 +45083,9 @@ function bindGlobalEvents() {
     "Agressive": "Agresiv",
     },
     cs: {
+    "Cette intégration CRM n’est pas encore disponible.": "Tato integrace CRM zatím není k dispozici.",
+    "La liste des CRM disponibles est momentanément indisponible.": "Seznam dostupných CRM je dočasně nedostupný.",
+    "Indisponible pour le moment": "Momentálně nedostupné",
     "Données GA4 requises": "Jsou vyžadována data GA4",
     "Données de revenu requises": "Jsou vyžadována data o příjmech",
     "Conv. prévue": "Předp. konv.",
@@ -70023,25 +70053,46 @@ window.fpTrackUsage = async function(kind) {
 window.FP_CRM_API = {
   async load() {
     try {
-      const [status, logs] = await Promise.allSettled([
+      // Retour du fournisseur apres l'autorisation OAuth (resultat uniquement, jamais de secret dans l'URL).
+      try {
+        const q = new URLSearchParams(window.location.search);
+        if (q.has('crm_connected') || q.has('crm_error')) {
+          const ok = q.has('crm_connected');
+          q.delete('crm_connected'); q.delete('crm_error'); q.delete('crm_provider');
+          const rest = q.toString();
+          window.history.replaceState(null, '', window.location.pathname + (rest ? '?' + rest : '') + window.location.hash);
+          setTimeout(() => { if (typeof showToast === 'function') showToast(ok ? 'success' : 'error', fpT(ok ? 'CRM connecté !' : 'La connexion au CRM a échoué ou a été refusée.')); }, 500);
+        }
+      } catch (_) { /* affichage seulement */ }
+      const [status, logs, providers] = await Promise.allSettled([
         apiFetch('/api/crm/status').catch(()=>null),
         apiFetch('/api/crm/logs?limit=20').catch(()=>null),
+        apiFetch('/api/crm/providers').catch(()=>null),
       ]);
       window.FP_DATA = window.FP_DATA || {};
       window.FP_DATA.crm = {
         status: status.status==='fulfilled' ? status.value : {},
         logs:   logs.status==='fulfilled' ? (logs.value?.logs||[]) : [],
+        // Source de verite : GET /api/crm/providers (champ `implemented`). null = liste indisponible => tout est desactive.
+        providers: providers.status==='fulfilled' && Array.isArray(providers.value?.providers) ? providers.value.providers : null,
         loadedAt: Date.now(),
       };
     } catch(e) { console.warn('[FP_CRM_API]', e); }
   },
+  // Un fournisseur est connectable/synchronisable uniquement si le serveur le declare `implemented`.
+  isImplemented(provider) {
+    const list = window.FP_DATA?.crm?.providers;
+    return Array.isArray(list) && list.some((p) => p && p.id === provider && p.implemented === true);
+  },
   async connect(provider, data) {
+    if (!this.isImplemented(provider)) throw new Error('CRM_PROVIDER_NOT_IMPLEMENTED');
     return await apiFetch(`/api/crm/connect/${provider}`, { method:'POST', body: JSON.stringify(data) });
   },
   async disconnect(provider) {
     return await apiFetch(`/api/crm/disconnect/${provider}`, { method:'POST', body: JSON.stringify({}) });
   },
   async sync(provider, entityType) {
+    if (!this.isImplemented(provider)) throw new Error('CRM_PROVIDER_NOT_IMPLEMENTED');
     return await apiFetch('/api/crm/sync', { method:'POST', body: JSON.stringify({ provider, entityType }) });
   },
 };
@@ -70158,7 +70209,9 @@ function renderCRM() {
     { id:'close',      name:'Close CRM',   icon:'🔑', color:'#7b68ee', desc:'CRM conçu pour les équipes sales. Calling intégré.' },
   ];
 
-  const syncEntities = ['contacts','leads','deals','companies'];
+  // Le serveur ne synchronise que les contacts (autres entites => refus).
+  const syncEntities = ['contacts'];
+  const crmImpl = (id) => window.FP_CRM_API?.isImplemented(id) === true;
 
   return `
     <div class="fp-section-header">
@@ -70215,7 +70268,9 @@ function renderCRM() {
                   <button class="fp-btn fp-btn-ghost fp-btn-sm" style="font-size:10px;color:var(--fp-danger)" onclick="window.FP_CRM_API?.disconnect('${p.id}').then(()=>{window.FP_CRM_API.load();render(STATE.currentSection)})">✕</button>
                 </div>
               ` : `
-                <button class="fp-btn fp-btn-primary fp-btn-sm" style="width:100%;font-size:11px" onclick="window._connectCrm('${p.id}','${p.name}','${p.icon}')">+ Connecter</button>
+                ${crmImpl(p.id)
+                  ? `<button class="fp-btn fp-btn-primary fp-btn-sm" style="width:100%;font-size:11px" onclick="window._connectCrm('${p.id}','${p.name}','${p.icon}')">+ Connecter</button>`
+                  : `<button class="fp-btn fp-btn-ghost fp-btn-sm" data-crm-soon="${p.id}" disabled aria-disabled="true" style="width:100%;font-size:11px;opacity:0.6;cursor:not-allowed" title="${escHtml(fpT(crmData.providers ? 'Cette intégration CRM n’est pas encore disponible.' : 'La liste des CRM disponibles est momentanément indisponible.'))}">${escHtml(fpT(crmData.providers ? 'Bientôt disponible' : 'Indisponible pour le moment'))}</button>`}
               `}
             </div>
           `;
@@ -70296,16 +70351,8 @@ function renderCRM() {
       <div class="fp-card" style="width:440px;max-width:92vw;padding:24px">
         <div id="fp-crm-modal-title" style="font-size:16px;font-weight:700;margin-bottom:16px">Connecter un CRM</div>
         <div style="display:flex;flex-direction:column;gap:12px">
-          <div>
-            <label style="font-size:11px;color:var(--fp-text-muted);display:block;margin-bottom:4px">Access Token OAuth</label>
-            <input id="crm-token" class="fp-input" placeholder="eyJ..." type="password"/>
-          </div>
-          <div>
-            <label style="font-size:11px;color:var(--fp-text-muted);display:block;margin-bottom:4px">Portal ID (optionnel)</label>
-            <input id="crm-portal" class="fp-input" placeholder="12345678"/>
-          </div>
-          <div style="font-size:10px;color:var(--fp-text-faint);padding:8px;background:rgba(37,99,235,0.06);border-radius:8px;border:1px solid rgba(37,99,235,0.15)">
-            ℹ️ En production, le flux OAuth redirige vers votre CRM pour autorisation sécurisée.
+          <div style="font-size:12px;color:var(--fp-text-muted);line-height:1.5">
+            ${fpT('Vous allez être redirigé vers votre CRM pour autoriser Flowpoint en lecture seule. Aucun jeton n’est à copier : il est échangé et chiffré côté serveur.')}
           </div>
         </div>
         <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px">
@@ -70318,28 +70365,22 @@ function renderCRM() {
     window._crmTab = window._crmTab || 'overview';
     window._currentCrmProvider = null;
     window._connectCrm = function(id, name, icon) {
+      if (!window.FP_CRM_API || !window.FP_CRM_API.isImplemented(id)) return; // jamais d'appel vers un CRM non implemente (501)
       window._currentCrmProvider = id;
       document.getElementById('fp-crm-modal-title').textContent = icon + ' Connecter ' + name;
       document.getElementById('fp-crm-modal').style.display = 'flex';
     };
     window._submitCrmConnect = async function() {
-      const token = document.getElementById('crm-token').value.trim();
-      const portal = document.getElementById('crm-portal').value.trim();
-      if (!token) { showToast('error', fpT('Access token requis')); return; }
-      showToast('info', fpT('Connexion en cours…'));
+      showToast('info', fpT('Redirection vers le CRM…'));
       try {
-        const r = await window.FP_CRM_API.connect(window._currentCrmProvider, { accessToken: token, portalId: portal || undefined });
-        if (r?.ok) {
-          document.getElementById('fp-crm-modal').style.display = 'none';
-          showToast('success', fpT('CRM connecté !'));
-          await window.FP_CRM_API.load();
-          render(STATE.currentSection);
-        } else {
-          const msg = r?.error || 'Erreur de connexion';
-          if (msg.includes('Limite')) showToast('error', fpT('Limite du plan atteinte. Passez à un plan supérieur.'));
-          else showToast('error', msg);
-        }
-      } catch(e) { showToast('error', String(e)); }
+        const r = await window.FP_CRM_API.connect(window._currentCrmProvider, {});
+        if (r?.ok && typeof r.url === 'string' && /^https:\/\//.test(r.url)) { window.location.assign(r.url); return; }
+        showToast('error', r?.error || fpT('Connexion impossible pour le moment.'));
+      } catch(e) {
+        const msg = String(e?.message || e);
+        if (/limite|limit/i.test(msg)) showToast('error', fpT('Limite du plan atteinte. Passez à un plan supérieur.'));
+        else showToast('error', fpT('Connexion impossible pour le moment.'));
+      }
     };
     </script>
   `;

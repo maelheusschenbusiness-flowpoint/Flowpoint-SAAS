@@ -89,6 +89,11 @@ export default defineConfig({
       "src/services/gsc-keyword-data-schema-db.test.ts",
       // Local Domination Maps : local_opportunities / local_visibility_scores (absentes)
       "src/services/local-maps-tables-db.test.ts",
+      // CRM Integrations : OAuth HubSpot chiffre, synchronisation, webhooks, tables CRM
+      "src/services/crm-tables-db.test.ts",
+      "src/services/crm/crm-hubspot.test.ts",
+      "src/services/crm-service.test.ts",
+      "src/routes/crm-readiness.test.ts",
       // Market Intelligence : ai_market_reports (absente) + generation de rapport
       "src/services/market-intel-tables-db.test.ts",
       "src/services/market-intel-service.test.ts",
