@@ -169,22 +169,32 @@ export async function saveTokens(orgId: string, tokens: GoogleTokens): Promise<v
 export async function getValidToken(orgId: string): Promise<string> {
   const client = await pool.connect();
   try {
+    // Les tables Google sont creees a la premiere connexion : tant qu'aucune organisation ne s'est
+    // connectee, elles n'existent pas (42P01). C'est « jamais connecte », pas un echec d'autorisation.
+    const missingTable = (e: unknown) => (e as { code?: string })?.code === "42P01";
     // Primary: google_tokens
     let row: Record<string, unknown> | undefined;
-    const r1 = await client.query(
-      `SELECT access_token, refresh_token, expires_at FROM google_tokens WHERE org_id=$1 LIMIT 1`,
-      [orgId]
-    );
-    if (r1.rows[0]) {
-      row = r1.rows[0] as Record<string, unknown>;
-    } else {
-      // Fallback: google_accounts (pre-migration rows)
-      const r2 = await client.query(
-        `SELECT access_token, refresh_token, token_expiry AS expires_at
-         FROM google_accounts WHERE org_id=$1 LIMIT 1`,
+    try {
+      const r1 = await client.query(
+        `SELECT access_token, refresh_token, expires_at FROM google_tokens WHERE org_id=$1 LIMIT 1`,
         [orgId]
       );
-      if (r2.rows[0]) row = r2.rows[0] as Record<string, unknown>;
+      if (r1.rows[0]) row = r1.rows[0] as Record<string, unknown>;
+    } catch (e) {
+      if (!missingTable(e)) throw e;
+    }
+    if (!row) {
+      // Fallback: google_accounts (pre-migration rows)
+      try {
+        const r2 = await client.query(
+          `SELECT access_token, refresh_token, token_expiry AS expires_at
+           FROM google_accounts WHERE org_id=$1 LIMIT 1`,
+          [orgId]
+        );
+        if (r2.rows[0]) row = r2.rows[0] as Record<string, unknown>;
+      } catch (e) {
+        if (!missingTable(e)) throw e;
+      }
     }
 
     if (!row) throw new Error(`Google not connected for org: ${orgId}`);
@@ -318,10 +328,31 @@ export async function getPerformance(
 export async function publishGBPPost(
   orgId: string,
   locationName: string,
-  post: { summary: string; callToAction?: { actionType: string; url: string } }
-): Promise<{ ok: boolean; error?: string }> {
+  post: {
+    summary: string;
+    topicType?: "STANDARD" | "EVENT" | "OFFER";
+    languageCode?: string;
+    callToAction?: { actionType: string; url?: string };
+    media?: Array<{ mediaFormat: "PHOTO"; sourceUrl: string }>;
+    event?: { title: string; schedule: {
+      startDate: { year: number; month: number; day: number };
+      startTime: { hours: number; minutes: number };
+      endDate: { year: number; month: number; day: number };
+      endTime: { hours: number; minutes: number };
+    }};
+    offer?: { couponCode?: string; redeemOnlineUrl?: string; termsConditions?: string };
+  }
+): Promise<{ ok: boolean; error?: string; postName?: string; code?: string }> {
+  let token: string;
   try {
-    const token = await getValidToken(orgId);
+    token = await getValidToken(orgId);
+  } catch (e: any) {
+    const msg = String(e?.message ?? "");
+    // Jamais connecté / jeton expiré sans refresh : action utilisateur requise (reconnecter Google).
+    if (/not connected|no refresh token/i.test(msg)) return { ok: false, error: msg, code: "GOOGLE_NOT_CONNECTED" };
+    return { ok: false, error: msg, code: "GOOGLE_AUTH_FAILED" };
+  }
+  try {
     const res = await fetch(
       `https://mybusiness.googleapis.com/v4/${locationName}/localPosts`,
       {
@@ -331,10 +362,21 @@ export async function publishGBPPost(
         signal:  AbortSignal.timeout(12_000),
       }
     );
-    if (!res.ok) return { ok: false, error: `GBP API ${res.status}` };
-    return { ok: true };
+    if (!res.ok) {
+      const code = res.status === 401 ? "GOOGLE_AUTH_FAILED"
+        : res.status === 403 ? "GBP_API_FORBIDDEN"
+        : res.status === 429 ? "GBP_API_RATE_LIMITED"
+        : res.status >= 500 ? "GBP_API_UNAVAILABLE"
+        : "GBP_API_REJECTED";
+      return { ok: false, error: `GBP API ${res.status}`, code };
+    }
+    const body = await res.json() as { name?: string };
+    // Succès réel = Google a renvoyé l'identifiant de la ressource créée.
+    if (!body.name) return { ok: false, error: "GBP API: réponse sans identifiant de post", code: "GBP_API_REJECTED" };
+    return { ok: true, postName: body.name };
   } catch (e: any) {
-    return { ok: false, error: e.message };
+    // Réseau / délai dépassé / réponse illisible.
+    return { ok: false, error: e.message, code: "GBP_API_UNAVAILABLE" };
   }
 }
 
