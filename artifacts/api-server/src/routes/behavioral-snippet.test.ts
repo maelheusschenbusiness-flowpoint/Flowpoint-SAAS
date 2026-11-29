@@ -9,9 +9,12 @@ import { runInNewContext } from "node:vm";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ orgDb: vi.fn() }));
-vi.mock("@workspace/db", () => ({
-  db: {}, behaviorSiteTokensTable: {}, behaviorEventsTable: {}, croExperimentsTable: {},
-}));
+vi.mock("@workspace/db", () => {
+  // Ownership guard (site claim) reads via the superuser db: no existing owner here.
+  const chain = { from: () => chain, where: () => chain, limit: async () => [] };
+  return { db: { select: () => chain }, behaviorSiteTokensTable: {}, behaviorEventsTable: {}, croExperimentsTable: {} };
+});
+vi.mock("drizzle-orm", () => ({ eq: () => ({}), and: () => ({}), sql: () => ({}) }));
 vi.mock("../middlewares/planGate.js", () => ({
   requireAddon: () => (_r: unknown, _s: unknown, next: () => void) => next(),
   resolveOrgAddonEntitlement: async () => "granted",
