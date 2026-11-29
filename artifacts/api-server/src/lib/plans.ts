@@ -160,6 +160,8 @@ export const ADDON_PRICE_IDS_TEST: Record<string, string> = Object.fromEntries(
     backlinkIntelligence: process.env["STRIPE_TEST_PRICE_ID_ADDON_BACKLINK"]    ?? "",
     behavioralAI:         process.env["STRIPE_TEST_PRICE_ID_ADDON_BEHAVAI"]     ?? "",
     aiForecasting:        process.env["STRIPE_TEST_PRICE_ID_ADDON_FORECAST"]    ?? "",
+    // Sans cette ligne l'add-on retombait sur l'id LIVE en mode TEST : Stripe le refusait (502 a l'activation).
+    marketIntelligence:   process.env["STRIPE_TEST_PRICE_ID_ADDON_MARKET_INTELLIGENCE"] ?? "",
     enterprisePermissions:process.env["STRIPE_TEST_PRICE_ID_ADDON_ENT"]         ?? "",
     advancedWebhooks:     process.env["STRIPE_TEST_PRICE_ID_ADDON_WEBHOOKS"]    ?? "",
     retention365d:        process.env["STRIPE_TEST_PRICE_ID_ADDON_RET365"]      ?? "",
@@ -167,6 +169,10 @@ export const ADDON_PRICE_IDS_TEST: Record<string, string> = Object.fromEntries(
     customDomain:         process.env["STRIPE_TEST_PRICE_ID_ADDON_CD"]          ?? "",
     extraSeats:           process.env["STRIPE_TEST_PRICE_ID_ADDON_SEATS"]       ?? "",
     gbpSlots10:           process.env["STRIPE_TEST_PRICE_ID_ADDON_GBP10"]       ?? "",
+    // CRM / AI GBP Posting : sans surcharge TEST, le mode TEST retombait sur l'id LIVE code en dur
+    // (« No such price » -> activation 502 stripe_error).
+    aiGbpPosting:         process.env["STRIPE_TEST_PRICE_ID_ADDON_AI_GBP_POSTING"] ?? "",
+    crmIntegration:       process.env["STRIPE_TEST_PRICE_ID_ADDON_CRM_INTEGRATION"] ?? "",
     // Paquets de capacite : sans surcharge TEST, le mode TEST retombait sur l'id LIVE (refus Stripe).
     auditsPack200:        process.env["STRIPE_TEST_PRICE_ID_ADDON_AUDITS200"]    ?? "",
     auditsPack1000:       process.env["STRIPE_TEST_PRICE_ID_ADDON_AUDITS1000"]   ?? "",
@@ -243,7 +249,6 @@ export const ADDON_PRICE_IDS: Record<string, string> = {
   // ── Enterprise ─────────────────────────────────────────────────────────────
   customDomain:         process.env["STRIPE_PRICE_ID_CUSTOM_DOMAIN"]            ?? "price_1T6AZ39eqtbj6iPB93TgRJvI",
   ssoEnterprise:        process.env["STRIPE_PRICE_ID_SSO_ENTERPRISE"]           ?? "price_1TYpSc9eqtbj6iPBm2SuIBkS",
-  aiWorkspaceLaunch:    process.env["STRIPE_PRICE_ID_AI_WORKSPACE_LAUNCH"]      ?? "price_1TYpUj9eqtbj6iPBhXpzUjTH",
 
   // ── Support ────────────────────────────────────────────────────────────────
   prioritySupport:      process.env["STRIPE_PRICE_ID_PRIORITY_SUPPORT"]         ?? "price_1T6AXP9eqtbj6iPBVSbenAbR",
@@ -335,12 +340,19 @@ export const FLAG_ADDONS = new Set([
   "enterprisePermissions",
   "retention90d","retention365d",
   "advancedWebhooks","zapierIntegration","crmIntegration",
-  "customDomain","ssoEnterprise","aiWorkspaceLaunch",
+  "customDomain","ssoEnterprise",
+  // NOTE: "aiWorkspaceLaunch" removed (owner arbitration 24/11/2026) — no entitlement flag
   // NOTE: "prioritySupport" removed — feature not implemented, no commercial exposure
 ]);
 
-/** Legacy keys retained only for historical Stripe/DB reconciliation. */
-export const REMOVED_ADDONS = new Set<string>(["prioritySupport"]);
+/**
+ * Legacy keys retained only for historical Stripe/DB reconciliation.
+ * "aiWorkspaceLaunch" : retire definitivement de l'offre commerciale (arbitrage du
+ * proprietaire, 24/11/2026). La definition reste pour que la cle soit reconnue comme
+ * retiree (activation -> 410, devis -> ADDON_REMOVED) ; aucun prix, aucun plan, aucune
+ * carte, aucune inclusion. Ne PAS la remettre dans COMING_SOON_ADDONS ni dans un plan.
+ */
+export const REMOVED_ADDONS = new Set<string>(["prioritySupport", "aiWorkspaceLaunch"]);
 
 /**
  * COMING_SOON_ADDONS — add-ons visible in the UI (roadmap) but NOT yet
@@ -385,12 +397,6 @@ export const COMING_SOON_ADDONS = new Set<string>([
   // ssoEnterprise: sso.ts line 82 TODO, SAML_ROADMAP_PROVIDERS → 501.
   // Only Google Workspace OIDC works today (plan feature, not this addon).
   "ssoEnterprise",
-
-  // aiWorkspaceLaunch: ai-workspace-launch.ts routes exist (POST + GET /:sessionId)
-  // but NO requireAddon("aiWorkspaceLaunch",...) gate — the addon key is not enforced.
-  // Route uses DEFAULT_ROADMAP / DEFAULT_MISSIONS hardcoded fallbacks as primary content.
-  // Not commercially released.
-  "aiWorkspaceLaunch",
 
   // customDomain: route exists but feature is not commercially available yet for
   // Standard/Pro. Included in Ultra but still "coming soon" functionally.
@@ -556,10 +562,50 @@ export const PLAN_INCLUDED_ADDONS: Record<string, ReadonlySet<string>> = {
     // aiForecasting: BETA + included in Ultra → same "🧪 Beta — Inclus" rendering
     "aiForecasting",
     "enterprisePermissions",
+    // Matrice officielle (billing-addon-included-matrix) : Ultra hérite des six inclusions
+    // Pro (dont retention90d) + quatre propres (customDomain, behavioralAI, aiForecasting,
+    // retention365d) = 10. keywordDomination n'est PAS inclus : achat séparé Pro/Ultra.
+    "retention90d",
     "retention365d",
-    "keywordDomination",
   ]),
 };
+
+/**
+ * Droits historiques préservés (grandfathering).
+ *
+ * Avant l'alignement sur la matrice officielle, Ultra incluait keywordDomination.
+ * Les organisations créées AVANT GRANDFATHER_CUTOFF_ISO conservent ce droit (jamais
+ * retiré à un abonné existant) ; les organisations créées après suivent la matrice.
+ * Source unique : tout consommateur d'inclusion par organisation passe par
+ * getIncludedAddonsForOrg().
+ */
+export const GRANDFATHER_CUTOFF_ISO = "2026-11-25T00:00:00.000Z";
+export const GRANDFATHERED_INCLUDED_ADDONS: Record<string, ReadonlySet<string>> = {
+  ultra: new Set<string>(["keywordDomination"]),
+};
+
+/** Vrai quand l'organisation (date de création) existait avant la bascule de matrice. */
+export function isGrandfatheredOrg(orgCreatedAt: Date | string | null | undefined): boolean {
+  if (!orgCreatedAt) return false;
+  const t = orgCreatedAt instanceof Date ? orgCreatedAt.getTime() : Date.parse(String(orgCreatedAt));
+  return Number.isFinite(t) && t < Date.parse(GRANDFATHER_CUTOFF_ISO);
+}
+
+/**
+ * Add-ons inclus pour une organisation : inclusions du plan + droits historiques
+ * préservés pour les organisations antérieures à la bascule. Sans date de création
+ * (inconnue), seule la matrice courante s'applique.
+ */
+export function getIncludedAddonsForOrg(
+  plan: string,
+  orgCreatedAt?: Date | string | null,
+): ReadonlySet<string> {
+  const planKey = plan.toLowerCase();
+  const base = PLAN_INCLUDED_ADDONS[planKey] ?? new Set<string>();
+  const legacy = GRANDFATHERED_INCLUDED_ADDONS[planKey];
+  if (!legacy || !isGrandfatheredOrg(orgCreatedAt)) return base;
+  return new Set<string>([...base, ...legacy]);
+}
 
 /**
  * PLAN_ALLOWED_ADDONS — which add-ons can be PURCHASED (paid) per plan tier.
@@ -595,7 +641,7 @@ const _PRO_EXCLUSIVE = new Set<string>([
 ]);
 
 const _ULTRA_EXCLUSIVE = new Set<string>([
-  // NOTE: agencyPacks, ssoEnterprise, aiWorkspaceLaunch are COMING_SOON — not purchasable.
+  // NOTE: agencyPacks, ssoEnterprise are COMING_SOON — not purchasable. aiWorkspaceLaunch is REMOVED.
   "retention365d",
 ]);
 
@@ -630,7 +676,14 @@ export function getPlanForPriceId(priceId: string): string | null {
 }
 
 export function getAddonForPriceId(priceId: string): string | null {
+  if (!priceId) return null;
   for (const [addon, id] of Object.entries(ADDON_PRICE_IDS)) {
+    if (id && id === priceId) return addon;
+  }
+  // Mode TEST : addon-stripe-sync facture avec ADDON_PRICE_IDS_TEST (cf. getAddonPriceId).
+  // Sans cette recherche, la reconciliation du webhook (customer.subscription.updated) ne
+  // reconnait aucun item TEST et desactive TOUS les add-ons payants des qu'un 2e item est ajoute.
+  for (const [addon, id] of Object.entries(ADDON_PRICE_IDS_TEST)) {
     if (id && id === priceId) return addon;
   }
   return null;
