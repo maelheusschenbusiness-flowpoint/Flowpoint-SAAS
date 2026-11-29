@@ -160,6 +160,8 @@ export const ADDON_PRICE_IDS_TEST: Record<string, string> = Object.fromEntries(
     backlinkIntelligence: process.env["STRIPE_TEST_PRICE_ID_ADDON_BACKLINK"]    ?? "",
     behavioralAI:         process.env["STRIPE_TEST_PRICE_ID_ADDON_BEHAVAI"]     ?? "",
     aiForecasting:        process.env["STRIPE_TEST_PRICE_ID_ADDON_FORECAST"]    ?? "",
+    // Sans cette ligne l'add-on retombait sur l'id LIVE en mode TEST : Stripe le refusait (502 a l'activation).
+    marketIntelligence:   process.env["STRIPE_TEST_PRICE_ID_ADDON_MARKET_INTELLIGENCE"] ?? "",
     enterprisePermissions:process.env["STRIPE_TEST_PRICE_ID_ADDON_ENT"]         ?? "",
     advancedWebhooks:     process.env["STRIPE_TEST_PRICE_ID_ADDON_WEBHOOKS"]    ?? "",
     retention365d:        process.env["STRIPE_TEST_PRICE_ID_ADDON_RET365"]      ?? "",
@@ -674,7 +676,14 @@ export function getPlanForPriceId(priceId: string): string | null {
 }
 
 export function getAddonForPriceId(priceId: string): string | null {
+  if (!priceId) return null;
   for (const [addon, id] of Object.entries(ADDON_PRICE_IDS)) {
+    if (id && id === priceId) return addon;
+  }
+  // Mode TEST : addon-stripe-sync facture avec ADDON_PRICE_IDS_TEST (cf. getAddonPriceId).
+  // Sans cette recherche, la reconciliation du webhook (customer.subscription.updated) ne
+  // reconnait aucun item TEST et desactive TOUS les add-ons payants des qu'un 2e item est ajoute.
+  for (const [addon, id] of Object.entries(ADDON_PRICE_IDS_TEST)) {
     if (id && id === priceId) return addon;
   }
   return null;
