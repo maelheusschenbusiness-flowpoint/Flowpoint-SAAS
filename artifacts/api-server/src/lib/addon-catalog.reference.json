@@ -53,6 +53,26 @@
       "op": "remove",
       "key": "aiWorkspaceLaunch",
       "source": "arbitrage du propriétaire 24/11/2026 : retiré définitivement de l'offre commerciale (REMOVED_ADDONS ; clé conservée pour les lignes historiques, aucun produit/prix Stripe supprimé)"
+    },
+    {
+      "op": "status",
+      "keys": [
+        "aiGbpPosting",
+        "aiCro",
+        "revenueLeak",
+        "marketIntelligence"
+      ],
+      "to": "coming_soon",
+      "source": "RETRAIT TEMPORAIRE DE LA VENTE (audit achetabilite production, 2026-11-30) : prix LIVE codes en dur, aucun prix TEST ni achat certifie ; meme approche que la PR #543 validee par le proprietaire. Remise en vente = retirer de COMING_SOON_ADDONS + variables STRIPE_TEST_PRICE_ID_ADDON_* + achat TEST certifie."
+    },
+    {
+      "op": "plansAllowed",
+      "keys": [
+        "behavioralAI",
+        "aiForecasting"
+      ],
+      "to": [],
+      "source": "Achat Pro ferme temporairement (audit 2026-11-30) ; inclus Ultra conserve ; droits existants preserves."
     }
   ],
   "notes": [
@@ -61,7 +81,8 @@
     "type: feature|capacity|ai-credits|retention|seats ; status: available|coming_soon|beta|retired|removed ; plansAllowed = isPlanAllowedAddon (achat), plansIncluded = PLAN_INCLUDED_ADDONS.",
     "inBranch=false : clé validée mais pas encore portée sur Flowpoint (lot 2 / SEO Content Decay Radar). Le test exige qu'elle soit absente du code ; son portage doit passer inBranch à true avec son statut exact.",
     "gating=price-gated : add-on du lot 1 ouvert uniquement quand sa variable de prix Stripe est configurée (applyPriceGatedAddons) ; le test l'ouvre avec des variables factices.",
-    "Droits acquis (grandfathering) : keywordDomination n'est plus inclus dans Ultra (matrice officielle) mais les organisations créées avant GRANDFATHER_CUTOFF_ISO (lib/plans.ts) conservent leur inclusion ; champ grandfatheredIncluded. Ultra = 10 inclusions (six Pro dont retention90d + customDomain, behavioralAI, aiForecasting, retention365d)."
+    "Droits acquis (grandfathering) : keywordDomination n'est plus inclus dans Ultra (matrice officielle) mais les organisations créées avant GRANDFATHER_CUTOFF_ISO (lib/plans.ts) conservent leur inclusion ; champ grandfatheredIncluded. Ultra = 10 inclusions (six Pro dont retention90d + customDomain, behavioralAI, aiForecasting, retention365d).",
+    "RETRAIT TEMPORAIRE DE LA VENTE (2026-11-30) : aiGbpPosting, marketIntelligence, aiCro, revenueLeak passent coming_soon ; behavioralAI et aiForecasting ne sont plus achetables en Pro (restent inclus Ultra). Nombre de cartes inchange (39 garde prix ouverte / 35 fermee) ; repartition par plan mise a jour. TEMPORAIRE jusqu'a certification de l'achat : remise en vente = retirer les quatre cles de COMING_SOON_ADDONS, restaurer _PRO_EXCLUSIVE, poser les variables STRIPE_TEST_PRICE_ID_ADDON_* et certifier l'achat TEST."
   ],
   "addons": [
     {
@@ -359,11 +380,8 @@
       "key": "aiGbpPosting",
       "label": "AI GBP Posting",
       "type": "feature",
-      "status": "beta",
-      "plansAllowed": [
-        "pro",
-        "ultra"
-      ],
+      "status": "coming_soon",
+      "plansAllowed": [],
       "plansIncluded": [],
       "price": {
         "amountMinor": 2900,
@@ -372,7 +390,7 @@
       },
       "quantity": false,
       "inBranch": true,
-      "source": ".agents/memory/addon-v1-testing-boundary.md (liste définitive des 16 modules à améliorer, fournie par le propriétaire) ; message propriétaire 2026-11-12 14:07 ; docs/beta2-addon-matrix.md #1 ; V1 (40 clés) : commit 4757c0a3 (2026-08-13) ; .agents/memory/billing-addon-included-matrix.md (« FlowPoint V1 has 40 existing add-on keys », matrice confirmée par le propriétaire)"
+      "source": ".agents/memory/addon-v1-testing-boundary.md (liste définitive des 16 modules à améliorer, fournie par le propriétaire) ; message propriétaire 2026-11-12 14:07 ; docs/beta2-addon-matrix.md #1 ; V1 (40 clés) : commit 4757c0a3 (2026-08-13) ; .agents/memory/billing-addon-included-matrix.md (« FlowPoint V1 has 40 existing add-on keys », matrice confirmée par le propriétaire) ; RETRAIT TEMPORAIRE DE LA VENTE (audit achetabilite production, 2026-11-30) : prix LIVE codes en dur, aucun prix TEST ni achat certifie ; meme approche que la PR #543 validee par le proprietaire. Remise en vente = retirer de COMING_SOON_ADDONS + variables STRIPE_TEST_PRICE_ID_ADDON_* + achat TEST certifie."
     },
     {
       "key": "reviewIntelligence",
@@ -426,11 +444,8 @@
       "key": "aiCro",
       "label": "AI CRO Strategist",
       "type": "feature",
-      "status": "beta",
-      "plansAllowed": [
-        "pro",
-        "ultra"
-      ],
+      "status": "coming_soon",
+      "plansAllowed": [],
       "plansIncluded": [],
       "price": {
         "amountMinor": 3400,
@@ -439,7 +454,7 @@
       },
       "quantity": false,
       "inBranch": true,
-      "source": ".agents/memory/addon-v1-testing-boundary.md (liste définitive des 16 modules à améliorer, fournie par le propriétaire) ; message propriétaire 2026-11-12 14:07 ; docs/beta2-addon-matrix.md #12 ; V1 (40 clés) : commit 4757c0a3 (2026-08-13) ; .agents/memory/billing-addon-included-matrix.md (« FlowPoint V1 has 40 existing add-on keys », matrice confirmée par le propriétaire)"
+      "source": ".agents/memory/addon-v1-testing-boundary.md (liste définitive des 16 modules à améliorer, fournie par le propriétaire) ; message propriétaire 2026-11-12 14:07 ; docs/beta2-addon-matrix.md #12 ; V1 (40 clés) : commit 4757c0a3 (2026-08-13) ; .agents/memory/billing-addon-included-matrix.md (« FlowPoint V1 has 40 existing add-on keys », matrice confirmée par le propriétaire) ; RETRAIT TEMPORAIRE DE LA VENTE (audit achetabilite production, 2026-11-30) : prix LIVE codes en dur, aucun prix TEST ni achat certifie ; meme approche que la PR #543 validee par le proprietaire. Remise en vente = retirer de COMING_SOON_ADDONS + variables STRIPE_TEST_PRICE_ID_ADDON_* + achat TEST certifie."
     },
     {
       "key": "conversionOpportunityEngine",
@@ -467,10 +482,7 @@
       "label": "Behavioral AI",
       "type": "feature",
       "status": "beta",
-      "plansAllowed": [
-        "pro",
-        "ultra"
-      ],
+      "plansAllowed": [],
       "plansIncluded": [
         "ultra"
       ],
@@ -481,17 +493,14 @@
       },
       "quantity": false,
       "inBranch": true,
-      "source": ".agents/memory/addon-v1-testing-boundary.md (liste définitive des 16 modules à améliorer, fournie par le propriétaire) ; message propriétaire 2026-11-12 14:07 ; docs/beta2-addon-matrix.md #2 ; V1 (40 clés) : commit 4757c0a3 (2026-08-13) ; .agents/memory/billing-addon-included-matrix.md (« FlowPoint V1 has 40 existing add-on keys », matrice confirmée par le propriétaire)"
+      "source": ".agents/memory/addon-v1-testing-boundary.md (liste définitive des 16 modules à améliorer, fournie par le propriétaire) ; message propriétaire 2026-11-12 14:07 ; docs/beta2-addon-matrix.md #2 ; V1 (40 clés) : commit 4757c0a3 (2026-08-13) ; .agents/memory/billing-addon-included-matrix.md (« FlowPoint V1 has 40 existing add-on keys », matrice confirmée par le propriétaire) ; ACHAT PRO FERME TEMPORAIREMENT (meme audit) : reste inclus Ultra, sans facturation"
     },
     {
       "key": "revenueLeak",
       "label": "Revenue Leak AI",
       "type": "feature",
-      "status": "beta",
-      "plansAllowed": [
-        "pro",
-        "ultra"
-      ],
+      "status": "coming_soon",
+      "plansAllowed": [],
       "plansIncluded": [],
       "price": {
         "amountMinor": 2900,
@@ -500,7 +509,7 @@
       },
       "quantity": false,
       "inBranch": true,
-      "source": ".agents/memory/addon-v1-testing-boundary.md (liste définitive des 16 modules à améliorer, fournie par le propriétaire) ; message propriétaire 2026-11-12 14:07 ; docs/beta2-addon-matrix.md #3 ; V1 (40 clés) : commit 4757c0a3 (2026-08-13) ; .agents/memory/billing-addon-included-matrix.md (« FlowPoint V1 has 40 existing add-on keys », matrice confirmée par le propriétaire)"
+      "source": ".agents/memory/addon-v1-testing-boundary.md (liste définitive des 16 modules à améliorer, fournie par le propriétaire) ; message propriétaire 2026-11-12 14:07 ; docs/beta2-addon-matrix.md #3 ; V1 (40 clés) : commit 4757c0a3 (2026-08-13) ; .agents/memory/billing-addon-included-matrix.md (« FlowPoint V1 has 40 existing add-on keys », matrice confirmée par le propriétaire) ; RETRAIT TEMPORAIRE DE LA VENTE (audit achetabilite production, 2026-11-30) : prix LIVE codes en dur, aucun prix TEST ni achat certifie ; meme approche que la PR #543 validee par le proprietaire. Remise en vente = retirer de COMING_SOON_ADDONS + variables STRIPE_TEST_PRICE_ID_ADDON_* + achat TEST certifie."
     },
     {
       "key": "abTestingAI",
@@ -575,10 +584,7 @@
       "label": "AI Forecasting Engine",
       "type": "feature",
       "status": "beta",
-      "plansAllowed": [
-        "pro",
-        "ultra"
-      ],
+      "plansAllowed": [],
       "plansIncluded": [
         "ultra"
       ],
@@ -589,17 +595,14 @@
       },
       "quantity": false,
       "inBranch": true,
-      "source": ".agents/memory/addon-v1-testing-boundary.md (liste définitive des 16 modules à améliorer, fournie par le propriétaire) ; message propriétaire 2026-11-12 14:07 ; docs/beta2-addon-matrix.md #5 ; V1 (40 clés) : commit 4757c0a3 (2026-08-13) ; .agents/memory/billing-addon-included-matrix.md (« FlowPoint V1 has 40 existing add-on keys », matrice confirmée par le propriétaire)"
+      "source": ".agents/memory/addon-v1-testing-boundary.md (liste définitive des 16 modules à améliorer, fournie par le propriétaire) ; message propriétaire 2026-11-12 14:07 ; docs/beta2-addon-matrix.md #5 ; V1 (40 clés) : commit 4757c0a3 (2026-08-13) ; .agents/memory/billing-addon-included-matrix.md (« FlowPoint V1 has 40 existing add-on keys », matrice confirmée par le propriétaire) ; ACHAT PRO FERME TEMPORAIREMENT (meme audit) : reste inclus Ultra, sans facturation"
     },
     {
       "key": "marketIntelligence",
       "label": "AI Market Intelligence",
       "type": "feature",
-      "status": "beta",
-      "plansAllowed": [
-        "pro",
-        "ultra"
-      ],
+      "status": "coming_soon",
+      "plansAllowed": [],
       "plansIncluded": [],
       "price": {
         "amountMinor": 4900,
@@ -608,7 +611,7 @@
       },
       "quantity": false,
       "inBranch": true,
-      "source": ".agents/memory/addon-v1-testing-boundary.md (liste définitive des 16 modules à améliorer, fournie par le propriétaire) ; message propriétaire 2026-11-12 14:07 ; docs/beta2-addon-matrix.md #6 ; V1 (40 clés) : commit 4757c0a3 (2026-08-13) ; .agents/memory/billing-addon-included-matrix.md (« FlowPoint V1 has 40 existing add-on keys », matrice confirmée par le propriétaire)"
+      "source": ".agents/memory/addon-v1-testing-boundary.md (liste définitive des 16 modules à améliorer, fournie par le propriétaire) ; message propriétaire 2026-11-12 14:07 ; docs/beta2-addon-matrix.md #6 ; V1 (40 clés) : commit 4757c0a3 (2026-08-13) ; .agents/memory/billing-addon-included-matrix.md (« FlowPoint V1 has 40 existing add-on keys », matrice confirmée par le propriétaire) ; RETRAIT TEMPORAIRE DE LA VENTE (audit achetabilite production, 2026-11-30) : prix LIVE codes en dur, aucun prix TEST ni achat certifie ; meme approche que la PR #543 validee par le proprietaire. Remise en vente = retirer de COMING_SOON_ADDONS + variables STRIPE_TEST_PRICE_ID_ADDON_* + achat TEST certifie."
     },
     {
       "key": "aiWorkflows",
@@ -979,40 +982,40 @@
       "priceGateOpen": {
         "standard": {
           "included": 1,
-          "soon": 14,
+          "soon": 18,
           "enable": 12,
-          "planUnavailable": 12
+          "planUnavailable": 8
         },
         "pro": {
           "included": 6,
-          "soon": 14,
-          "enable": 18,
-          "planUnavailable": 1
+          "soon": 18,
+          "enable": 12,
+          "planUnavailable": 3
         },
         "ultra": {
           "included": 9,
-          "soon": 14,
-          "enable": 16,
+          "soon": 18,
+          "enable": 12,
           "planUnavailable": 0
         }
       },
       "priceGateClosed": {
         "standard": {
           "included": 1,
-          "soon": 14,
+          "soon": 18,
           "enable": 8,
-          "planUnavailable": 12
+          "planUnavailable": 8
         },
         "pro": {
           "included": 6,
-          "soon": 14,
-          "enable": 14,
-          "planUnavailable": 1
+          "soon": 18,
+          "enable": 8,
+          "planUnavailable": 3
         },
         "ultra": {
           "included": 9,
-          "soon": 14,
-          "enable": 12,
+          "soon": 18,
+          "enable": 8,
           "planUnavailable": 0
         }
       }
