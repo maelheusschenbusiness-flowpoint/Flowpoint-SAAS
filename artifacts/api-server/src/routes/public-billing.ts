@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { Router, type Request, type Response } from "express";
 import { logger } from "../lib/logger.js";
-import { PLAN_PRICE_IDS, ADDON_PRICE_IDS, FLAG_ADDONS, QTY_ADDONS, PLAN_INCLUDED_ADDONS, ADDON_DEFINITIONS, getAddonPriceId } from "../lib/plans.js";
+import { FLAG_ADDONS, QTY_ADDONS, PLAN_INCLUDED_ADDONS, ADDON_DEFINITIONS, getAddonPriceId, getPlanPriceId, isPriceNotConfiguredError, type PriceNotConfiguredError } from "../lib/plans.js";
 import { PLAN_CONFIG, ADDON_CATALOG } from "../services/billing-service.js";
 import { publicCheckoutRateLimit } from "../middlewares/rateLimiter.js";
 import { createIpRateLimit } from "../middlewares/rateLimiter.js";
@@ -316,6 +316,16 @@ function getPublicStripeKey(stripeKey: string): string {
     : (process.env["PUBLIC_STRIPE_API_KEY"] || "");
 }
 
+/** Reponse d'un prix du mode (TEST/LIVE) non configure : 503 + code explicite, avant tout appel Stripe. */
+function priceNotConfiguredBody(err: PriceNotConfiguredError) {
+  return {
+    error: "Le prix Stripe de ce mode n'est pas configure pour cette selection.",
+    code: err.code,
+    key: err.priceKey,
+    mode: err.mode,
+  };
+}
+
 // ── GET /api/billing/plans ────────────────────────────────────────────────────
 // Public endpoint — returns the full plan catalog + add-on catalog.
 // When an authenticated orgId is present on the request (set by auth middleware
@@ -324,7 +334,7 @@ function getPublicStripeKey(stripeKey: string): string {
 router.get("/billing/plans", async (req: Request, res: Response): Promise<void> => {
   const plans = Object.values(PLAN_CONFIG).map((p) => ({
     ...p,
-    priceId: PLAN_PRICE_IDS[p.id] ?? "",
+    priceId: getPlanPriceId(p.id) ?? "",
   }));
 
   const orgId = (req as Request & { orgId?: string }).orgId;
@@ -375,6 +385,7 @@ router.post("/billing/quote", async (req: Request, res: Response): Promise<void>
     }
     res.json({ quote });
   } catch (error) {
+    if (isPriceNotConfiguredError(error)) { res.status(503).json(priceNotConfiguredBody(error)); return; }
     const code = error instanceof Error ? error.message : "INVALID_SELECTION";
     res.status(400).json({ error: "Sélection non facturable.", code });
   }
@@ -520,19 +531,20 @@ function buildLineItems(
   const subscriptionItems: Array<{ price: string; quantity: number }> = [];
   const oneTimeItems: Array<{ price: string; quantity: number }> = [];
 
-  /* Plan */
-  const planPriceId = PLAN_PRICE_IDS[plan.toLowerCase()];
-  if (planPriceId) subscriptionItems.push({ price: planPriceId, quantity: 1 });
-
-  /* Resolve the Stripe key once so getAddonPriceId() can prefer test-mode overrides */
+  /* Resolve the Stripe key once: prices come from the table of THAT mode only (TEST never uses
+     a LIVE id, LIVE never uses a TEST id). */
   const _stripeKeyForPrices = (() => { try { return getStripeKey() ?? ""; } catch { return ""; } })();
+
+  /* Plan */
+  const planPriceId = getPlanPriceId(plan, _stripeKeyForPrices);
+  if (planPriceId) subscriptionItems.push({ price: planPriceId, quantity: 1 });
 
   /* Monthly flag add-ons */
   for (const key of FLAG_ADDONS) {
     if (!addons[key]) continue;
     if (included.has(key)) continue; /* skip included */
     if (AI_CREDIT_PACKS.has(key)) continue;
-    const priceId = getAddonPriceId(key, _stripeKeyForPrices) ?? ADDON_PRICE_IDS[key];
+    const priceId = getAddonPriceId(key, _stripeKeyForPrices);
     if (priceId) subscriptionItems.push({ price: priceId, quantity: 1 });
   }
 
@@ -542,10 +554,10 @@ function buildLineItems(
     if (qty <= 0) continue;
     if (AI_CREDIT_PACKS.has(key)) {
       /* One-time */
-      const priceId = getAddonPriceId(key, _stripeKeyForPrices) ?? ADDON_PRICE_IDS[key];
+      const priceId = getAddonPriceId(key, _stripeKeyForPrices);
       if (priceId) oneTimeItems.push({ price: priceId, quantity: qty });
     } else {
-      const priceId = getAddonPriceId(key, _stripeKeyForPrices) ?? ADDON_PRICE_IDS[key];
+      const priceId = getAddonPriceId(key, _stripeKeyForPrices);
       if (priceId) subscriptionItems.push({ price: priceId, quantity: qty });
     }
   }
@@ -584,6 +596,7 @@ router.post("/public/checkout-session", publicCheckoutRateLimit, async (req: Req
     const inclusionPlan = plan ? undefined : await resolveSubscriberPlan(req);
     quote = createBillingQuote({ plan, addons, trialEligible, mechanism: "checkout_session", inclusionPlan });
   } catch (error) {
+    if (isPriceNotConfiguredError(error)) { res.status(503).json(priceNotConfiguredBody(error)); return; }
     const code = error instanceof Error ? error.message : "INVALID_SELECTION";
     res.status(400).json({ error: "Sélection non facturable.", code });
     return;
@@ -609,7 +622,7 @@ router.post("/public/checkout-session", publicCheckoutRateLimit, async (req: Req
 
   /* Require plan unless it's a pure addon/credits purchase */
   const planKey     = plan.toLowerCase();
-  const hasPlan     = !!PLAN_PRICE_IDS[planKey];
+  const hasPlan     = !!getPlanPriceId(planKey, stripeKey);
   const addonKeys   = Object.keys(addons).filter(k => addons[k]);
   const hasOnlyAICr = addonKeys.length > 0 && addonKeys.every(k => AI_CREDIT_PACKS.has(k));
 
@@ -1215,6 +1228,7 @@ router.post("/public/payment-intent", publicCheckoutRateLimit, async (req: Reque
     const inclusionPlan = plan ? undefined : await resolveSubscriberPlan(req);
     quote = createBillingQuote({ plan, addons, trialEligible, mechanism: "payment_intent", inclusionPlan });
   } catch (error) {
+    if (isPriceNotConfiguredError(error)) { res.status(503).json(priceNotConfiguredBody(error)); return; }
     const code = error instanceof Error ? error.message : "INVALID_SELECTION";
     res.status(400).json({ error: "Sélection non facturable.", code });
     return;
@@ -1244,7 +1258,7 @@ router.post("/public/payment-intent", publicCheckoutRateLimit, async (req: Reque
   }
 
   const planKey  = plan.toLowerCase();
-  const hasPlan  = !!PLAN_PRICE_IDS[planKey];
+  const hasPlan  = !!getPlanPriceId(planKey, stripeKey);
   /* NOT amountDueTodayMinor: the plan is due today when there is no trial, but
      it is invoiced by its own subscription at creation. Collecting it here too
      would debit the first month twice. Zero falls through to a SetupIntent. */
@@ -1927,7 +1941,7 @@ router.post("/public/finalize-checkout", publicCheckoutRateLimit, async (req: Re
       ? Math.max(0, Math.min(90, Math.round(Number(_rawIntentTrialDays))))
       : 14;
 
-    if (!PLAN_PRICE_IDS[planKey]) {
+    if (!getPlanPriceId(planKey, stripeKey)) {
       /* ── Add-on-only / AI-credits-only cart (no plan change) ────────────────
          The dashboard sends subscribed users here with plan:"" — their existing
          subscription is untouched. The PaymentIntent already charged month 1
@@ -1939,7 +1953,7 @@ router.post("/public/finalize-checkout", publicCheckoutRateLimit, async (req: Re
              and grant nothing.                                                */
       const _aoKeys = Object.keys(addonsResolved).filter(k => addonsResolved[k]);
       const _aoCreditPacks = _aoKeys.filter(k => AI_CREDIT_PACKS.has(k));
-      const _aoRecurring   = _aoKeys.filter(k => !AI_CREDIT_PACKS.has(k) && ADDON_PRICE_IDS[k]);
+      const _aoRecurring   = _aoKeys.filter(k => !AI_CREDIT_PACKS.has(k) && getAddonPriceId(k, stripeKey));
 
       if (_aoKeys.length === 0) {
         logger.info({ planKey }, "[PublicBilling] finalize: empty cart, nothing to provision");
@@ -2018,7 +2032,7 @@ router.post("/public/finalize-checkout", publicCheckoutRateLimit, async (req: Re
           await stripe.paymentMethods.attach(paymentMethodId!, { customer: _aoCustomerId }).catch(() => {});
 
           const _aoItems = _aoRecurring.map(k => ({
-            price: ADDON_PRICE_IDS[k]!,
+            price: getAddonPriceId(k, stripeKey)!,
             quantity: typeof addonsResolved[k] === "number" ? (addonsResolved[k] as number) : 1,
           }));
 
@@ -2426,7 +2440,7 @@ router.post("/public/finalize-checkout", publicCheckoutRateLimit, async (req: Re
     }
 
     /* ── 3a. Plan subscription — trial only for confirmed first-time subscribers ── */
-    const planPriceId = PLAN_PRICE_IDS[planKey];
+    const planPriceId = getPlanPriceId(planKey, stripeKey);
     if (!planPriceId) {
       res.status(400).json({ error: "Plan introuvable dans Stripe." });
       return;

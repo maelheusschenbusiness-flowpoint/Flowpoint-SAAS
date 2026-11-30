@@ -5,7 +5,7 @@ import { logger } from "../lib/logger.js";
 import { loadOrgSettings } from "./org-settings.js";
 import { loadOrgData } from "./org-data.js";
 import { loadBillingContext } from "./billing-context.js";
-import { PLAN_DEFINITIONS, PLAN_LIMITS, PLAN_AI_CREDITS, PLAN_PRICE_IDS, ADDON_PRICE_IDS, PLAN_INCLUDED_ADDONS, getIncludedAddonsForOrg, PLAN_ALLOWED_ADDONS, ADDON_DEFINITIONS, REMOVED_ADDONS, computeQtyAddonExtras, getAddonAvailability, isPriceGatedAddonKey } from "../lib/plans.js";
+import { PLAN_DEFINITIONS, PLAN_LIMITS, PLAN_AI_CREDITS, getPlanPriceId, getAddonPriceId, PLAN_INCLUDED_ADDONS, getIncludedAddonsForOrg, PLAN_ALLOWED_ADDONS, ADDON_DEFINITIONS, REMOVED_ADDONS, computeQtyAddonExtras, getAddonAvailability, isPriceGatedAddonKey } from "../lib/plans.js";
 
 /* ── Presentation-only fields not in PLAN_DEFINITIONS ── */
 const _PLAN_PRESENTATION: Record<string, {
@@ -145,7 +145,7 @@ export const ADDON_CATALOG = Object.entries(_ADDON_PRESENTATION).flatMap(([id, p
     desc:     def.description,
     oneTime:  def.oneTime,
     quantity: def.quantity,
-    priceId:  ADDON_PRICE_IDS[id] ?? "",
+    priceId:  getAddonPriceId(id) ?? "", // prix du mode courant uniquement
     // Public billing has no organisation entitlement context. Its status is
     // therefore the canonical product lifecycle; GET /api/addons refines this
     // to "included" or "active" for an authenticated organisation.
@@ -509,7 +509,7 @@ export async function startTrial(plan: string = "pro", days: number = 14, orgId 
     const { default: Stripe } = await import("stripe");
     const stripe = new Stripe(stripeKey, { apiVersion: "2026-04-22.dahlia" });
 
-    const planPriceId = PLAN_PRICE_IDS[plan.toLowerCase()];
+    const planPriceId = getPlanPriceId(plan, stripeKey); // prix du mode de la cle uniquement
     if (!planPriceId) {
       const trialEnd = new Date(Date.now() + days * 86400000).toISOString();
       store.broadcastPlanUpdate(plan, orgId);
