@@ -238,9 +238,46 @@ test("every public marketing route defaults to English and supports SSR theme pr
   }
 });
 
+test("the published website SEO audit article resolves at its English canonical URL", () => {
+  const articles = getProductionResourceArticles();
+  const article = articles.find(
+    (candidate) => candidate.slug === "comment-faire-audit-seo-site-web",
+  );
+  const canonicalPath = "/resources/how-to-perform-website-seo-audit";
+  const legacyPaths = [
+    "/resources/comment-faire-audit-seo-site-web",
+    "/ressources/comment-faire-audit-seo-site-web",
+  ];
+
+  assert.ok(article, "the complete SEO audit guide is published content");
+  assert.ok(article.content.length > 0);
+  assert.equal(getResourceArticleCanonical(article.slug), `${RESOURCE_SITE_URL}${canonicalPath}`);
+  assert.equal(getResourceArticleFromPath(canonicalPath)?.slug, article.slug);
+  assert.equal(isPublicPath(canonicalPath), true);
+
+  for (const legacyPath of legacyPaths) {
+    assert.equal(getResourceArticleFromPath(legacyPath)?.slug, article.slug, legacyPath);
+    assert.equal(isPublicPath(legacyPath), true, legacyPath);
+  }
+
+  const html = injectMetadata(template, canonicalPath);
+  assert.equal(
+    [...html.matchAll(/<link rel="canonical" href="[^"]+" \/>/g)].length,
+    1,
+  );
+  assert.ok(html.includes(`<link rel="canonical" href="${RESOURCE_SITE_URL}${canonicalPath}" />`));
+  assert.ok(html.includes(`<link rel="alternate" hreflang="en" href="${RESOURCE_SITE_URL}${canonicalPath}" />`));
+  assert.ok(html.includes(`<link rel="alternate" hreflang="x-default" href="${RESOURCE_SITE_URL}${canonicalPath}" />`));
+});
+
 test("every published article keeps search, social, and canonical metadata aligned", () => {
   const articles = getProductionResourceArticles();
   assert.equal(articles.length, 38);
+  assert.equal(new Set(articles.map((article) => article.title)).size, articles.length);
+  assert.equal(
+    new Set(articles.map((article) => article.metaDescription)).size,
+    articles.length,
+  );
   for (const article of articles) {
     const canonical = getResourceArticleCanonical(article.slug);
     const path = new URL(canonical).pathname;
@@ -263,6 +300,15 @@ test("every published article keeps search, social, and canonical metadata align
     assert.ok(html.includes(`<meta property="og:description" content="${description}"`), article.slug);
     assert.ok(html.includes(`<meta property="og:url" content="${canonical}"`), article.slug);
     assert.ok(html.includes(`<link rel="canonical" href="${canonical}"`), article.slug);
+    assert.deepEqual(
+      [...html.matchAll(/<link rel="alternate" hreflang="([^"]+)" href="([^"]+)" \/>/g)]
+        .map(([, language, href]) => [language, href]),
+      [
+        ["en", canonical],
+        ["x-default", canonical],
+      ],
+      `${article.slug} hreflang`,
+    );
   }
 });
 

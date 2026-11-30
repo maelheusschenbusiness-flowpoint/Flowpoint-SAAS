@@ -15,6 +15,7 @@ import json
 import os
 import sys
 import time
+from collections import Counter
 from html.parser import HTMLParser
 from urllib.error import HTTPError, URLError
 from urllib.parse import urljoin, urlsplit
@@ -73,6 +74,47 @@ CLUSTERS = {
     ],
 }
 
+CANONICAL_RESOURCE_SLUGS = {
+    "comment-faire-audit-seo-site-web": "how-to-perform-website-seo-audit",
+    "checklist-audit-seo-technique": "technical-seo-audit-checklist",
+    "interpreter-resultats-audit-seo": "interpret-seo-audit-results",
+    "audit-contenu-seo": "seo-content-audit",
+    "audit-seo-pme-priorites": "small-business-seo-audit-priorities",
+    "frequence-audit-seo-site": "website-seo-audit-frequency",
+    "guide-referencement-local": "local-seo-guide",
+    "optimiser-google-business-profile": "optimize-google-business-profile",
+    "audit-seo-local": "local-seo-audit",
+    "referencement-google-maps": "google-maps-rankings",
+    "mots-cles-seo-local": "local-seo-keywords",
+    "pages-locales-seo": "local-seo-pages",
+    "avis-google-seo-local": "google-reviews-local-seo",
+    "suivi-referencement-local": "local-seo-rank-tracking",
+    "monitoring-seo-guide": "seo-monitoring-guide",
+    "surveillance-site-web-indicateurs": "website-monitoring-metrics",
+    "monitoring-disponibilite-site": "website-uptime-monitoring",
+    "alertes-monitoring-site": "website-monitoring-alerts",
+    "suivi-performances-site-web": "website-performance-tracking",
+    "monitoring-seo-automatique": "automated-seo-monitoring",
+    "audit-seo-vs-monitoring": "seo-audit-vs-monitoring",
+    "choisir-outil-monitoring-seo": "choose-seo-monitoring-tool",
+    "reporting-seo-guide": "seo-reporting-guide",
+    "rapport-seo-automatique": "automated-seo-report",
+    "tableau-de-bord-seo-kpi": "seo-kpi-dashboard",
+    "rapport-google-search-console": "google-search-console-report",
+    "reporting-seo-pme": "small-business-seo-reporting",
+    "rapport-seo-mensuel": "monthly-seo-report",
+    "reporting-seo-client": "client-seo-reporting",
+    "choisir-outil-reporting-seo": "choose-seo-reporting-tool",
+    "analyse-concurrentielle-seo-guide": "seo-competitor-analysis-guide",
+    "identifier-concurrents-seo": "identify-seo-competitors",
+    "analyse-mots-cles-concurrents": "competitor-keyword-analysis",
+    "analyse-contenu-concurrents": "competitor-content-analysis",
+    "benchmark-seo-indicateurs": "seo-benchmark-metrics",
+    "analyse-backlinks-concurrents": "competitor-backlink-analysis",
+    "opportunites-seo-concurrence": "competitor-seo-opportunities",
+    "choisir-outil-analyse-concurrentielle-seo": "choose-seo-competitor-analysis-tool",
+}
+
 LANDINGS = [
     "/seo-audit",
     "/local-seo",
@@ -102,8 +144,19 @@ LANDING_ARTICLE_LINKS = {
 TEST_SLUGS = {
     "certification-infrastructure-articles",
     "brouillon-test-non-publie",
+    "unpublished-test-draft",
 }
+RESOURCE_HUB = "/resources"
+LEGACY_RESOURCE_HUB = "/ressources"
 CANONICAL_ORIGIN = "https://flowpoint.pro"
+
+
+def canonical_resource_slug(slug: str) -> str:
+    return CANONICAL_RESOURCE_SLUGS.get(slug, slug)
+
+
+def canonical_resource_path(slug: str) -> str:
+    return f"{RESOURCE_HUB}/{canonical_resource_slug(slug)}"
 
 
 class PageParser(HTMLParser):
@@ -121,6 +174,7 @@ class PageParser(HTMLParser):
         self.meta: dict[str, list[str]] = {}
         self.open_graph: dict[str, list[str]] = {}
         self.canonicals: list[str] = []
+        self.hreflangs: list[tuple[str, str]] = []
         self.hrefs: list[str] = []
         self.jsonld: list[str] = []
         self.current_jsonld: list[str] | None = None
@@ -144,8 +198,14 @@ class PageParser(HTMLParser):
                 self.meta.setdefault(name, []).append(content)
             if prop:
                 self.open_graph.setdefault(prop, []).append(content)
-        elif tag == "link" and "canonical" in (values.get("rel") or "").lower().split():
-            self.canonicals.append(values.get("href") or "")
+        elif tag == "link":
+            rel = (values.get("rel") or "").lower().split()
+            if "canonical" in rel:
+                self.canonicals.append(values.get("href") or "")
+            if "alternate" in rel and values.get("hreflang"):
+                self.hreflangs.append(
+                    (values["hreflang"] or "", values.get("href") or "")
+                )
         elif tag == "a" and values.get("href"):
             self.hrefs.append(values["href"] or "")
 
@@ -239,8 +299,8 @@ def parse_page(
         return body, None
     if not parser.h1_values or not any(parser.h1_values):
         errors.append(f"H1 SSR manquant {path}")
-    if parser.html_lang and not parser.html_lang.lower().startswith("fr"):
-        errors.append(f"HTML SSR non français {path}: lang={parser.html_lang}")
+    if parser.html_lang and not parser.html_lang.lower().startswith("en"):
+        errors.append(f"HTML SSR non anglais {path}: lang={parser.html_lang}")
     return body, parser
 
 
@@ -255,13 +315,35 @@ def main() -> int:
     args = parser.parse_args()
     base_url = args.base_url.rstrip("/")
     article_slugs = [slug for slugs in CLUSTERS.values() for slug in slugs]
-    article_paths = [f"/ressources/{slug}" for slug in article_slugs]
-    page_paths = ["/ressources", *article_paths, *LANDINGS]
+    article_paths = [canonical_resource_path(slug) for slug in article_slugs]
+    article_source_slugs = {
+        canonical_resource_path(slug): slug for slug in article_slugs
+    }
+    article_clusters = {
+        canonical_resource_path(slug): cluster
+        for cluster, slugs in CLUSTERS.items()
+        for slug in slugs
+    }
+    legacy_aliases: dict[str, str] = {}
+    for slug in article_slugs:
+        canonical_path = canonical_resource_path(slug)
+        for alias_path in (
+            f"{RESOURCE_HUB}/{slug}",
+            f"{LEGACY_RESOURCE_HUB}/{slug}",
+        ):
+            if alias_path != canonical_path:
+                legacy_aliases[alias_path] = canonical_path
+
+    page_paths = [RESOURCE_HUB, *article_paths, *LANDINGS]
     errors: list[str] = []
     page_parsers: dict[str, PageParser] = {}
     discovered_internal_paths: set[str] = set()
     titles: list[str] = []
     descriptions: list[str] = []
+    if set(CANONICAL_RESOURCE_SLUGS) != set(article_slugs):
+        errors.append("SLUGS CANONIQUES ET ARTICLES ATTENDUS DÉSALIGNÉS")
+    if len(set(article_paths)) != len(article_paths):
+        errors.append("URLS CANONIQUES D'ARTICLES EN DOUBLON")
 
     for path in page_paths:
         body, page = parse_page(base_url, path, args.timeout, errors)
@@ -276,7 +358,6 @@ def main() -> int:
         if path not in article_paths:
             continue
 
-        slug = path.rsplit("/", 1)[-1]
         canonical = f"{CANONICAL_ORIGIN}{path}"
         if page.title_count != 1 or not page.title:
             errors.append(f"TITLE {path}: attendu 1, trouvé {page.title_count}")
@@ -288,6 +369,11 @@ def main() -> int:
         titles.append(page.title)
         if len(page.canonicals) != 1 or page.canonicals[0].rstrip("/") != canonical:
             errors.append(f"CANONICAL {path}: {page.canonicals}")
+        if page.hreflangs != [
+            ("en", canonical),
+            ("x-default", canonical),
+        ]:
+            errors.append(f"HREFLANG {path}: {page.hreflangs}")
 
         for required_og in ("og:title", "og:description", "og:url"):
             if len(page.open_graph.get(required_og, [])) != 1:
@@ -307,11 +393,12 @@ def main() -> int:
         if "BreadcrumbList" not in types:
             errors.append(f"JSON-LD BreadcrumbList absent {path}")
 
-        cluster = next(name for name, slugs in CLUSTERS.items() if slug in slugs)
+        source_slug = article_source_slugs[path]
+        cluster = article_clusters[path]
         peers = {
-            f"/ressources/{peer}"
+            canonical_resource_path(peer)
             for peer in CLUSTERS[cluster]
-            if peer != slug
+            if peer != source_slug
         }
         page_paths_found = {internal_path(href, base_url) for href in page.hrefs}
         if page_paths_found.isdisjoint(peers):
@@ -326,23 +413,44 @@ def main() -> int:
         if parent not in page_paths_found:
             errors.append(f"LIEN VERS LANDING absent {path} -> {parent}")
 
-    if len(set(titles)) != len(article_paths):
-        errors.append(f"TITRES NON UNIQUES: {len(set(titles))}/{len(article_paths)}")
-    if len(set(descriptions)) != len(article_paths):
+    duplicate_titles = [
+        title for title, count in Counter(titles).items() if count > 1
+    ]
+    if duplicate_titles:
+        errors.append(f"TITRES DUPLIQUÉS: {len(duplicate_titles)} valeur(s)")
+    duplicate_descriptions = [
+        description
+        for description, count in Counter(descriptions).items()
+        if count > 1
+    ]
+    if duplicate_descriptions:
         errors.append(
-            f"META DESCRIPTIONS NON UNIQUES: {len(set(descriptions))}/{len(article_paths)}"
+            f"META DESCRIPTIONS DUPLIQUÉES: {len(duplicate_descriptions)} valeur(s)"
         )
 
-    hub = page_parsers.get("/ressources")
+    hub = page_parsers.get(RESOURCE_HUB)
     if hub:
         hub_paths = {internal_path(href, base_url) for href in hub.hrefs}
         for path in article_paths:
             if path not in hub_paths:
                 errors.append(f"ARTICLE ABSENT DU HUB {path}")
-        hub_status, hub_html = fetch(base_url, "/ressources", args.timeout)
+        hub_status, hub_html = fetch(base_url, RESOURCE_HUB, args.timeout)
         for cluster in CLUSTERS:
             if cluster not in hub_html:
                 errors.append(f"THÉMATIQUE ABSENTE DU HUB {cluster}")
+
+    for alias_path, canonical_path in sorted(legacy_aliases.items()):
+        _, alias_page = parse_page(base_url, alias_path, args.timeout, errors)
+        if alias_page is None:
+            continue
+        canonical = f"{CANONICAL_ORIGIN}{canonical_path}"
+        if alias_page.canonicals != [canonical]:
+            errors.append(f"CANONICAL ALIAS {alias_path}: {alias_page.canonicals}")
+        if alias_page.hreflangs != [
+            ("en", canonical),
+            ("x-default", canonical),
+        ]:
+            errors.append(f"HREFLANG ALIAS {alias_path}: {alias_page.hreflangs}")
 
     for landing, slugs in LANDING_ARTICLE_LINKS.items():
         page = page_parsers.get(landing)
@@ -350,7 +458,7 @@ def main() -> int:
             continue
         paths = {internal_path(href, base_url) for href in page.hrefs}
         for slug in slugs:
-            target = f"/ressources/{slug}"
+            target = canonical_resource_path(slug)
             if target not in paths:
                 errors.append(f"LIEN CONTEXTUEL ABSENT {landing} -> {target}")
 
@@ -384,9 +492,10 @@ def main() -> int:
             errors.append(f"LIEN INTERNE HTTP {status or 'ERREUR'} {route}: {body[:120]}")
 
     for slug in TEST_SLUGS:
-        status, _ = fetch(base_url, f"/ressources/{slug}", args.timeout)
-        if status not in (404, 410):
-            errors.append(f"ROUTE DE TEST ACCESSIBLE {slug}: HTTP {status}")
+        for prefix in (RESOURCE_HUB, LEGACY_RESOURCE_HUB):
+            status, _ = fetch(base_url, f"{prefix}/{slug}", args.timeout)
+            if status not in (404, 410):
+                errors.append(f"ROUTE DE TEST ACCESSIBLE {prefix}/{slug}: HTTP {status}")
 
     print(f"Base testée : {base_url}")
     print(f"Articles attendus : {len(article_paths)} (5 clusters)")
