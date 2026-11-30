@@ -3,7 +3,7 @@ import { ADDON_DEFINITIONS, BETA_ADDONS, COMING_SOON_ADDONS, PLAN_INCLUDED_ADDON
 import { createBillingQuote } from "../services/billing-quote.js";
 
 describe("retrait temporaire de la vente : gbpSlots10 et reviewIntelligence", () => {
-  for (const key of ["gbpSlots10", "reviewIntelligence", "localDominationMaps", "zapierIntegration"]) {
+  for (const key of ["gbpSlots10", "reviewIntelligence"]) {
     it(`${key} : non vendable, reconnu pour les droits existants`, () => {
       expect(getAddonAvailability(key)).toBe("coming_soon");
       for (const plan of ["standard", "pro", "ultra"]) expect(isPlanAllowedAddon(plan, key)).toBe(false);
@@ -47,6 +47,19 @@ describe("retrait temporaire : behavioralAI et aiForecasting (achat Pro ferme, U
       const line = q.lines.find(l => l.key === key)!;
       expect(line.includedInPlan).toBe(true);
       expect(line.amountMinor).toBe(0);
+    });
+  }
+});
+
+describe("remise en vente : localDominationMaps et zapierIntegration", () => {
+  for (const key of ["localDominationMaps", "zapierIntegration"]) {
+    it(`${key} : vendable Pro/Ultra, pas Standard, pas coming_soon`, () => {
+      expect(COMING_SOON_ADDONS.has(key)).toBe(false);
+      expect(getAddonAvailability(key)).not.toBe("coming_soon");
+      expect(isPlanAllowedAddon("pro", key)).toBe(true);
+      expect(isPlanAllowedAddon("ultra", key)).toBe(true);
+      expect(isPlanAllowedAddon("standard", key)).toBe(false);
+      expect(ADDON_DEFINITIONS[key]).toBeDefined();
     });
   }
 });
