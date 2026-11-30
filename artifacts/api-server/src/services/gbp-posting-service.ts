@@ -2,6 +2,7 @@ import { newId } from "../lib/ids.js";
 import { pool } from "@workspace/db";
 import { logger } from "../lib/logger.js";
 import { publishGBPPost } from "./google-service.js";
+import { resolveGbpPostingEntitlement } from "../middlewares/planGate.js";
 import { GbpPublishError, GBP_PUBLISH_ERRORS } from "./gbp-publish-errors.js";
 export { GbpPublishError, GBP_PUBLISH_ERRORS };
 
@@ -338,7 +339,17 @@ export async function publishDueScheduledPosts(): Promise<{ attempted: number; p
       ORDER BY scheduled_at ASC LIMIT 20`,
   );
   let published = 0;
+  const entitled = new Map<string, boolean>();
   for (const row of due.rows as Array<{ id: string; org_id: string }>) {
+    // Droit AI GBP Posting verifie par organisation : sans droit (add-on resilie, plan insuffisant)
+    // ou si le statut d'abonnement est indisponible, le post reste programme et n'est pas publie.
+    if (!entitled.has(row.org_id)) {
+      entitled.set(row.org_id, (await resolveGbpPostingEntitlement(row.org_id).catch(() => "unavailable" as const)) === "granted");
+    }
+    if (!entitled.get(row.org_id)) {
+      logger.warn({ orgId: row.org_id, postId: row.id }, "[gbp-posting] scheduled publish skipped: AI GBP Posting not entitled");
+      continue;
+    }
     try {
       await publishPost(row.org_id, row.id);
       published++;

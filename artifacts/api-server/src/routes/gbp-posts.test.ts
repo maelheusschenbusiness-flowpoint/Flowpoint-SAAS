@@ -5,6 +5,9 @@ import request from "supertest";
 vi.mock("../middlewares/planGate.js", () => ({
   requireFeature: () => (_req: unknown, _res: unknown, next: () => void) => next(),
   requireAddon: () => (_req: unknown, _res: unknown, next: () => void) => next(),
+  requireAddonOrFeature: () => (_req: unknown, _res: unknown, next: () => void) => next(),
+  requirePlan: () => (_req: unknown, _res: unknown, next: () => void) => next(),
+  resolveGbpPostingEntitlement: async () => "granted",
 }));
 vi.mock("../services/gbp-posting-service.js", () => ({
   createPost: vi.fn(),

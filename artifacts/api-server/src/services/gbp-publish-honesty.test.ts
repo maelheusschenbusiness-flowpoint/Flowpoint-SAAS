@@ -8,6 +8,7 @@ import express from "express";
 import request from "supertest";
 
 const mocks = vi.hoisted(() => ({ query: vi.fn(), connect: vi.fn() }));
+const entitlement = vi.hoisted(() => ({ fn: vi.fn(async () => "granted") }));
 vi.mock("@workspace/db", () => ({ pool: { query: mocks.query, connect: mocks.connect } }));
 vi.mock("./google-service.js", async () => {
   const actual = await vi.importActual<typeof import("./google-service.js")>("./google-service.js");
@@ -16,6 +17,9 @@ vi.mock("./google-service.js", async () => {
 vi.mock("../middlewares/planGate.js", () => ({
   requireFeature: () => (_q: unknown, _s: unknown, next: () => void) => next(),
   requireAddon: () => (_q: unknown, _s: unknown, next: () => void) => next(),
+  requireAddonOrFeature: () => (_q: unknown, _s: unknown, next: () => void) => next(),
+  requirePlan: () => (_q: unknown, _s: unknown, next: () => void) => next(),
+  resolveGbpPostingEntitlement: (...a: unknown[]) => (entitlement.fn as (...x: unknown[]) => unknown)(...a),
 }));
 
 import { publishGBPPost } from "./google-service.js";
@@ -176,6 +180,20 @@ describe("planification : traitement borne et sur", () => {
       .mockResolvedValueOnce(rows([]));
     const out = await publishDueScheduledPosts();
     expect(out).toEqual({ attempted: 1, published: 0 });
+    expect(publishGBPPost).not.toHaveBeenCalled();
+  });
+});
+
+describe("planification : droit AI GBP Posting par organisation", () => {
+  beforeEach(() => { mocks.query.mockReset(); vi.mocked(publishGBPPost).mockReset(); });
+  it.each(["denied", "unavailable"])("organisation sans droit (%s) : post echu NON publie, aucun claim", async (verdict) => {
+    entitlement.fn.mockResolvedValueOnce(verdict);
+    mocks.query
+      .mockResolvedValueOnce(rows([])).mockResolvedValueOnce(rows([]))
+      .mockResolvedValueOnce(rows([{ id: "gp_1", org_id: "org-no-addon" }]));
+    const out = await publishDueScheduledPosts();
+    expect(out).toEqual({ attempted: 1, published: 0 });
+    expect(mocks.query).toHaveBeenCalledTimes(3);
     expect(publishGBPPost).not.toHaveBeenCalled();
   });
 });
