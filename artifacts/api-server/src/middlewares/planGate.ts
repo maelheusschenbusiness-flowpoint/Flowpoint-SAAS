@@ -300,6 +300,19 @@ export async function resolveOrgAddonEntitlement(orgId: string, addonKey: string
 }
 
 /**
+ * Droit AI GBP Posting d'une organisation hors requete (planificateur de publication).
+ * Meme regle que les routes /gbp-posts : plan >= Pro ET (fonction du plan [Ultra/Agency]
+ * OU add-on aiGbpPosting actif). Les posts d'une organisation sans droit ne sont pas publies.
+ */
+export async function resolveGbpPostingEntitlement(orgId: string): Promise<AddonEntitlement> {
+  const plan = await resolvePlanFromDB({ orgId } as unknown as Request);
+  if (plan === null) return "unavailable";
+  if (!planAtLeast(plan, "pro")) return "denied";
+  if (getFeature(plan, "gbpPosting")) return "granted";
+  return resolveOrgAddonEntitlement(orgId, "aiGbpPosting");
+}
+
+/**
  * requireAddonOrFeature — grants access when EITHER:
  *   a) the plan's canonical feature flag (FEATURE_FLAGS) is enabled, OR
  *   b) requireAddon() would allow it (bundled in PLAN_INCLUDED_ADDONS

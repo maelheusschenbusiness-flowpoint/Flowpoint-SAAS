@@ -66,8 +66,9 @@ describe("Review Intelligence entitlement (requireAddonOrFeature)", () => {
 describe("GBP posting entitlement", () => {
   it("scopes the GBP feature middleware to /gbp-posts instead of every API route", () => {
     const source = readFileSync(new URL("./gbp-posts.ts", import.meta.url), "utf8");
-    expect(source).toContain('router.use("/gbp-posts", requireFeature("gbpPosting"');
+    expect(source).toContain('router.use("/gbp-posts", requirePlan("pro"), requireAddonOrFeature("aiGbpPosting", "gbpPosting"');
     expect(source).not.toContain('router.use(requireFeature("gbpPosting"');
+    expect(source).not.toContain('router.use(requireAddonOrFeature(');
   });
 
   it("gbpPosting is gated to Ultra while AI generation remains a separate add-on", () => {
