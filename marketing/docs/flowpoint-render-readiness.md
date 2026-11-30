@@ -90,18 +90,48 @@ privé.
 
 Sources officielles : [Render — client IP et proxy de confiance](https://render.com/articles/host-pocketbase-on-render),
 [Render — réseau privé](https://render.com/docs/private-network),
+[Render — projets et isolation réseau](https://render.com/docs/projects),
 [Render — règles IP entrantes](https://render.com/docs/inbound-ip-rules) et
-[Cloudflare — en-têtes HTTP](https://developers.cloudflare.com/fundamentals/reference/http-headers/).
-Render précise que les règles IP entrantes ne filtrent que le trafic public,
-pas les connexions inter-services privées. Le réseau privé n’est donc pas une
-preuve d’identité individuelle d’un service.
+[Render — web services gratuits](https://render.com/docs/free) et
+[tarifs Render](https://render.com/pricing).
 
-En conséquence, le résolveur est vérifié pour le trafic public, mais le
-contrôle « impossible à falsifier depuis le réseau privé » n’est pas certifié.
-La migration reste **NO-GO** tant que les appels privés au service ne sont pas
-exclus ou traités comme un domaine de confiance explicite, ou qu’un proxy
-d’entrée authentifié ne signe l’identité client. Aucune option sûre de ce type
-n’est actuellement démontrée dans la configuration Render disponible.
+### Option native Render, sans service supplémentaire
+
+Render propose le blocage natif du trafic privé entre environnements de projet.
+Cela peut fermer l’accès privé à ce service sans ajouter un service applicatif,
+mais **seulement** si :
+
+1. Le workspace dispose déjà de Pro ou supérieur. Pro coûte actuellement
+   25 USD/mois, hors calcul; ne pas passer à Pro pour ce chantier sans accord,
+   car cela dépasse le plafond de coût déjà fixé.
+2. Le service marketing et sa base quota sont dans un environnement dédié dont
+   le blocage du trafic privé inter-environnements est activé.
+3. Aucun service non fiable ne partage cet environnement : Render autorise
+   toujours la communication privée entre services du même environnement.
+4. Les appels actifs depuis les autres environnements sont fermés après
+   activation; Render précise que l’activation seule ne termine pas les
+   connexions déjà ouvertes. Un redémarrage contrôlé du service peut être requis
+   et entraîner une brève indisponibilité selon la stratégie d’instance.
+
+Le blocage ne change pas l’accès public au domaine `onrender.com`. En revanche,
+un service du même environnement peut encore envoyer un `CF-Connecting-IP`
+falsifié. Le réglage doit donc être une vraie frontière d’environnement, pas
+seulement un bouton activé dans un environnement partagé.
+
+Les règles IP entrantes pour les services Web requièrent Scale ou Enterprise,
+mais filtrent uniquement Internet public et ne bloquent pas le réseau privé :
+elles ne résolvent pas ce cas. Les web services gratuits ne reçoivent pas de
+trafic privé, mais remplacer le service existant par un service gratuit n’est
+pas retenu comme correctif fiable pour le site public, qui pourrait être
+redémarré à tout moment.
+
+Le dépôt ne permet pas de connaître le plan Render actuel, l’affectation du
+service et de la base aux environnements, ni la liste des services partageant
+l’environnement. Donc la fonction Render native est identifiée, mais son
+applicabilité à l’instance existante n’est pas encore démontrée. L’état reste
+**NO-GO** jusqu’à confirmation de ces trois faits. Si le plan est déjà Pro et
+la frontière peut être isolée sans nouvelle ressource ni coût, aucune passerelle
+ni modification du résolveur n’est nécessaire.
 
 La sonde temporaire a été entièrement retirée du code, du bundle et des tests
 après collecte des trois résultats. Les variables Render de la sonde doivent
@@ -115,7 +145,7 @@ effectué par cette mise à jour.
   PR #556 reste ouverte et aucune fusion n’a été effectuée.
 - Aucun contrôle structurel PostgreSQL déjà validé n’a été relancé. Le test
   multi-processus a utilisé uniquement une instance PostgreSQL jetable locale.
-- Avant fusion autorisée : résoudre la limite de confiance du réseau privé,
+- Avant fusion autorisée : confirmer le plan et l’environnement isolé Render,
   régler les quatre variables ci-dessus, puis attendre les validations et
   approbations exigées par la branche cible.
 - Avant déploiement manuel autorisé : vérifier le SHA approuvé et `/healthz`

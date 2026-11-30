@@ -107,28 +107,48 @@ quota utilise maintenant `CF-Connecting-IP` pour les requêtes publiques.
 Toutefois, Render documente que les appels par réseau privé contournent
 Cloudflare et peuvent falsifier directement cet en-tête. L’application ne
 dispose pas d’un signal d’ingress authentifié pour distinguer les deux chemins.
-**État actuel : NO-GO pour la migration définitive tant que les appels privés
-ne sont pas exclus ou qu’un proxy authentifié ne signe l’IP client.**
+**État actuel : NO-GO tant que l’isolation réseau Render de l’environnement
+existant et ses services membres ne sont pas confirmés.**
 
-Render documente que les règles IP entrantes couvrent le trafic public, pas
-les appels inter-services privés; voir [réseau privé](https://render.com/docs/private-network)
-et [règles IP entrantes](https://render.com/docs/inbound-ip-rules). Ces règles
-ne permettent donc pas de bloquer un service particulier sur le réseau privé.
+Render offre une option native sans service supplémentaire : bloquer le trafic
+privé qui traverse la frontière d’un environnement. Cette option requiert un
+workspace Pro ou supérieur (Pro : 25 USD/mois, hors calcul). Elle n’est
+économique que si le workspace dispose déjà de ce plan. Les services d’un même
+environnement restent connectés entre eux; l’environnement du marketing doit
+donc contenir uniquement le service et les dépendances de confiance, notamment
+la base quota. Le réglage ne coupe pas les connexions privées déjà ouvertes :
+Render recommande de redémarrer les services pour les terminer.
+
+Les règles IP entrantes de service sont réservées à Scale/Enterprise et ne
+couvrent que le trafic Internet public; elles ne règlent pas l’accès privé.
+Documentation : [réseau privé](https://render.com/docs/private-network),
+[projets et isolation](https://render.com/docs/projects),
+[règles IP](https://render.com/docs/inbound-ip-rules) et
+[services gratuits](https://render.com/docs/free) et
+[tarifs](https://render.com/pricing). Aucun service ni plan n’a été ajouté.
 
 Après résolution de ce blocage, utiliser cette procédure unique, sans répéter
 les contrôles PostgreSQL structurels :
 
-1. Dans Render staging, supprimer `PUBLIC_AUDIT_IP_DIAGNOSTIC_TOKEN` et désactiver
-   `PUBLIC_AUDIT_IP_DIAGNOSTIC` si la variable existe.
-2. Attendre l’autorisation explicite de déploiement, puis déployer le SHA final
+1. Dans le tableau Render, confirmer le plan, que le service et la base quota
+   sont dans le même environnement, et qu’aucun service non fiable ne partage
+   cet environnement. Si le workspace n’est pas déjà Pro, arrêter : ne pas
+   mettre à niveau ni créer de service sans accord.
+2. Si cette frontière existe déjà sans coût supplémentaire, activer le blocage
+   des connexions privées inter-environnements. Redémarrer le service staging
+   de façon contrôlée pour fermer les connexions privées déjà ouvertes. Si un
+   service non fiable reste dans le même environnement, conserver le NO-GO.
+3. Dans Render staging, supprimer `PUBLIC_AUDIT_IP_DIAGNOSTIC_TOKEN` et
+   désactiver `PUBLIC_AUDIT_IP_DIAGNOSTIC` si la variable existe.
+4. Attendre l’autorisation explicite de déploiement, puis déployer le SHA final
    examiné de la PR #556 sur le service existant; ne pas appliquer `render.yaml`.
-3. Vérifier en lecture seule `/healthz`, le code HTTP, `X-Robots-Tag` sur
+5. Vérifier en lecture seule `/healthz`, le code HTTP, `X-Robots-Tag` sur
    `.onrender.com`, le rendu SSR, les routes publiques et l’absence de tracking.
    Ne pas lancer de POST d’audit réel ni de commande PostgreSQL structurelle.
-4. Vérifier que la sonde temporaire n’existe plus dans le bundle déployé et que
+6. Vérifier que la sonde temporaire n’existe plus dans le bundle déployé et que
    les contrôles GitHub de la PR sont au vert. Si le blocage réseau privé reste
    ouvert, arrêter ici : ne pas fusionner et ne pas basculer le DNS.
-5. Après un GO explicite et une autorisation DNS distincte, appliquer uniquement
+7. Après un GO explicite et une autorisation DNS distincte, appliquer uniquement
    la modification DNS prévue plus bas; garder Replit actif jusqu’aux contrôles
    de production et au plan de retour arrière.
 
