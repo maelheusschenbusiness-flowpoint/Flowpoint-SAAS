@@ -137,14 +137,28 @@ function getVisitorKey(req: Request, res: Response): string {
   return hmac(`visitor:${id}`);
 }
 
-function getNetworkKey(req: Request): string {
-  if (!req.ip) throw new PublicAuditUnavailableError();
+export function resolvePublicAuditNetworkIp(req: Request): string {
+  // Render's public web-service ingress passes through Cloudflare. Use only
+  // its client-IP header: Express req.ip depends on proxy-hop configuration,
+  // and X-Forwarded-For can contain caller-supplied entries.
+  //
+  // This is intentionally for public-ingress requests. Render private-network
+  // traffic bypasses Cloudflare, so callers on that trusted network must not
+  // be treated as authenticated merely because they provide this header.
+  const clientIp = req.get("cf-connecting-ip")?.trim();
+  if (!clientIp || clientIp.includes(",")) {
+    throw new PublicAuditUnavailableError();
+  }
+
   try {
-    const normalizedIp = ipaddr.process(req.ip).toString();
-    return hmac(`network:${normalizedIp}`);
+    return ipaddr.process(clientIp).toString();
   } catch {
     throw new PublicAuditUnavailableError();
   }
+}
+
+function getNetworkKey(req: Request): string {
+  return hmac(`network:${resolvePublicAuditNetworkIp(req)}`);
 }
 
 export function getQuotaLimits() {

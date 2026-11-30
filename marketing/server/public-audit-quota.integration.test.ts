@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createHmac, randomUUID } from "node:crypto";
 import test, { after } from "node:test";
 import ipaddr from "ipaddr.js";
 import type { Request, Response } from "express";
+import { resolve } from "node:path";
 import {
   closePublicAuditQuotaPool,
   getPublicAuditQuotaPool,
@@ -323,6 +325,77 @@ test(
       } else {
         process.env.PUBLIC_AUDIT_MAX_CONCURRENT = previousConcurrency;
       }
+    }
+  },
+);
+
+test(
+  "network quota is shared across separate server processes",
+  { skip: !runDatabaseTest },
+  async (context) => {
+    const secret = process.env.SESSION_SECRET;
+    if (!secret || secret.length < 32) {
+      context.skip("A configured session secret is required.");
+      return;
+    }
+
+    const testScope = randomUUID();
+    const ip = `198.51.100.${1 + (Number.parseInt(testScope.slice(0, 8), 16) % 254)}`;
+    const networkKey = digest(`network:${ipaddr.process(ip).toString()}`);
+    const globalKey = digest(`global:test:${testScope}`);
+    const workerPath = resolve(
+      process.cwd(),
+      "server/public-audit-quota-process-worker.ts",
+    );
+    const visitorKeys: string[] = [];
+
+    try {
+      const outcomes: string[] = [];
+      for (let attempt = 0; attempt < 6; attempt += 1) {
+        const output = execFileSync(
+          process.execPath,
+          ["--import", "tsx", workerPath],
+          {
+            cwd: process.cwd(),
+            encoding: "utf8",
+            timeout: 30_000,
+            env: {
+              ...process.env,
+              PUBLIC_AUDIT_TEST_MODE: "true",
+              PUBLIC_AUDIT_DAILY_LIMIT: "10",
+              PUBLIC_AUDIT_NETWORK_DAILY_LIMIT: "5",
+              PUBLIC_AUDIT_MAX_CONCURRENT: "4",
+              PUBLIC_AUDIT_TEST_SCOPE: testScope,
+              PUBLIC_AUDIT_TEST_IP: ip,
+            },
+          },
+        );
+        const result = JSON.parse(output.trim()) as {
+          outcome: string;
+          visitorId?: string;
+        };
+        outcomes.push(result.outcome);
+        if (result.visitorId) {
+          visitorKeys.push(digest(`visitor:${result.visitorId}`));
+        }
+      }
+
+      assert.deepEqual(outcomes, [
+        "allowed",
+        "allowed",
+        "allowed",
+        "allowed",
+        "allowed",
+        "network-limit",
+      ]);
+    } finally {
+      await getTestPool().query(
+        `DELETE FROM public_audit_quota_counters
+          WHERE quota_type IN ('visitor', 'network', 'global')
+            AND quota_key = ANY($1::text[])
+            AND day_utc = $2::date`,
+        [[networkKey, globalKey, ...visitorKeys], new Date().toISOString().slice(0, 10)],
+      );
     }
   },
 );
