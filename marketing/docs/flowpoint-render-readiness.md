@@ -17,8 +17,9 @@ Tous les contrôles communiqués sont acquis. Ne pas les relancer :
   `max_connections=103`, 8 connexions au relevé précédent.
 - Deux slots et zéro compteur au relevé précédent; c’est l’état initial attendu.
 
-Aucune nouvelle commande SQL ou écriture PostgreSQL n’est demandée ni effectuée.
-Aucune base de production n’a été consultée.
+Aucune commande ni écriture SQL n’a été effectuée sur
+`flowpoint_audit_staging` ou une base de production. Un cluster PostgreSQL
+jetable local a uniquement servi au nouveau test anti-rejeu et a été supprimé.
 
 ## Quotas Render confirmés
 
@@ -33,7 +34,7 @@ Ne jamais afficher ni copier `SESSION_SECRET`. L’audit est déjà activé sur 
 service Render mesuré. Son démarrage déclenche une purge DELETE et une purge
 horaire; aucune variable n’a été changée ici.
 
-## IP réseau et limites de confiance — NO-GO pour la bascule
+## IP réseau et limite de confiance — passerelle préparée, bascule NO-GO
 
 Trois GET de diagnostic effectués sur le staging ont retourné :
 
@@ -48,23 +49,43 @@ utilise une sortie réseau différente, et que le canari `X-Forwarded-For` arriv
 jusqu’à l’application sans être sélectionné par `req.ip`. `req.ip` ne correspond
 à l’adresse Edge sur aucun des trois appels.
 
-Le résolveur de quota (`resolvePublicAuditNetworkIp`) lit directement
-`CF-Connecting-IP`, normalise l’adresse et refuse les valeurs absentes,
-malformées ou en chaîne. `getNetworkKey` dérive la clé HMAC à partir de cette
-valeur; il ne lit ni `req.ip` ni `X-Forwarded-For`. Un test unitaire protège ce
-choix. Le compteur réseau reste partagé via les upserts atomiques dans
-`public_audit_quota_counters`, et le test fonctionnel isolé a confirmé le
-plafond de cinq réservations réparties sur six processus Node distincts.
+Le résolveur de quota (`resolvePublicAuditNetworkIp`) utilise uniquement
+`req.publicAuditClientIp`, posé après validation de la signature HMAC; il ne lit
+ni `req.ip`, ni `CF-Connecting-IP`, ni `X-Forwarded-For`. `getNetworkKey` dérive
+la clé HMAC réseau à partir de cette valeur validée. Les tests unitaires passent.
+La preuve antérieure du plafond de cinq réservations réparties sur six
+processus Node reste valide; ce test de quota n’a pas été relancé.
 
-**Blocage de sécurité restant : Render indique que Cloudflare rejette une
-requête publique qui fournit son propre `CF-Connecting-IP`, mais que les appels
-par le réseau privé Render contournent Cloudflare et peuvent définir cet
-en-tête eux-mêmes.** Le serveur HTTP du service accepte aussi le trafic privé;
-les en-têtes seuls (`CF-Connecting-IP`, `CF-Ray`, `Rndr-Id` ou `Host`) ne
-constituent pas une preuve cryptographique de passage par l’entrée publique.
-Le résolveur actuel ne peut donc pas distinguer un appel public d’un appel
-privé qui falsifie l’Edge. Les trois appels fournis ne testent pas ce chemin
-privé.
+**Cause exacte du blocage :** le serveur Render peut recevoir des appels privés
+qui contournent Cloudflare et falsifient `CF-Connecting-IP`. Render Hobby ne
+permet pas l’isolation native entre environnements. Aucun de ces en-têtes
+(`CF-Connecting-IP`, `CF-Ray`, `Rndr-Id` ou `Host`) ne prouve seul le passage
+par l’entrée publique.
+
+La PR prépare une passerelle Cloudflare Worker pour les seuls endpoints
+`GET /api/public-audit/quota` et `POST /api/public-audit`. L’IP fournie par
+l’entrée Cloudflare est signée avec HMAC-SHA-256 et liée à la méthode, au
+chemin, au corps, à l’origine, à un nonce et à un timestamp court. Le backend
+vérifie la signature et consomme le nonce par insertion atomique dans la clé
+unique existante avant de lire ou réserver un quota. Le même nonce ne peut donc
+pas être accepté par deux processus. L’IP est extraite uniquement de la
+signature validée; les en-têtes `CF-Connecting-IP`, `X-Forwarded-For` et
+`req.ip` reçus par Render sont ignorés.
+
+Les requêtes directes non signées vers le backend reçoivent 401; une clé ou un
+stockage de nonce absent fait échouer en 503 plutôt que de revenir à une IP
+non fiable. Les marqueurs de rejeu sont des clés HMAC distinctes dans l’espace
+des compteurs visiteurs; ils n’augmentent pas les compteurs de quota et ne
+nécessitent pas de DDL. Le test d’intégration ciblé a fait consommer
+simultanément le même nonce à deux processus Node contre un PostgreSQL jetable
+local : un seul a réussi, l’autre a été rejeté. Aucun contrôle structurel déjà
+validé ni test de quota antérieur n’a été relancé.
+
+La passerelle respecte le cookie visiteur existant via un sous-domaine même-site,
+CORS strict par origine configurée, credentials et transmission de `Set-Cookie`.
+Le staging et la production ont des origines et secrets séparés. La partie
+Worker est préparée dans la PR mais n’est pas déployée. Les noms
+`audit.flowpoint.pro` et `audit-staging.flowpoint.pro` n’existent pas encore en DNS.
 
 Sources officielles : [Render — client IP et proxy de confiance](https://render.com/articles/host-pocketbase-on-render),
 [Render — réseau privé](https://render.com/docs/private-network),
@@ -73,17 +94,35 @@ Sources officielles : [Render — client IP et proxy de confiance](https://rende
 [Render — web services gratuits](https://render.com/docs/free) et
 [tarifs Render](https://render.com/pricing).
 
-### Options Render et passerelle : coût et limites
+## Tests de cette mise à jour
+
+- `pnpm run check` : réussi.
+- `pnpm run test:public-audit` : 48/48 réussis, dont les tests de falsification,
+  signature, timestamp, nonce et sélection d’IP.
+- Build Worker compilé et tests du bundle : 11/11 réussis.
+- `pnpm run test:render-security` : 12/12 réussis.
+- `pnpm run build` dans `marketing` : réussi; `dist/index.cjs` et le bundle SSR
+  ont été générés.
+- Test HTTP du bundle compilé contre un PostgreSQL jetable local : les deux
+  endpoints rejettent les appels directs avec IP falsifiées (401), un GET signé
+  atteint le handler puis échoue fermé (503, audit désactivé), le rejeu reçoit
+  401, le POST signé atteint également son handler (503) et la page SSR répond
+  200 avec un `<title>`. Les deux seuls marqueurs en base correspondent aux
+  requêtes signées acceptées; le rejeu n’en ajoute aucun.
+- `pnpm run seo:validate` interroge le site public actuel et échoue déjà sur
+  `/resources/how-to-perform-website-seo-audit` (404, absent du hub et du
+  sitemap; titres/descriptions dupliqués). Cette route n’est pas touchée par la
+  passerelle; aucun changement SEO n’a été fait ici.
+- Le Worker n’a pas été déployé sur Cloudflare; la validation réelle via le
+  domaine de staging dépend des autorisations et opérations DNS décrites dans
+  [la procédure](./flowpoint-cloudflare-gateway-dns.md).
+
+### Render, forfait Cloudflare et DNS
 
 Render propose le blocage natif du trafic privé entre environnements de projet,
-mais l’utilisateur a confirmé que le workspace est actuellement sur **Hobby**.
-Cette option est réservée à Pro ou supérieur (Pro : 25 USD/mois hors calcul).
-Elle n’est donc pas disponible dans l’état actuel. Si Pro était autorisé plus
-tard, elle ne suffirait que si le service marketing et la base quota sont dans
-un environnement dédié, sans service non fiable; les services du même
-environnement restent joignables entre eux. Render précise que l’activation ne
-termine pas les connexions existantes. Un redémarrage staging pourrait les
-fermer, avec une brève indisponibilité possible.
+mais le workspace confirmé est sur **Hobby**. Cette option exige Pro ou
+supérieur et ne serait pas suffisante si un client non fiable partageait le même
+environnement. Aucun changement de forfait n’est demandé.
 
 Un service Web **Free** ne reçoit pas de connexions privées. Attention :
 Hobby désigne le plan du workspace; le plan de calcul du service est distinct.
@@ -99,37 +138,27 @@ redémarrer et consomme un quota de 750 heures partagé dans le workspace. Rende
 déconseille les services Free pour la production. Ne pas rétrograder sans accord;
 une mise à niveau ultérieure réactiverait l’accès privé.
 
-Si le workspace reste Hobby et que le service conserve son plan actuel, la
-solution stricte nécessite une passerelle publique qui ne reçoit pas le réseau
-privé. Le backend doit refuser toute requête d’audit non signée; la passerelle
-valide l’IP Cloudflare, signe l’IP avec HMAC lié à la méthode, au chemin, au
-corps et à une date courte, puis relaie uniquement les routes d’audit au backend
-privé. Sans vérification HMAC côté backend, un appel direct au service Render
-contournerait la passerelle.
+Le Worker préparé utilise les limites gratuites documentées de Cloudflare :
+100 000 requêtes par jour et 10 ms de CPU par invocation. Le plafond FlowPoint
+est de 10 audits globaux par jour. Le plan Workers payant (à partir de
+5 USD/mois) n’est pas nécessaire selon ce volume et n’est pas autorisé.
 
-Options de passerelle non créées :
-
-- **Render Web Service Free** : coût de calcul 0 USD, mais nouveau service
-  sujet aux délais d’endormissement et limites ci-dessus. Le cookie visiteur
-  actuel est `HttpOnly; SameSite=Lax`; un hôte séparé `.onrender.com` est
-  cross-site pour `flowpoint.pro`. Un sous-domaine même-site, CORS avec
-  credentials et transfert du cookie demanderaient une entrée DNS.
-- **Cloudflare Worker** : le plan Free comprend 100 000 requêtes/jour et 10 ms
-  CPU par invocation. Le plan payant coûte au minimum 5 USD/mois et inclut
-  10 millions de requêtes et 30 millions de millisecondes CPU/mois, puis usage
-  facturé. Un Worker signerait l’IP à l’entrée publique; le backend n’accepterait
-  que la signature. Un domaine personnalisé requiert une zone Cloudflare active.
-  `workers.dev` évite le DNS, mais ne préserverait pas le cookie HttpOnly
-  `SameSite=Lax` depuis `flowpoint.pro` sans refonte du flux.
+Cloudflare exige une zone active pour un domaine personnalisé. Les serveurs DNS
+publics sont actuellement chez Namecheap; l’ajout de `audit.flowpoint.pro`
+nécessitera donc un transfert d’autorité complet vers Cloudflare, après
+inventaire et comparaison de toute la zone. L’inventaire public du 30 novembre
+est dans [la procédure passerelle et DNS](./flowpoint-cloudflare-gateway-dns.md);
+il inclut Google Workspace, SPF, les deux sélecteurs DKIM publiés, DMARC,
+Search Console, `flowpoint.pro` et `app.flowpoint.pro`. La photographie DNS
+publique ne peut pas révéler les enregistrements non interrogés; l’export
+Namecheap reste nécessaire avant un transfert.
 
 Les règles IP entrantes des services Web requièrent Scale ou Enterprise, mais
-filtrent uniquement Internet public et ne bloquent pas le réseau privé. Aucun
-plan, service ou réglage Render n’a été ajouté. Le service et la base quota sont
-supposés partager un environnement, mais l’utilisateur a indiqué ne pas en être
-certain; la liste des autres services n’est pas vérifiée. Sous Hobby avec un
-service Web payant, aucune option native ne respecte simultanément les exigences
-de sécurité, disponibilité et coût. Le statut reste **NO-GO**. Ne rien
-rétrograder, créer, facturer ni router sans accord explicite.
+ne couvrent pas le réseau privé. Aucun changement de plan, DNS, Worker ou Render
+n’a été effectué. La passerelle est seulement préparée dans le code. Le statut
+reste **NO-GO pour le déploiement et la bascule** jusqu’à l’inventaire et au
+transfert DNS autorisé, la configuration du secret dans Cloudflare et Render,
+le déploiement manuel puis les vérifications de staging.
 
 La sonde temporaire a été entièrement retirée du code, du bundle et des tests
 après collecte des trois résultats. Les variables Render de la sonde doivent
@@ -139,14 +168,16 @@ effectué par cette mise à jour.
 ## Préparation de la fusion et de la bascule
 
 - La PR #556 demeure ouverte; aucune fusion n’a été effectuée.
-- Le code et le rapport sont préparés sur la branche isolée de diagnostic; la
-  PR #556 reste ouverte et aucune fusion n’a été effectuée.
-- Aucun contrôle structurel PostgreSQL déjà validé n’a été relancé. Le test
-  multi-processus a utilisé uniquement une instance PostgreSQL jetable locale.
-- Avant fusion autorisée : choisir une solution d’ingress approuvée, confirmer
-  l’environnement Render et attendre les validations exigées par la branche.
-- Avant déploiement manuel autorisé : vérifier le SHA approuvé et `/healthz`
-  sur le service Render existant.
+- Le Worker et sa validation HMAC sont préparés sur la branche isolée de
+  diagnostic; la PR #556 reste ouverte et aucune fusion n’a été effectuée.
+- Aucun contrôle structurel PostgreSQL déjà validé ni le test quota
+  multi-processus antérieur n’a été relancé. Le nouveau test ciblé a utilisé
+  uniquement un PostgreSQL jetable local pour vérifier que deux processus
+  concurrents ne peuvent consommer le même nonce qu’une fois.
+- Avant fusion autorisée : terminer les tests de la PR et effectuer la revue.
+- Avant déploiement manuel autorisé : effectuer l’inventaire Namecheap, activer
+  la zone Cloudflare Free, transférer les serveurs DNS après validation de tous
+  les enregistrements, puis configurer les deux secrets et l’URL Worker.
 - Avant bascule autorisée : vérifier SSR, routes SEO, noindex et absence de
   tracking sur staging; confirmer domaines/TLS, retour arrière et disponibilité
   de Replit. Aucun audit POST réel n’est lancé par ces contrôles.

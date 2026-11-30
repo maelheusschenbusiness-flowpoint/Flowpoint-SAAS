@@ -39,7 +39,14 @@ app.get("/favicon.ico", (_req, res) => {
 });
 
 app.use(
-  express.json(),
+  express.json({
+    verify(req, _res, body) {
+      const path = (req.url ?? "").split("?", 1)[0];
+      if (path === "/api/public-audit") {
+        (req as Request & { rawBody?: Buffer }).rawBody = Buffer.from(body);
+      }
+    },
+  }),
 );
 
 export function log(message: string, source = "express") {

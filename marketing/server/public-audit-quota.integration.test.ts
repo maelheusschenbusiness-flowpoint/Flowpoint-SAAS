@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createHmac, randomUUID } from "node:crypto";
 import test, { after } from "node:test";
+import { once } from "node:events";
 import ipaddr from "ipaddr.js";
 import type { Request, Response } from "express";
 import { resolve } from "node:path";
 import {
   closePublicAuditQuotaPool,
+  consumePublicAuditGatewayNonce,
   getPublicAuditQuotaPool,
   PublicAuditBusyError,
   PublicAuditQuotaError,
@@ -88,6 +91,7 @@ function fakeRequest(
   if (cookie) headers.cookie = cookie;
   return {
     headers,
+    publicAuditClientIp: ip,
     secure: true,
     ip,
     get(name: string) {
@@ -402,6 +406,60 @@ test(
             AND quota_key = ANY($1::text[])
             AND day_utc = $2::date`,
         [[networkKey, globalKey, ...visitorKeys], new Date().toISOString().slice(0, 10)],
+      );
+    }
+  },
+);
+
+test(
+  "gateway replay nonce is accepted only once across separate server processes",
+  { skip: !runDatabaseTest },
+  async (context) => {
+    const secret = process.env.SESSION_SECRET;
+    if (!secret || secret.length < 32) {
+      context.skip("A configured test session secret is required.");
+      return;
+    }
+
+    const nonce = randomUUID().replaceAll("-", "");
+    const nonceKey = digest(`gateway-replay:${nonce}`);
+    const workerPath = resolve(
+      process.cwd(),
+      "server/public-audit-gateway-nonce-process-worker.ts",
+    );
+
+    const runWorker = async () => {
+      const child = spawn(process.execPath, ["--import", "tsx", workerPath], {
+        cwd: process.cwd(),
+        env: {
+          ...process.env,
+          PUBLIC_AUDIT_GATEWAY_NONCE: nonce,
+        },
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+        stdout += chunk;
+      });
+      child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+        stderr += chunk;
+      });
+      const [exitCode] = (await once(child, "close")) as [number];
+      assert.equal(exitCode, 0, stderr);
+      return (JSON.parse(stdout.trim()) as { accepted: boolean }).accepted;
+    };
+
+    try {
+      const results = await Promise.all([runWorker(), runWorker()]);
+      assert.deepEqual(results.sort(), [false, true]);
+    } finally {
+      await getTestPool().query(
+        `DELETE FROM public_audit_quota_counters
+          WHERE quota_type = 'visitor'
+            AND quota_key = $1
+            AND day_utc = '2000-01-01'::date`,
+        [nonceKey],
       );
     }
   },

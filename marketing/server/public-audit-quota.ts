@@ -138,15 +138,10 @@ function getVisitorKey(req: Request, res: Response): string {
 }
 
 export function resolvePublicAuditNetworkIp(req: Request): string {
-  // Render's public web-service ingress passes through Cloudflare. Use only
-  // its client-IP header: Express req.ip depends on proxy-hop configuration,
-  // and X-Forwarded-For can contain caller-supplied entries.
-  //
-  // This is intentionally for public-ingress requests. Render private-network
-  // traffic bypasses Cloudflare, so this function cannot authenticate the
-  // header's origin. Deployments must exclude untrusted private callers or
-  // place an authenticated gateway in front of this endpoint.
-  const clientIp = req.get("cf-connecting-ip")?.trim();
+  // The audit route authenticates this value from the edge gateway's HMAC.
+  // Never fall back to a caller-controlled proxy header or Express req.ip.
+  const clientIp = (req as Request & { publicAuditClientIp?: string })
+    .publicAuditClientIp;
   if (!clientIp || clientIp.includes(",")) {
     throw new PublicAuditUnavailableError();
   }
@@ -156,6 +151,28 @@ export function resolvePublicAuditNetworkIp(req: Request): string {
   } catch {
     throw new PublicAuditUnavailableError();
   }
+}
+
+export async function consumePublicAuditGatewayNonce(
+  nonce: string,
+): Promise<boolean> {
+  if (!/^[a-f0-9]{32}$/i.test(nonce)) return false;
+  const nonceKey = hmac(`gateway-replay:${nonce}`);
+  // A fixed partition makes the unique key stable across UTC midnight. Expiry
+  // is controlled by expires_at and the existing cleanup job.
+  const noncePartition = "2000-01-01";
+  const expiresAt = new Date(Date.now() + 2 * 60 * 1000).toISOString();
+  const result = await getPublicAuditQuotaPool().query(
+    `INSERT INTO public_audit_quota_counters
+       (quota_type, quota_key, day_utc, used, expires_at, updated_at)
+     VALUES ('visitor', $1, $2::date, 1, $3::timestamptz, now())
+     ON CONFLICT (quota_type, quota_key, day_utc) DO NOTHING
+     RETURNING quota_key`,
+    [nonceKey, noncePartition, expiresAt],
+  );
+  // The existing unique key makes nonce redemption atomic across Render
+  // processes. The namespaced HMAC cannot overlap ordinary visitor keys.
+  return result.rows.length === 1;
 }
 
 function getNetworkKey(req: Request): string {

@@ -16,6 +16,12 @@ import {
   createPublicAuditReport,
   getPublicAuditFailureMessage,
 } from "./public-audit-report";
+import {
+  PublicAuditGatewayAuthError,
+  PublicAuditGatewayUnavailableError,
+  verifyPublicAuditGatewayRequest,
+  type PublicAuditGatewayVerifier,
+} from "./public-audit-gateway";
 
 const ALLOWED_PUBLIC_ORIGINS = new Set([
   "https://flowpoint.pro",
@@ -68,6 +74,7 @@ const auditRequestSchema = z
 
 type PublicAuditRouteOptions = {
   createReport?: typeof createPublicAuditReport;
+  verifyGateway?: PublicAuditGatewayVerifier;
 };
 
 function isMissingAuditTable(error: unknown): boolean {
@@ -141,9 +148,37 @@ export function registerPublicAuditRoutes(
 ): void {
   startPublicAuditQuotaCleanup();
   const createReport = options.createReport ?? createPublicAuditReport;
+  const verifyGateway =
+    options.verifyGateway ?? verifyPublicAuditGatewayRequest;
+  const requireGateway = async (req: Request, res: Response, next: () => void) => {
+    try {
+      await verifyGateway(req);
+      next();
+    } catch (error) {
+      if (error instanceof PublicAuditGatewayUnavailableError) {
+        res.status(503).json({
+          code: "PUBLIC_AUDIT_UNAVAILABLE",
+          message: "The public website audit is temporarily unavailable.",
+        });
+        return;
+      }
+      if (error instanceof PublicAuditGatewayAuthError) {
+        res.status(401).json({
+          code: "PUBLIC_AUDIT_UNAUTHENTICATED",
+          message: "This request is not authorized.",
+        });
+        return;
+      }
+      res.status(503).json({
+        code: "PUBLIC_AUDIT_UNAVAILABLE",
+        message: "The public website audit is temporarily unavailable.",
+      });
+    }
+  };
 
   app.get(
     "/api/public-audit/quota",
+    requireGateway,
     quotaReadRateLimit,
     async (req, res) => {
       if (!ensureEnabled(res)) return;
@@ -160,6 +195,7 @@ export function registerPublicAuditRoutes(
 
   app.post(
     "/api/public-audit",
+    requireGateway,
     auditRateLimit,
     async (req, res) => {
       if (!ensureEnabled(res)) return;

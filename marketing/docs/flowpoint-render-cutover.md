@@ -97,19 +97,25 @@ inventer de jeton DNS.
 
 Les contrôles structurels PostgreSQL de `flowpoint_audit_staging` communiqués
 par l’utilisateur le 26 novembre 2026 restent clôturés; **ne pas les relancer**.
-Le seul test PostgreSQL exécuté pour ce chantier a utilisé une instance jetable
-locale et a vérifié le partage du quota entre six processus Node indépendants.
-Aucune base de production n’a été consultée.
+Le test fonctionnel antérieur du quota a utilisé une instance jetable locale et
+a vérifié le partage du quota entre six processus Node indépendants. Cette mise
+à jour a exécuté uniquement un nouveau test ciblé sur le rejeu : deux processus
+Node concurrents contre un PostgreSQL jetable local, un nonce accepté une seule
+fois. Aucune base de production n’a été consultée.
 
 Les trois observations Render confirment que `req.ip` diffère de l’empreinte
-Edge et que le canari `X-Forwarded-For` est présent mais non sélectionné. Le
-quota utilise maintenant `CF-Connecting-IP` pour les requêtes publiques.
-Toutefois, Render documente que les appels par réseau privé contournent
-Cloudflare et peuvent falsifier directement cet en-tête. L’application ne
-dispose pas d’un signal d’ingress authentifié pour distinguer les deux chemins.
-**État actuel : NO-GO tant que l’isolation réseau Render de l’environnement
-existant n’est pas résolue. Le workspace est confirmé Hobby; le service et la
-base semblent partager un environnement, mais cette affectation n’est pas sûre.
+Edge et que le canari `X-Forwarded-For` est présent mais non sélectionné.
+Toutefois, un appel privé Render peut encore falsifier directement
+`CF-Connecting-IP`. La passerelle et son contrôle backend sont maintenant
+préparés dans la PR : l’IP de l’entrée Cloudflare est liée par HMAC à la
+méthode, au chemin, au corps, à l’origine, au timestamp et à un nonce à usage
+unique. Les deux endpoints sont les seuls que le Worker relaie. Le backend
+refuse les appels directs non signés et ne lit plus les en-têtes IP reçus de
+Render. Les quotas 10/5/2 restent inchangés.
+
+**État actuel : NO-GO pour le déploiement et la bascule.** Le workspace est
+confirmé Hobby; le service et la base semblent partager un environnement, mais
+cette affectation n’est pas sûre. Le Worker et son secret ne sont pas déployés.
 
 Render offre un blocage natif des connexions privées inter-environnements, mais
 il requiert Pro ou supérieur. Le workspace Hobby n’y a pas accès; Pro coûte
@@ -126,76 +132,67 @@ exact avant tout changement. Passer à Free imposerait des réveils pouvant dure
 environ une minute après 15 minutes d’inactivité; Render déconseille ce plan
 pour la production, et une mise à niveau ultérieure réactiverait l’accès privé.
 
-Les règles IP entrantes de service sont réservées à Scale/Enterprise et ne
-couvrent que le trafic Internet public; elles ne règlent pas l’accès privé.
-Documentation : [réseau privé](https://render.com/docs/private-network),
-[projets et isolation](https://render.com/docs/projects),
-[règles IP](https://render.com/docs/inbound-ip-rules) et
-[services gratuits](https://render.com/docs/free),
-[tarifs](https://render.com/pricing). Aucun service ni plan n’a été ajouté.
+Les règles IP entrantes Render sont réservées à Scale/Enterprise et ne couvrent
+que le trafic Internet public; elles ne règlent pas l’accès privé. La solution
+préparée est un Cloudflare Worker sur le forfait gratuit : 100 000 requêtes par
+jour et 10 ms de CPU par invocation, contre le plafond FlowPoint de 10 audits
+globaux par jour. Le forfait Workers payant à partir de 5 USD/mois n’est pas
+nécessaire. Références : [réseau privé Render](https://render.com/docs/private-network),
+[projets Render](https://render.com/docs/projects),
+[limites Cloudflare Workers](https://developers.cloudflare.com/workers/platform/limits/)
+et [domaines Worker](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/).
 
-Si une passerelle est autorisée plus tard, elle devra signer l’IP client par
-HMAC et le backend devra refuser toute requête d’audit non signée. Une
-passerelle Render Free coûte 0 USD en calcul mais s’endort après 15 minutes et
-met environ une minute à se réveiller; elle n’est pas adaptée à la disponibilité
-attendue. Une Cloudflare Worker peut rester à 0 USD sous 100 000 requêtes/jour,
-ou coûter au minimum 5 USD/mois sur le plan payant; elle requiert une zone
-Cloudflare et un domaine personnalisé. Dans les deux cas, un sous-domaine
-même-site et une entrée DNS sont nécessaires pour préserver le cookie visiteur
-`HttpOnly; SameSite=Lax`. Ne créer ni service ni route DNS avant approbation.
+Un domaine personnalisé exige une zone Cloudflare active. Les serveurs DNS
+publics pointent encore vers Namecheap; la procédure doit donc transférer
+l’autorité DNS complète vers Cloudflare et préserver chaque enregistrement.
+L’inventaire public et les étapes de migration/retour sont dans
+[la procédure passerelle et DNS](./flowpoint-cloudflare-gateway-dns.md).
 
-Utiliser cette procédure unique après qu’une option a été approuvée, sans
-répéter les contrôles PostgreSQL structurels :
+Procédure unique après autorisations distinctes, sans répéter les contrôles
+PostgreSQL structurels :
 
-1. Si l’option Pro est explicitement autorisée, confirmer le plan, l’environnement
-   dédié, ses seuls services de confiance et la base quota; activer l’isolation
-   inter-environnements puis redémarrer le staging de façon contrôlée. Sinon,
-   conserver le NO-GO jusqu’à l’approbation d’une passerelle et de son DNS.
-2. Conserver les quatre quotas déjà confirmés par l’utilisateur :
+1. Garder les quotas confirmés sans changement :
    `PUBLIC_AUDIT_TEST_MODE=false`, `PUBLIC_AUDIT_DAILY_LIMIT=10`,
-   `PUBLIC_AUDIT_NETWORK_DAILY_LIMIT=5` et `PUBLIC_AUDIT_MAX_CONCURRENT=2`.
-   Ne pas les modifier.
-3. Dans Render staging, supprimer `PUBLIC_AUDIT_IP_DIAGNOSTIC_TOKEN` et
-   désactiver `PUBLIC_AUDIT_IP_DIAGNOSTIC` si la variable existe.
-4. Attendre l’autorisation explicite de déploiement, puis déployer le SHA final
-   examiné de la PR #556 sur le service existant; ne pas appliquer `render.yaml`.
-5. Vérifier en lecture seule `/healthz`, le code HTTP, `X-Robots-Tag` sur
-   `.onrender.com`, le rendu SSR, les routes publiques et l’absence de tracking.
-   Ne pas lancer de POST d’audit réel ni de commande PostgreSQL structurelle.
-6. Vérifier que la sonde temporaire n’existe plus dans le bundle déployé et que
-   les contrôles GitHub de la PR sont au vert. Si le blocage réseau privé reste
-   ouvert, arrêter ici : ne pas fusionner et ne pas basculer le DNS.
-7. Après un GO explicite et une autorisation DNS distincte, appliquer uniquement
-   la modification DNS prévue plus bas; garder Replit actif jusqu’aux contrôles
-   de production et au plan de retour arrière.
+   `PUBLIC_AUDIT_NETWORK_DAILY_LIMIT=5`,
+   `PUBLIC_AUDIT_MAX_CONCURRENT=2`.
+2. Exporter tous les Host Records Namecheap, les comparer à la zone Cloudflare
+   et préserver Google Workspace MX, SPF, DKIM, DMARC, Search Console,
+   `flowpoint.pro`, `www` et `app.flowpoint.pro`. Ne changer aucun serveur DNS
+   sans autorisation distincte.
+3. Après autorisation DNS, activer Cloudflare Free et changer les serveurs NS
+   uniquement après comparaison complète; garder l’apex sur Replit et `app`
+   sur son CNAME Render existant.
+4. Après autorisation de création/déploiement, déployer d’abord le Worker
+   staging sur `audit-staging.flowpoint.pro`, avec un secret staging distinct
+   dans Cloudflare et Render. Configurer `PUBLIC_AUDIT_GATEWAY_SITE_ORIGIN` et
+   `VITE_PUBLIC_AUDIT_GATEWAY_URL` pour l’environnement staging. Pour la
+   production, ne lier `audit.flowpoint.pro` et ne configurer ses secrets qu’avec
+   autorisation distincte; ne jamais publier ou transmettre une valeur secrète.
+5. Déployer manuellement le SHA approuvé sur le service Render existant
+   seulement après autorisation; ne pas appliquer `render.yaml`.
+6. Vérifier `/healthz`, SSR, les routes SEO, `noindex` du domaine Render, CORS,
+   le cookie, le rejet 401 des appels directs non signés et l’absence de
+   tracking hors domaine public. Ne pas lancer un audit réel ni une commande
+   PostgreSQL structurelle sans autorisation spécifique.
+7. Garder Replit actif et les zones DNS des deux fournisseurs intactes pendant
+   l’observation. Toute bascule de l’apex vers Render et toute fusion demandent
+   une autorisation distincte.
 
 Voir le [rapport de préparation](./flowpoint-render-readiness.md) pour les
-empreintes, le test de quota inter-processus et l’analyse de falsification.
-Cette préparation ne déploie rien, ne modifie pas le DNS et ne fusionne pas la
-PR #556.
+empreintes, les résultats complets des tests et l’unique test PostgreSQL ciblé
+du rejeu. La préparation ne déploie rien, ne modifie pas le DNS et ne fusionne
+pas la PR #556.
 
-## Étapes chez Namecheap — uniquement après approbation DNS explicite
+## Bascule de l’apex — uniquement après approbation DNS distincte
 
-1. Dans **Domain List → Manage → Nameservers**, confirmer que les serveurs
-   restent `dns1.registrar-servers.com` et `dns2.registrar-servers.com`. Si
-   Namecheap n’est plus l’autorité DNS, ne pas éditer cette zone; arrêter et
-   identifier l’autorité actuelle.
-2. Ouvrir **Advanced DNS → Host Records**. Enregistrer la zone actuelle et le
-   TTL avant toute modification. Vérifier le relevé ci-dessus dans l’interface.
-3. Modifier seulement l’enregistrement `A`, hôte `@`, en remplaçant
-   `34.111.179.208` par `216.24.57.1`; choisir le TTL `1 min` si disponible.
-   S’il existe plusieurs A records, un AAAA `@`, une redirection de domaine,
-   ou un autre enregistrement inattendu, s’arrêter au lieu de supprimer
-   d’autres lignes.
-4. Ne pas ajouter d’enregistrement DNS pour `www`, ni modifier le CNAME `www`
-   existant, les MX, les TXT, le SPF, les enregistrements de vérification ou
-   les noms de serveurs. Le CNAME `www → flowpoint.pro` existe déjà et suivra
-   l’apex vers Render.
-5. Après propagation, vérifier avec un résolveur public que `A flowpoint.pro`
-   renvoie uniquement `216.24.57.1`, et que les MX/TXT préexistants sont
-   toujours présents. Revenir dans Render et cliquer **Verify** pour
-   `flowpoint.pro`; attendre la vérification et l’émission TLS avant le
-   contrôle de production.
+Après le transfert Namecheap → Cloudflare et l’approbation explicite de la
+bascule, remplacer dans la zone Cloudflare seulement l’origine de `@` par
+l’enregistrement A indiqué par Render pour `flowpoint.pro` (la valeur observée
+dans la procédure précédente était `216.24.57.1`; vérifier la valeur actuelle
+dans Render avant usage). Garder `www → flowpoint.pro`, les MX et tous les
+enregistrements TXT/DKIM/DMARC intacts. Garder Replit actif jusqu’à la fin des
+vérifications. Les instructions exhaustives de migration et de retour figurent
+dans [la procédure passerelle et DNS](./flowpoint-cloudflare-gateway-dns.md).
 
 ## Vérifications après la bascule
 
@@ -225,11 +222,14 @@ l’historique.
 ## Retour arrière
 
 Si Render échoue, garder Replit actif. Après autorisation DNS explicite,
-remettre uniquement l’enregistrement `A @` à la valeur relevée avant la
-bascule (`34.111.179.208`) et restaurer son TTL antérieur. Ne pas supprimer ou
-réinitialiser le PostgreSQL Render; identifier d’abord les leads reçus sur
-Render et les réconcilier séparément après autorisation. Les caches DNS peuvent
-retarder le retour complet.
+remettre uniquement l’enregistrement `A @` de la zone Cloudflare à la valeur
+relevée avant la bascule (`34.111.179.208`) et restaurer son TTL antérieur. Si
+l’autorité Cloudflare doit elle-même être annulée, remettre les serveurs NS
+Namecheap d’origine après avoir confirmé que la zone Namecheap intacte contient
+tous les enregistrements actuels. Ne pas supprimer ou réinitialiser le
+PostgreSQL Render; identifier d’abord les leads reçus sur Render et les
+réconcilier séparément après autorisation. Les caches DNS peuvent retarder le
+retour complet.
 
 Ne désactiver aucun service avant que le fonctionnement Render ait été validé
 explicitement et qu’une autorisation distincte ait été donnée. Il n’existe
