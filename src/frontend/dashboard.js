@@ -10256,6 +10256,10 @@ function renderBilling() {
       if (a.includedFrom === 'standard') return true;
       if (a.includedFrom === 'pro'   && planLevel >= 1) return true;
       if (a.includedFrom === 'ultra' && planLevel >= 2) return true;
+      // Inclusion annoncee par le serveur pour CETTE organisation (GET /api/addons -> definitions[key].includedInPlan),
+      // dont les droits acquis (Ultra cree avant le 25/11/2026 : keywordDomination, sans ligne org_addons) : « Inclus ✓ », jamais « Désactiver ».
+      const _srvDef = window.FP_DATA && window.FP_DATA.addons && window.FP_DATA.addons.definitions && window.FP_DATA.addons.definitions[a.key];
+      if (_srvDef && _srvDef.includedInPlan === true) return true;
       return false;
     };
     // Plan non autorisé à l'achat (catalogue serveur : allowedPlans) : jamais de bouton « Activer ».
@@ -10461,7 +10465,7 @@ function renderBilling() {
         if (x.includedFrom === 'ultra' && planLvl >= 2) return true;
         return false;
       };
-      const isInc = incFn(a);
+      const isInc = incFn(a) || inc; // inc = isIncluded(a) : inclut les droits acquis annonces par le serveur
       const accentColor = ['#f59e0b','#2563EB','#22c55e','#ef4444'][Math.floor(idx / 4) % 4];
       const featuresHtml = (a.features || []).map(f =>
         `<div style="display:flex;align-items:flex-start;gap:8px;padding:8px 0;border-bottom:1px solid var(--fp-border)">
