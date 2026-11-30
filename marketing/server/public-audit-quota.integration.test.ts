@@ -82,10 +82,17 @@ function fakeRequest(
   cookie?: string,
   ip = "198.51.100.42",
 ): Request {
+  const headers: Record<string, string> = {
+    "cf-connecting-ip": ip,
+  };
+  if (cookie) headers.cookie = cookie;
   return {
-    headers: cookie ? { cookie } : {},
+    headers,
     secure: true,
     ip,
+    get(name: string) {
+      return headers[name.toLowerCase()];
+    },
   } as unknown as Request;
 }
 
