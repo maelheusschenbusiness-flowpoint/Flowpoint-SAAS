@@ -3,7 +3,7 @@
  *   - Pro + add-on actif   -> 200 sur toutes les routes ;
  *   - Pro sans add-on      -> 402 ADDON_REQUIRED ;
  *   - Standard             -> 403 PLAN_REQUIRED (meme avec une ligne org_addons) ;
- *   - Ultra                -> inchange (acces par le plan ; generation IA = add-on requis) ;
+ *   - Ultra                -> comme Pro (add-on requis, 402 sinon) ;
  *   - planificateur        -> ne publie que pour les organisations autorisees.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -105,26 +105,21 @@ describe("Standard : 403 PLAN_REQUIRED (garde de plan), meme avec une ligne add-
   });
 });
 
-describe("Ultra : comportement inchange", () => {
-  it("routes de lecture/brouillon : acces par le plan, sans add-on", async () => {
+describe("Ultra : add-on requis comme Pro (aucun plan n'inclut aiGbpPosting)", () => {
+  it.each(ROUTES)("sans add-on : %s %s (%s) -> 402 ADDON_REQUIRED", async (m, path, name) => {
     st.plan = "ultra"; st.addonActive = false;
-    expect((await call("get", "/gbp-posts", "list")).status).toBe(200);
-    expect((await call("post", "/gbp-posts", "create")).status).toBe(201);
-    expect((await call("post", "/gbp-posts/p1/publish", "publish")).status).toBe(200);
+    const r = await call(m, path, name);
+    expect(r.status).toBe(402);
+    expect(r.body.code).toBe("ADDON_REQUIRED");
   });
-  it("generation IA : add-on requis (402), 200 avec add-on", async () => {
-    st.plan = "ultra"; st.addonActive = false;
-    const denied = await call("post", "/gbp-posts/ai-generate", "generate");
-    expect(denied.status).toBe(402);
-    expect(denied.body.code).toBe("ADDON_REQUIRED");
-    clearAddonEntitlementCache();
-    st.addonActive = true;
-    expect((await call("post", "/gbp-posts/ai-generate", "generate")).status).toBe(200);
+  it.each(ROUTES)("avec add-on : %s %s (%s) -> 200", async (m, path, name, status) => {
+    st.plan = "ultra"; st.addonActive = true;
+    expect((await call(m, path, name)).status).toBe(status);
   });
 });
 
 describe("planificateur : droit verifie par organisation", () => {
-  it("resolveGbpPostingEntitlement : standard denied, pro sans add-on denied, pro avec add-on granted, ultra granted", async () => {
+  it("resolveGbpPostingEntitlement : standard denied, pro/ultra sans add-on denied, avec add-on granted", async () => {
     const { resolveGbpPostingEntitlement } = await import("../middlewares/planGate.js");
     st.plan = "standard"; st.addonActive = true; clearAddonEntitlementCache();
     expect(await resolveGbpPostingEntitlement(ORG)).toBe("denied");
@@ -133,6 +128,8 @@ describe("planificateur : droit verifie par organisation", () => {
     st.addonActive = true; clearAddonEntitlementCache();
     expect(await resolveGbpPostingEntitlement(ORG)).toBe("granted");
     st.plan = "ultra"; st.addonActive = false; clearAddonEntitlementCache();
+    expect(await resolveGbpPostingEntitlement(ORG)).toBe("denied");
+    st.addonActive = true; clearAddonEntitlementCache();
     expect(await resolveGbpPostingEntitlement(ORG)).toBe("granted");
   });
 });
