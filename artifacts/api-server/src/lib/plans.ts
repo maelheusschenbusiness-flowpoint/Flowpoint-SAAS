@@ -401,6 +401,18 @@ export const COMING_SOON_ADDONS = new Set<string>([
   // Only Google Workspace OIDC works today (plan feature, not this addon).
   "ssoEnterprise",
 
+  // ── RETRAIT TEMPORAIRE DE LA VENTE (jusqu'a certification de l'achat) ──────────────────────
+  // Ces add-ons etaient achetables en production via des prix LIVE codes en dur, sans prix TEST ni
+  // parcours d'achat certifie. Definitions, lignes org_addons, droits et abonnements existants sont
+  // CONSERVES (aucune desactivation) ; seule la vente est fermee (activation 503, devis ADDON_COMING_SOON).
+  // REMISE EN VENTE : retirer ces cles d'ici + les remettre dans _PRO_EXCLUSIVE (et BETA_ADDONS si besoin)
+  // une fois les variables STRIPE_TEST_PRICE_ID_ADDON_* posees et l'achat TEST certifie.
+  // aiGbpPosting : reste Pro + Ultra par definition ; routes /gbp-posts protegees par requireAddon.
+  "aiGbpPosting",
+  "marketIntelligence",
+  "aiCro",
+  "revenueLeak",
+
   // customDomain: route exists but feature is not commercially available yet for
   // Standard/Pro. Included in Ultra but still "coming soon" functionally.
   // getAddonStatus returns "included" first for Ultra users so this is safe.
@@ -445,14 +457,11 @@ export const BETA_ADDONS = new Set<string>([
   // BETA_ADDONS ∩ PLAN_INCLUDED_ADDONS is a valid non-empty set by design.
   //
   // Dépendance snippet onsite
+  // behavioralAI / aiForecasting : restent BETA (inclus Ultra, achat Pro ferme temporairement).
+  // aiCro / revenueLeak / marketIntelligence / aiGbpPosting : COMING_SOON (retrait temporaire de la vente).
   "behavioralAI",
-  "revenueLeak",
-  "aiCro",
   // Couverture données partielle / DFS non complète
   "aiForecasting",
-  "marketIntelligence",
-  // Dépendance OAuth externe
-  "aiGbpPosting",
   // Route /seo/backlinks réelle + requireAddon gate. DFS backlink integration
   // partielle (endpoint live, couverture données limitée). Inclus Pro & Ultra.
   "backlinkIntelligence",
@@ -637,9 +646,8 @@ const _PRO_EXCLUSIVE = new Set<string>([
   //          crmIntegration, aiExecutiveReport, aiWorkflows, localDominationMaps,
   //          zapierIntegration (all COMING_SOON)
   "keywordDomination",
-  "aiGbpPosting",
-  "aiCro", "behavioralAI", "revenueLeak",
-  "aiForecasting", "marketIntelligence",
+  // behavioralAI / aiForecasting : achat Pro ferme temporairement (restent inclus Ultra, sans facturation).
+  // aiGbpPosting, aiCro, revenueLeak, marketIntelligence : COMING_SOON temporaire (voir COMING_SOON_ADDONS).
   "enterprisePermissions",
 ]);
 
