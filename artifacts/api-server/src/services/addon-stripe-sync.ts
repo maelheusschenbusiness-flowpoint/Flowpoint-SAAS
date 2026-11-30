@@ -28,7 +28,7 @@
  *   new billing cycle and prorations.
  */
 
-import { ADDON_PRICE_IDS, PLAN_INCLUDED_ADDONS, getIncludedAddonsForOrg, getAddonPriceId, getPlanForPriceId } from "../lib/plans.js";
+import { PLAN_INCLUDED_ADDONS, getIncludedAddonsForOrg, getAddonPriceId, getPlanForPriceId, priceModeFromStripeKey } from "../lib/plans.js";
 import { loadBillingContext } from "./billing-context.js";
 import { createStripeClient, getStripeKey } from "./stripe-factory.js";
 import { logger } from "../lib/logger.js";
@@ -160,8 +160,15 @@ async function syncAddonWithStripeUnlocked(
   if (!stripeKey) return { synced: false, reason: "no_stripe_key" };
   if (ONE_TIME_ADDONS.has(addonKey)) return { synced: false, reason: "one_time_addon" };
 
+  // Mode TEST : prix TEST uniquement. Variable TEST absente -> refus explicite, AUCUN appel Stripe
+  // (jamais de repli sur l'id LIVE). Mode LIVE : prix LIVE uniquement.
   const priceId = getAddonPriceId(addonKey, stripeKey);
-  if (!priceId) return { synced: false, reason: "no_price_id" };
+  if (!priceId) {
+    return {
+      synced: false,
+      reason: priceModeFromStripeKey(stripeKey) === "test" ? "addon_test_price_not_configured" : "no_price_id",
+    };
+  }
 
   try {
     const ctx = await loadBillingContext(orgId);
@@ -180,7 +187,7 @@ async function syncAddonWithStripeUnlocked(
       const isFlowPointPlanSub = (s: StripeSub) => {
         if (s.metadata?.["addonSub"]) return false;
         const items = s.items?.data ?? [];
-        return items.length > 0 && items.some(it => getPlanForPriceId(it.price?.id ?? "") !== null);
+        return items.length > 0 && items.some(it => getPlanForPriceId(it.price?.id ?? "", stripeKey) !== null);
       };
       const planSub: StripeSub | undefined =
         liveSubs.data.find((s: StripeSub) => s.metadata?.["orgId"] === orgId && !s.metadata?.["addonSub"]) ??

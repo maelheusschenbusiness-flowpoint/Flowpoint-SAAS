@@ -113,12 +113,20 @@ vi.mock("../middlewares/requireRole.js", () => ({
   canWrite:  (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
 
+const _PLAN_PRICES_LIVE: Record<string, string> = {
+  standard: PRICE_STD,
+  pro:      PRICE_PRO,
+  ultra:    "price_ultra_live",
+};
 vi.mock("../lib/plans.js", () => ({
-  PLAN_PRICE_IDS: {
-    standard: PRICE_STD,
-    pro:      PRICE_PRO,
-    ultra:    "price_ultra_live",
-  },
+  PLAN_PRICE_IDS: _PLAN_PRICES_LIVE,
+  PLAN_PRICE_IDS_TEST: {},
+  ADDON_PRICE_IDS_TEST: {},
+  getPlanPriceId: (plan: string) => _PLAN_PRICES_LIVE[plan.toLowerCase()],
+  getAddonPriceId: () => undefined,
+  requireAddonPriceId: () => { throw new Error("not configured"); },
+  priceModeFromStripeKey: () => "live",
+  isPriceNotConfiguredError: () => false,
   ADDON_PRICE_IDS:     {},
   FLAG_ADDONS:         [],
   QTY_ADDONS:          [],
