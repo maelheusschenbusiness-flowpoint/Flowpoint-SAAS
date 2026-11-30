@@ -19,6 +19,10 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+
+// Ces scenarios utilisent les ids de prix LIVE (PLAN_PRICE_IDS / ADDON_PRICE_IDS) avec STRIPE_SECRET_KEY :
+// ils tournent en mode LIVE (separation TEST/LIVE stricte : un id LIVE n'est jamais utilise en mode TEST).
+vi.hoisted(() => { process.env["STRIPE_TEST_MODE"] = "false"; });
 import express from "express";
 import request from "supertest";
 import { PLAN_INCLUDED_ADDONS, ADDON_DEFINITIONS } from "../lib/plans.js";

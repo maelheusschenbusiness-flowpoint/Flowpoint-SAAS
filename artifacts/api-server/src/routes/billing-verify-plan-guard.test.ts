@@ -13,7 +13,7 @@ let ctx: Record<string, unknown> = {};
 
 vi.mock("../services/stripe-factory.js", async (orig) => ({
   ...(await orig<object>()),
-  getStripeKey: () => "sk_test_unit",
+  getStripeKey: () => "sk_live_unit", // ids LIVE (PLAN_PRICE_IDS) : separation TEST/LIVE stricte
   getPublishableKey: () => "pk_test_unit",
   getStripeCheckoutModeLog: () => ({}),
   createStripeClient: async () => ({ checkout: { sessions: { retrieve } } }),
