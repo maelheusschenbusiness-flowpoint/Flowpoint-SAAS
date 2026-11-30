@@ -5,7 +5,7 @@ import {
   createPost, generateAiPost, publishPost, getPostsDashboard, deletePost, getScheduledPosts,
 } from "../services/gbp-posting-service.js";
 import { GbpPublishError, GBP_PUBLISH_ERRORS } from "../services/gbp-publish-errors.js";
-import { requireAddon, requireAddonOrFeature, requirePlan } from "../middlewares/planGate.js";
+import { requireAddon, requirePlan } from "../middlewares/planGate.js";
 import { canAdmin, canWrite } from "../middlewares/requireRole.js";
 
 const router = Router();
@@ -19,10 +19,10 @@ const db  = (req: Request) => (req as OrgReq).orgDb.bind(req as OrgReq);
 
 // AI GBP Posting est un add-on vendu aux plans Pro ET Ultra (aiGbpPosting, PLAN_ALLOWED_ADDONS) :
 //   - Standard : 403 PLAN_REQUIRED (l'add-on n'y est pas achetable) ;
-//   - Pro : l'add-on actif est exige sur TOUTES les routes (402 ADDON_REQUIRED sinon) ;
-//   - Ultra / Agency : comportement inchange (acces par le plan ; la generation IA exige toujours l'add-on).
+//   - Pro, Ultra, Agency : l'add-on actif est exige sur TOUTES les routes (402 ADDON_REQUIRED sinon) ;
+//     aucun plan n'inclut aiGbpPosting (decision du proprietaire).
 // Avant : requireFeature("gbpPosting") renvoyait 403 PLAN_REQUIRED (ultra) a un Pro meme avec l'add-on.
-router.use("/gbp-posts", requirePlan("pro"), requireAddonOrFeature("aiGbpPosting", "gbpPosting", "AI GBP Posting"));
+router.use("/gbp-posts", requirePlan("pro"), requireAddon("aiGbpPosting", "AI GBP Posting"));
 
 router.get("/gbp-posts", async (req, res) => {
   try {
