@@ -2,7 +2,7 @@ import { Router, type Request, type Response } from "express";
 import { store } from "../services/store.js";
 import { logger } from "../lib/logger.js";
 import { ownerOnly, canAdmin, canWrite } from "../middlewares/requireRole.js";
-import { PLAN_PRICE_IDS, ADDON_PRICE_IDS, FLAG_ADDONS, QTY_ADDONS, PLAN_LIMITS, PLAN_INCLUDED_ADDONS, getPlanForPriceId } from "../lib/plans.js";
+import { PLAN_PRICE_IDS, PLAN_PRICE_IDS_TEST, ADDON_PRICE_IDS, ADDON_PRICE_IDS_TEST, getPlanPriceId, getAddonPriceId, priceModeFromStripeKey, isPriceNotConfiguredError, requireAddonPriceId, FLAG_ADDONS, QTY_ADDONS, PLAN_LIMITS, PLAN_INCLUDED_ADDONS, getIncludedAddonsForOrg, getPlanForPriceId } from "../lib/plans.js";
 import { persistOrgData, loadOrgData, findOrgByStripeCustomer } from "../services/org-data.js";
 import { loadBillingContext } from "../services/billing-context.js";
 import { createStripeClient, getStripeCheckoutModeLog, getStripeKey } from "../services/stripe-factory.js";
@@ -229,6 +229,10 @@ router.post("/billing/checkout", billingCheckoutRateLimit, ownerOnly, async (req
         mechanism: "checkout_session",
       });
     } catch (error) {
+      if (isPriceNotConfiguredError(error)) {
+        res.status(error.status).json({ error: "Le prix Stripe de ce mode n'est pas configure pour cette selection.", code: error.code, key: error.priceKey, mode: error.mode });
+        return;
+      }
       const code = error instanceof Error ? error.message : "INVALID_SELECTION";
       res.status(400).json({ error: "Sélection non facturable.", code });
       return;
@@ -386,7 +390,7 @@ router.get("/billing/verify", async (req: Request, res: Response) => {
     const VALID_PLANS = ["standard", "pro", "ultra"];
     let planFromSub: string | null = null;
     for (const item of verifiedSub?.items?.data ?? []) {
-      const found = item?.price?.id ? getPlanForPriceId(item.price.id) : null;
+      const found = item?.price?.id ? getPlanForPriceId(item.price.id, stripeKey) : null;
       if (found) { planFromSub = found; break; }
     }
     const metaPlan = String(sessionMeta["selected_plan"] || sessionMeta["plan"] || "").trim().toLowerCase();
@@ -1206,11 +1210,13 @@ router.post("/billing/upgrade", billingCheckoutRateLimit, ownerOnly, async (req:
 
   // ── Reverse map: Stripe price ID → addon key (for reconciliation) ────────────
   const addonPriceToKey: Record<string, string> = {};
-  for (const [key, pid] of Object.entries(ADDON_PRICE_IDS)) {
+  // Table du mode de la cle uniquement : un id TEST n'est jamais reconnu en LIVE, ni l'inverse.
+  const _isTestPrices = priceModeFromStripeKey(stripeKey) === "test";
+  for (const [key, pid] of Object.entries(_isTestPrices ? ADDON_PRICE_IDS_TEST : ADDON_PRICE_IDS)) {
     if (pid) addonPriceToKey[pid] = key;
   }
   const targetIncluded = PLAN_INCLUDED_ADDONS[targetPlan] ?? new Set<string>();
-  const planPriceIdSet  = new Set(Object.values(PLAN_PRICE_IDS).filter(Boolean));
+  const planPriceIdSet  = new Set(Object.values(_isTestPrices ? PLAN_PRICE_IDS_TEST : PLAN_PRICE_IDS).filter(Boolean));
 
   type SubItem = { id: string; price: { id: string }; quantity?: number; current_period_end?: number | null };
 
@@ -1275,7 +1281,7 @@ router.post("/billing/upgrade", billingCheckoutRateLimit, ownerOnly, async (req:
         // State C: subscription truly ended. Try server-side reactivation first
         // (customer has a reusable PM → no Checkout required). Fall through to
         // Checkout only when Checkout is genuinely necessary.
-        const priceId = PLAN_PRICE_IDS[targetPlan];
+        const priceId = getPlanPriceId(targetPlan, stripeKey);
         if (!priceId) {
           res.status(400).json({ error: `Unknown plan: ${plan}` });
           return;
@@ -1420,7 +1426,7 @@ router.post("/billing/upgrade", billingCheckoutRateLimit, ownerOnly, async (req:
           });
           return;
         }
-        const priceId    = PLAN_PRICE_IDS[targetPlan];
+        const priceId    = getPlanPriceId(targetPlan, stripeKey);
         if (!priceId) { res.status(400).json({ error: `Unknown plan: ${plan}` }); return; }
 
         const planItem = sub.items.data.find((item: SubItem) => planPriceIdSet.has(item.price.id));
@@ -1453,7 +1459,7 @@ router.post("/billing/upgrade", billingCheckoutRateLimit, ownerOnly, async (req:
           // item now would downgrade the user's access immediately. A schedule
           // preserves the remaining trial days and changes the price only when
           // the trial ends (or at the next paid renewal).
-          const currentPriceId = planItem?.price?.id ?? PLAN_PRICE_IDS[currentPlan];
+          const currentPriceId = planItem?.price?.id ?? getPlanPriceId(currentPlan, stripeKey);
 
           const currentAddonPrices = sub.items.data
             .filter((item: SubItem) => !planPriceIdSet.has(item.price.id))
@@ -1761,7 +1767,7 @@ router.post("/billing/upgrade", billingCheckoutRateLimit, ownerOnly, async (req:
       // stripeCustomerId exists but no active/trialing Stripe sub found.
       // CAS 2: try server-side reactivation if customer has a reusable PM.
       {
-        const _reactPriceId = PLAN_PRICE_IDS[targetPlan];
+        const _reactPriceId = getPlanPriceId(targetPlan, stripeKey);
         if (!_reactPriceId) {
           res.status(400).json({ error: `Unknown plan: ${plan}` });
           return;
@@ -1896,7 +1902,7 @@ router.post("/billing/upgrade", billingCheckoutRateLimit, ownerOnly, async (req:
     // NEVER redirect to the public signup flow.
     // The webhook is the only source of truth for plan activation.
     {
-      const _nsPriceId = PLAN_PRICE_IDS[targetPlan];
+      const _nsPriceId = getPlanPriceId(targetPlan, stripeKey);
       if (!_nsPriceId) {
         res.status(400).json({ error: `Plan inconnu : ${plan}` });
         return;
@@ -1965,7 +1971,7 @@ router.get("/billing/subscription", async (req: Request, res: Response) => {
 
   // ── No Stripe key or no customer → return DB state (already normalised) ───
   if (!stripeKey || !stripeCustomerId) {
-    const planIncludedNoStripe = PLAN_INCLUDED_ADDONS[plan.toLowerCase()] ?? new Set<string>();
+    const planIncludedNoStripe = getIncludedAddonsForOrg(plan, billingCtx.createdAt);
     const addonsNoStripe: Record<string, { active: boolean | number; includedInPlan: boolean }> = {};
     for (const [key, val] of Object.entries(billingCtx.addons)) {
       addonsNoStripe[key] = { active: val as boolean | number, includedInPlan: planIncludedNoStripe.has(key) };
@@ -2115,7 +2121,7 @@ router.get("/billing/subscription", async (req: Request, res: Response) => {
     })();
 
     // Build addons with includedInPlan flags for dashboard
-    const planIncludedSub = PLAN_INCLUDED_ADDONS[plan.toLowerCase()] ?? new Set<string>();
+    const planIncludedSub = getIncludedAddonsForOrg(plan, billingCtx.createdAt);
     const addonsWithFlagsSub: Record<string, { active: boolean | number; includedInPlan: boolean }> = {};
     for (const [key, val] of Object.entries(billingCtx.addons)) {
       addonsWithFlagsSub[key] = { active: val as boolean | number, includedInPlan: planIncludedSub.has(key) };
@@ -2208,7 +2214,10 @@ router.post("/billing/checkout/annual", ownerOnly, async (req: Request, res: Res
     const stripe = await createStripeClient(stripeKey);
 
     const annualPriceEnvKey = `STRIPE_PRICE_${plan.toUpperCase()}_ANNUAL`;
-    const annualPriceId = process.env[annualPriceEnvKey] || PLAN_PRICE_IDS[plan.toLowerCase()];
+    // TEST : variable annuelle TEST puis prix de plan TEST ; jamais la variable ou l'id LIVE.
+    const annualPriceId = priceModeFromStripeKey(stripeKey) === "test"
+      ? (process.env[`STRIPE_TEST_PRICE_${plan.toUpperCase()}_ANNUAL`] || getPlanPriceId(plan, stripeKey))
+      : (process.env[annualPriceEnvKey] || getPlanPriceId(plan, stripeKey));
 
     if (!annualPriceId) {
       res.status(400).json({ error: `No annual price configured for plan: ${plan}` });
@@ -2453,7 +2462,20 @@ router.post("/billing/checkout-ai-credits", billingCheckoutRateLimit, ownerOnly,
     return;
   }
 
-  const priceId = process.env[packInfo.envVar] || ADDON_PRICE_IDS[packInfo.addonKey];
+  // TEST : prix TEST du pack uniquement (503 ADDON_TEST_PRICE_NOT_CONFIGURED sinon, aucun appel Stripe).
+  let priceId: string | undefined;
+  if (priceModeFromStripeKey(stripeKey) === "test") {
+    try { priceId = requireAddonPriceId(packInfo.addonKey, stripeKey); }
+    catch (e) {
+      if (isPriceNotConfiguredError(e)) {
+        res.status(e.status).json({ error: "Le prix Stripe TEST de ce pack n'est pas configure.", code: e.code, key: e.priceKey });
+        return;
+      }
+      throw e;
+    }
+  } else {
+    priceId = process.env[packInfo.envVar] || getAddonPriceId(packInfo.addonKey, stripeKey);
+  }
   if (!priceId) {
     if (process.env["NODE_ENV"] !== "production") {
       logger.warn(`[Billing] No Stripe price for ${pack} — mock checkout (dev only)`);
@@ -2605,8 +2627,8 @@ router.post("/billing/addon-checkout", billingCheckoutRateLimit, ownerOnly, asyn
   const orgId = req.orgId ?? "default";
   const billingCtx = await loadBillingContext(orgId);
 
-  const addonPriceId = ADDON_PRICE_IDS[addonKey];
   const stripeKeyForAddonCheck = getStripeKey();
+  const addonPriceId = getAddonPriceId(addonKey, stripeKeyForAddonCheck);
 
   if (stripeKeyForAddonCheck && billingCtx.stripeCustomerId) {
     try {
@@ -2651,7 +2673,18 @@ router.post("/billing/addon-checkout", billingCheckoutRateLimit, ownerOnly, asyn
   const stripeKey = getStripeKey();
   const publicUrl = process.env["PUBLIC_URL"] || "http://localhost:3001";
 
-  const priceId = ADDON_PRICE_IDS[addonKey];
+  const priceId = getAddonPriceId(addonKey, stripeKey);
+  if (!priceId && priceModeFromStripeKey(stripeKey) === "test") {
+    // Mode TEST : jamais de repli sur un id LIVE ; refus explicite avant tout appel Stripe.
+    try { requireAddonPriceId(addonKey, stripeKey); }
+    catch (e) {
+      if (isPriceNotConfiguredError(e)) {
+        res.status(e.status).json({ error: "Le prix Stripe TEST de cet add-on n'est pas configure.", code: e.code, key: e.priceKey });
+        return;
+      }
+      throw e;
+    }
+  }
   if (!priceId) {
     res.status(422).json({ error: `Aucun prix Stripe configuré pour l'add-on "${addonName || addonKey}". Contactez le support.` });
     return;
@@ -2854,10 +2887,9 @@ router.post("/billing/reconcile-subscription", ownerOnly, async (req: Request, r
     });
 
     const _plansModule = await import("../lib/plans.js");
-    const getAddonForPriceId = _plansModule.getAddonForPriceId as (id: string) => string | null;
+    const getAddonForPriceId = (id: string) => (_plansModule.getAddonForPriceId as (id: string, key?: string) => string | null)(id, stripeKey);
     const FA = _plansModule.FLAG_ADDONS as unknown as Set<string>;
     const QA = _plansModule.QTY_ADDONS as unknown as Set<string>;
-    const PIA = _plansModule.PLAN_INCLUDED_ADDONS as unknown as Record<string, Set<string>>;
     const { activateAddon, deactivateAddon, getOrgAddons } = await import("../services/addons-service.js");
 
     const diagItems: Array<{
@@ -2969,13 +3001,11 @@ router.post("/billing/reconcile-subscription", ownerOnly, async (req: Request, r
     // Idempotency: deactivateAddon sets active=false without touching quantity.
     // A re-purchase via activateAddon(key, orgId, 1) correctly restores qty=1.
 
-    const billingPlan = (await loadBillingContext(orgId)).plan?.toLowerCase() ?? "";
-    // Guard A: plan-included addons for this org's current plan
-    const planIncluded: Set<string> = (PIA[billingPlan] as Set<string> | undefined) ?? new Set<string>();
+    const phase3Ctx = await loadBillingContext(orgId);
+    const billingPlan = phase3Ctx.plan?.toLowerCase() ?? "";
+    // Guard A: plan-included addons for this org's current plan (+ droits historiques préservés)
+    const planIncluded: ReadonlySet<string> = getIncludedAddonsForOrg(billingPlan, phase3Ctx.createdAt);
     // Guard B: live price IDs (Stripe-managed check)
-    const { ADDON_PRICE_IDS: APIDS } = await import("../lib/plans.js") as unknown as {
-      ADDON_PRICE_IDS: Record<string, string>;
-    };
 
     // Query org_addons with metadata (getOrgAddons() strips it)
     const phase3Client = await pgPool.connect();
@@ -3006,7 +3036,7 @@ router.post("/billing/reconcile-subscription", ownerOnly, async (req: Request, r
       }
 
       // Guard B — no Stripe price ID: not a billable Stripe-managed addon
-      if (!APIDS[dbKey]) {
+      if (!getAddonPriceId(dbKey, stripeKey)) { // prix du mode de la cle uniquement
         diagItems.push({ subscriptionId: "DB_ONLY", status: "exempt_no_price_id",
           itemId: "", priceId: "", priceAmount: null, quantity: row.quantity ?? 1,
           metadata: {}, addonKey: dbKey, action: "kept_no_price_id" });

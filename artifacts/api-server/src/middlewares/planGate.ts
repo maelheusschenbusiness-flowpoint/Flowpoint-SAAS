@@ -13,7 +13,7 @@ import { pool } from "@workspace/db";
 import { logger } from "../lib/logger.js";
 import { planAtLeast, getFeature, getQuota, normalizePlan, type PlanTier, type FeatureFlags, type CoreQuotas } from "../lib/config.js";
 import { planRequired, quotaExceeded } from "../lib/response.js";
-import { PLAN_INCLUDED_ADDONS } from "../lib/plans.js";
+import { PLAN_INCLUDED_ADDONS, GRANDFATHERED_INCLUDED_ADDONS, isGrandfatheredOrg } from "../lib/plans.js";
 
 const isProd = () => process.env["NODE_ENV"] === "production" && !process.env["REPLIT_DEV_DOMAIN"];
 
@@ -201,6 +201,25 @@ export function requireAddon(
       const planBundle = PLAN_INCLUDED_ADDONS[plan] ?? new Set<string>();
       if (planBundle.has(addonKey)) { next(); return; }
 
+      // Check 1b: droit historique préservé (grandfathering) — organisations créées avant
+      // la bascule de matrice conservent les inclusions qu'elles avaient (jamais retirées).
+      if (GRANDFATHERED_INCLUDED_ADDONS[plan]?.has(addonKey)) {
+        try {
+          const gClient = await pool.connect();
+          try {
+            const g = await gClient.query<{ created_at: string | Date | null }>(
+              `SELECT created_at FROM organizations WHERE id = $1 LIMIT 1`,
+              [orgId],
+            );
+            if (g.rows.length > 0 && isGrandfatheredOrg(g.rows[0].created_at)) { next(); return; }
+          } finally {
+            gClient.release();
+          }
+        } catch (gErr) {
+          logger.warn({ gErr }, "[PlanGate] grandfathering lookup failed — falling back to org_addons check");
+        }
+      }
+
       // Check 2: purchased in org_addons
       try {
         const client = await pool.connect();
@@ -234,6 +253,62 @@ export function requireAddon(
       });
     }).catch(next);
   };
+}
+
+// ── Entitlement par organisation (hors requete authentifiee) ───────────────────
+// Utilise par l'ingestion publique Behavioral : l'organisation vient du jeton de site, pas
+// d'une session. Meme regle que requireAddon (inclus dans le plan OU add-on actif).
+// Cache court en memoire (par instance) : une revocation prend effet en moins de TTL.
+export type AddonEntitlement = "granted" | "denied" | "unavailable";
+const ENTITLEMENT_TTL_MS = 30_000;
+const _entitlementCache = new Map<string, { value: "granted" | "denied"; exp: number }>();
+
+export function clearAddonEntitlementCache(): void { _entitlementCache.clear(); }
+
+export async function resolveOrgAddonEntitlement(orgId: string, addonKey: string): Promise<AddonEntitlement> {
+  if (!orgId || orgId === "default") {
+    // Meme comportement que requireAddon : fail-open en dev, refus en production.
+    return isProd() ? "denied" : "granted";
+  }
+  const cacheKey = `${orgId}|${addonKey}`;
+  const hit = _entitlementCache.get(cacheKey);
+  if (hit && hit.exp > Date.now()) return hit.value;
+  const plan = await resolvePlanFromDB({ orgId } as unknown as Request);
+  if (plan === null) return "unavailable";
+  let value: "granted" | "denied" = "denied";
+  if ((PLAN_INCLUDED_ADDONS[plan] ?? new Set<string>()).has(addonKey)) {
+    value = "granted";
+  } else {
+    try {
+      const client = await pool.connect();
+      try {
+        const r = await client.query<{ active: boolean }>(
+          `SELECT active FROM org_addons WHERE org_id = $1 AND addon_key = $2 LIMIT 1`,
+          [orgId, addonKey],
+        );
+        if (r.rows.length > 0 && r.rows[0].active) value = "granted";
+      } finally {
+        client.release();
+      }
+    } catch (err) {
+      logger.error({ err, addonKey, orgId }, "[PlanGate] resolveOrgAddonEntitlement DB query failed");
+      return isProd() ? "unavailable" : "granted";
+    }
+  }
+  _entitlementCache.set(cacheKey, { value, exp: Date.now() + ENTITLEMENT_TTL_MS });
+  return value;
+}
+
+/**
+ * Droit AI GBP Posting d'une organisation hors requete (planificateur de publication).
+ * Meme regle que les routes /gbp-posts : plan >= Pro ET add-on aiGbpPosting actif
+ * (aucun plan ne l'inclut). Les posts d'une organisation sans droit ne sont pas publies.
+ */
+export async function resolveGbpPostingEntitlement(orgId: string): Promise<AddonEntitlement> {
+  const plan = await resolvePlanFromDB({ orgId } as unknown as Request);
+  if (plan === null) return "unavailable";
+  if (!planAtLeast(plan, "pro")) return "denied";
+  return resolveOrgAddonEntitlement(orgId, "aiGbpPosting");
 }
 
 /**

@@ -125,6 +125,12 @@ export const PLAN_AI_TOKENS: Record<string, number> = Object.fromEntries(
   Object.entries(PLAN_DEFINITIONS).map(([k, v]) => [k, v.aiTokens])
 );
 
+/** Premiere variable d'environnement non vide parmi `names` ("" si aucune). */
+function firstEnv(names: readonly string[]): string {
+  for (const n of names) { const v = process.env[n]; if (v) return v; }
+  return "";
+}
+
 // ── Plan price IDs (live Stripe — confirmed 23/06/2026) ───────────────────────
 // Abonnement Standard 29€/mois | Abonnement Pro 79€/mois | Abonnement Ultra 149€/mois
 export const PLAN_PRICE_IDS: Record<string, string> = {
@@ -137,58 +143,161 @@ export const PLAN_PRICE_IDS: Record<string, string> = {
 // Set these env vars when running webhook tests in Stripe test mode so that
 // getPlanForPriceId() can resolve the plan even when metadata.plan is absent.
 // In production all FlowPoint checkouts set metadata.plan so this is a safety net only.
+/** Variables TEST des prix de plan (mapping final : une variable par plan). */
+export const PLAN_TEST_PRICE_ENV_VARS: Record<string, readonly string[]> = {
+  standard: ["STRIPE_TEST_PRICE_ID_STANDARD"],
+  pro:      ["STRIPE_TEST_PRICE_ID_PRO"],
+  ultra:    ["STRIPE_TEST_PRICE_ID_ULTRA"],
+};
 export const PLAN_PRICE_IDS_TEST: Record<string, string> = Object.fromEntries(
-  Object.entries({
-    standard: process.env["STRIPE_TEST_PRICE_ID_STANDARD"] ?? "",
-    pro:      process.env["STRIPE_TEST_PRICE_ID_PRO"]      ?? "",
-    ultra:    process.env["STRIPE_TEST_PRICE_ID_ULTRA"]    ?? "",
-  }).filter(([, v]) => v !== "")
+  Object.entries(PLAN_TEST_PRICE_ENV_VARS)
+    .map(([plan, names]) => [plan, firstEnv(names)] as const)
+    .filter(([, v]) => v !== "")
 );
 
 // ── Add-on price IDs — test-mode overrides (Stripe CLI / test dashboard) ─────
 // Set STRIPE_TEST_PRICE_ID_ADDON_<KEY> to override any addon price in test mode.
 // These are resolved at call-time in getAddonPriceId() below.
+/**
+ * Variables TEST par add-on (mapping final, une ligne par add-on facture). En mode TEST (cle
+ * sk_test_), le prix vient UNIQUEMENT de ces variables : jamais de repli sur un id LIVE. Variable
+ * absente -> ADDON_TEST_PRICE_NOT_CONFIGURED, sans appel Stripe. Les add-ons « garde prix »
+ * (PRICE_GATED_ADDONS) declarent leurs variables TEST dans leur propre section.
+ */
+export const ADDON_TEST_PRICE_ENV_VARS: Record<string, readonly string[]> = {
+  monitorsPack10:        ["STRIPE_TEST_PRICE_ID_ADDON_MONITORS10", "STRIPE_TEST_PRICE_ID_10MONITORS"],
+  monitorsPack50:        ["STRIPE_TEST_PRICE_ID_ADDON_MONITORS50", "STRIPE_TEST_PRICE_ID_50MONITORS"],
+  advancedSeoLab:        ["STRIPE_TEST_PRICE_ID_ADDON_SEOLA"],
+  keywordDomination:     ["STRIPE_TEST_PRICE_ID_ADDON_KDE"],
+  backlinkIntelligence:  ["STRIPE_TEST_PRICE_ID_ADDON_BACKLINK"],
+  behavioralAI:          ["STRIPE_TEST_PRICE_ID_ADDON_BEHAVAI"],
+  aiCro:                 ["STRIPE_TEST_PRICE_ID_ADDON_AI_CRO"],
+  revenueLeak:           ["STRIPE_TEST_PRICE_ID_ADDON_REVENUE_LEAK"],
+  aiForecasting:         ["STRIPE_TEST_PRICE_ID_ADDON_FORECAST"],
+  marketIntelligence:    ["STRIPE_TEST_PRICE_ID_ADDON_MARKET_INTELLIGENCE"],
+  enterprisePermissions: ["STRIPE_TEST_PRICE_ID_ADDON_ENT"],
+  advancedWebhooks:      ["STRIPE_TEST_PRICE_ID_ADDON_WEBHOOKS"],
+  retention365d:         ["STRIPE_TEST_PRICE_ID_ADDON_RET365"],
+  whiteLabel:            ["STRIPE_TEST_PRICE_ID_ADDON_WL"],
+  customDomain:          ["STRIPE_TEST_PRICE_ID_ADDON_CD"],
+  extraSeats:            ["STRIPE_TEST_PRICE_ID_ADDON_SEATS"],
+  gbpSlots10:            ["STRIPE_TEST_PRICE_ID_ADDON_GBP10"],
+  aiGbpPosting:          ["STRIPE_TEST_PRICE_ID_ADDON_AI_GBP_POSTING"],
+  crmIntegration:        ["STRIPE_TEST_PRICE_ID_ADDON_CRM_INTEGRATION"],
+  auditsPack200:         ["STRIPE_TEST_PRICE_ID_ADDON_AUDITS200"],
+  auditsPack1000:        ["STRIPE_TEST_PRICE_ID_ADDON_AUDITS1000"],
+  pdfPack200:            ["STRIPE_TEST_PRICE_ID_ADDON_PDF200"],
+  exportsPack1000:       ["STRIPE_TEST_PRICE_ID_ADDON_EXPORTS1000"],
+  localDominationMaps:   ["STRIPE_TEST_PRICE_ID_ADDON_LOCAL_DOMINATION_MAPS"],
+  zapierIntegration:     ["STRIPE_TEST_PRICE_ID_ADDON_ZAPIER"],
+  aiCreditsPack50k:      ["STRIPE_TEST_PRICE_AI_50K"],
+  aiCreditsPack200k:     ["STRIPE_TEST_PRICE_AI_200K"],
+  aiCreditsPack500k:     ["STRIPE_TEST_PRICE_AI_500K"],
+  // Prix LIVE existants sans variable TEST jusqu'ici (retention90d est achetable Standard+ : son
+  // mode TEST retombait sur l'id LIVE). Les add-ons COMING_SOON sont listes pour leur mise en vente.
+  retention90d:          ["STRIPE_TEST_PRICE_ID_ADDON_RET90"],
+  globalMonitoring:      ["STRIPE_TEST_PRICE_ID_ADDON_GLOBAL_MONITORING"],
+  slaMonitoring:         ["STRIPE_TEST_PRICE_ID_ADDON_SLA_MONITORING"],
+  aiContentStrategist:   ["STRIPE_TEST_PRICE_ID_ADDON_AI_CONTENT_STRATEGIST"],
+  reviewIntelligence:    ["STRIPE_TEST_PRICE_ID_ADDON_REVIEW_INTELLIGENCE"],
+  abTestingAI:           ["STRIPE_TEST_PRICE_ID_ADDON_AB_TESTING_AI"],
+  agencyPacks:           ["STRIPE_TEST_PRICE_ID_ADDON_AGENCY_PACKS"],
+  aiExecutiveReport:     ["STRIPE_TEST_PRICE_ID_ADDON_AI_EXECUTIVE_REPORT"],
+  aiWorkflows:           ["STRIPE_TEST_PRICE_ID_ADDON_AI_WORKFLOWS"],
+  ssoEnterprise:         ["STRIPE_TEST_PRICE_ID_ADDON_SSO_ENTERPRISE"],
+  // prioritySupport / aiWorkspaceLaunch : RETIRES de l'offre, aucune variable TEST.
+};
 export const ADDON_PRICE_IDS_TEST: Record<string, string> = Object.fromEntries(
-  Object.entries({
-    // Keys follow existing Replit secret naming conventions for backward compat.
-    monitorsPack10:       process.env["STRIPE_TEST_PRICE_ID_ADDON_MONITORS10"]  // set via Replit secret
-                       ?? process.env["STRIPE_TEST_PRICE_ID_10MONITORS"]        ?? "",
-    monitorsPack50:       process.env["STRIPE_TEST_PRICE_ID_ADDON_MONITORS50"]
-                       ?? process.env["STRIPE_TEST_PRICE_ID_50MONITORS"]        ?? "",
-    advancedSeoLab:       process.env["STRIPE_TEST_PRICE_ID_ADDON_SEOLA"]       ?? "",
-    keywordDomination:    process.env["STRIPE_TEST_PRICE_ID_ADDON_KDE"]         ?? "",
-    backlinkIntelligence: process.env["STRIPE_TEST_PRICE_ID_ADDON_BACKLINK"]    ?? "",
-    behavioralAI:         process.env["STRIPE_TEST_PRICE_ID_ADDON_BEHAVAI"]     ?? "",
-    aiForecasting:        process.env["STRIPE_TEST_PRICE_ID_ADDON_FORECAST"]    ?? "",
-    enterprisePermissions:process.env["STRIPE_TEST_PRICE_ID_ADDON_ENT"]         ?? "",
-    advancedWebhooks:     process.env["STRIPE_TEST_PRICE_ID_ADDON_WEBHOOKS"]    ?? "",
-    retention365d:        process.env["STRIPE_TEST_PRICE_ID_ADDON_RET365"]      ?? "",
-    whiteLabel:           process.env["STRIPE_TEST_PRICE_ID_ADDON_WL"]          ?? "",
-    customDomain:         process.env["STRIPE_TEST_PRICE_ID_ADDON_CD"]          ?? "",
-    extraSeats:           process.env["STRIPE_TEST_PRICE_ID_ADDON_SEATS"]       ?? "",
-    gbpSlots10:           process.env["STRIPE_TEST_PRICE_ID_ADDON_GBP10"]       ?? "",
-    // Paquets de capacite : sans surcharge TEST, le mode TEST retombait sur l'id LIVE (refus Stripe).
-    auditsPack200:        process.env["STRIPE_TEST_PRICE_ID_ADDON_AUDITS200"]    ?? "",
-    auditsPack1000:       process.env["STRIPE_TEST_PRICE_ID_ADDON_AUDITS1000"]   ?? "",
-    pdfPack200:           process.env["STRIPE_TEST_PRICE_ID_ADDON_PDF200"]       ?? "",
-    exportsPack1000:      process.env["STRIPE_TEST_PRICE_ID_ADDON_EXPORTS1000"]  ?? "",
-    localDominationMaps:  process.env["STRIPE_TEST_PRICE_ID_ADDON_LOCAL_DOMINATION_MAPS"] ?? "",
-    zapierIntegration:    process.env["STRIPE_TEST_PRICE_ID_ADDON_ZAPIER"]       ?? "",
-    aiCreditsPack50k:     process.env["STRIPE_TEST_PRICE_AI_50K"]               ?? "",
-    aiCreditsPack200k:    process.env["STRIPE_TEST_PRICE_AI_200K"]              ?? "",
-    aiCreditsPack500k:    process.env["STRIPE_TEST_PRICE_AI_500K"]              ?? "",
-  }).filter(([, v]) => v !== "")
+  Object.entries(ADDON_TEST_PRICE_ENV_VARS)
+    .map(([key, names]) => [key, firstEnv(names)] as const)
+    .filter(([, v]) => v !== "")
 );
 
+// ── Separation stricte TEST / LIVE des identifiants de prix ───────────────────
+// Mode TEST (cle sk_test_) : uniquement PLAN_PRICE_IDS_TEST / ADDON_PRICE_IDS_TEST, JAMAIS un id LIVE.
+// Mode LIVE : uniquement PLAN_PRICE_IDS / ADDON_PRICE_IDS, JAMAIS un id TEST.
+// Id TEST manquant -> PriceNotConfiguredError (503, code explicite) AVANT tout appel Stripe.
+export type StripePriceMode = "test" | "live";
+
+export const ADDON_TEST_PRICE_NOT_CONFIGURED = "ADDON_TEST_PRICE_NOT_CONFIGURED";
+export const PLAN_TEST_PRICE_NOT_CONFIGURED = "PLAN_TEST_PRICE_NOT_CONFIGURED";
+export const ADDON_LIVE_PRICE_NOT_CONFIGURED = "ADDON_LIVE_PRICE_NOT_CONFIGURED";
+export const PLAN_LIVE_PRICE_NOT_CONFIGURED = "PLAN_LIVE_PRICE_NOT_CONFIGURED";
+
+export class PriceNotConfiguredError extends Error {
+  readonly status = 503;
+  constructor(
+    readonly code: string,
+    readonly priceKey: string,
+    readonly mode: StripePriceMode,
+    readonly envVars: readonly string[],
+  ) {
+    super(code);
+    this.name = "PriceNotConfiguredError";
+  }
+}
+
+/** Mode d'une cle Stripe : « test » si sk_test_, sinon « live ». */
+export function priceModeFromStripeKey(stripeKey: string | null | undefined): StripePriceMode {
+  return stripeKey && stripeKey.startsWith("sk_test_") ? "test" : "live";
+}
+
+/** Mode courant de l'environnement (STRIPE_TEST_MODE=true + cle sk_test_), quand aucune cle n'est fournie. */
+export function currentPriceMode(): StripePriceMode {
+  return isStripeTestModeActive() ? "test" : "live";
+}
+
+const modeOf = (stripeKey?: string | null): StripePriceMode =>
+  stripeKey === undefined || stripeKey === null ? currentPriceMode() : priceModeFromStripeKey(stripeKey);
+
+/** Variables TEST d'un add-on (mapping final), y compris les add-ons « garde prix ». */
+export function getAddonTestPriceEnvVars(key: string): readonly string[] {
+  return ADDON_TEST_PRICE_ENV_VARS[key] ?? PRICE_GATED_ADDONS[key]?.testPriceEnvVars ?? [];
+}
+
 /**
- * Returns the correct Stripe price ID for an add-on, respecting test-mode overrides.
- * In test mode (sk_test_ key active) → prefer ADDON_PRICE_IDS_TEST[key].
- * In live mode or when no test override exists → fall back to ADDON_PRICE_IDS[key].
+ * Prix Stripe d'un add-on pour le mode de `stripeKey` (mode courant si omise).
+ * TEST -> ADDON_PRICE_IDS_TEST seul ; LIVE -> ADDON_PRICE_IDS seul. Jamais de repli croise.
  */
-export function getAddonPriceId(key: string, stripeKey?: string): string | undefined {
-  const isTestMode = stripeKey ? stripeKey.startsWith("sk_test_") : false;
-  if (isTestMode && ADDON_PRICE_IDS_TEST[key]) return ADDON_PRICE_IDS_TEST[key];
+export function getAddonPriceId(key: string, stripeKey?: string | null): string | undefined {
+  if (modeOf(stripeKey) === "test") return ADDON_PRICE_IDS_TEST[key] || undefined;
   return ADDON_PRICE_IDS[key] || undefined;
+}
+
+/** Prix Stripe d'un plan pour le mode de `stripeKey` (mode courant si omise), sans repli croise. */
+export function getPlanPriceId(plan: string, stripeKey?: string | null): string | undefined {
+  const k = plan.toLowerCase();
+  if (modeOf(stripeKey) === "test") return PLAN_PRICE_IDS_TEST[k] || undefined;
+  return PLAN_PRICE_IDS[k] || undefined;
+}
+
+/** Comme getAddonPriceId mais leve PriceNotConfiguredError (503) quand le prix du mode est absent. */
+export function requireAddonPriceId(key: string, stripeKey?: string | null): string {
+  const mode = modeOf(stripeKey);
+  const id = getAddonPriceId(key, stripeKey);
+  if (id) return id;
+  throw new PriceNotConfiguredError(
+    mode === "test" ? ADDON_TEST_PRICE_NOT_CONFIGURED : ADDON_LIVE_PRICE_NOT_CONFIGURED,
+    key, mode,
+    mode === "test" ? getAddonTestPriceEnvVars(key) : [],
+  );
+}
+
+/** Comme getPlanPriceId mais leve PriceNotConfiguredError (503) quand le prix du mode est absent. */
+export function requirePlanPriceId(plan: string, stripeKey?: string | null): string {
+  const mode = modeOf(stripeKey);
+  const id = getPlanPriceId(plan, stripeKey);
+  if (id) return id;
+  throw new PriceNotConfiguredError(
+    mode === "test" ? PLAN_TEST_PRICE_NOT_CONFIGURED : PLAN_LIVE_PRICE_NOT_CONFIGURED,
+    plan.toLowerCase(), mode,
+    mode === "test" ? (PLAN_TEST_PRICE_ENV_VARS[plan.toLowerCase()] ?? []) : [],
+  );
+}
+
+/** Vrai pour une erreur « prix du mode non configure » (a repondre en 503, sans appel Stripe). */
+export function isPriceNotConfiguredError(err: unknown): err is PriceNotConfiguredError {
+  return err instanceof PriceNotConfiguredError;
 }
 
 // ── Add-on price IDs (live Stripe — confirmed 23/06/2026) ────────────────────
@@ -243,7 +352,6 @@ export const ADDON_PRICE_IDS: Record<string, string> = {
   // ── Enterprise ─────────────────────────────────────────────────────────────
   customDomain:         process.env["STRIPE_PRICE_ID_CUSTOM_DOMAIN"]            ?? "price_1T6AZ39eqtbj6iPB93TgRJvI",
   ssoEnterprise:        process.env["STRIPE_PRICE_ID_SSO_ENTERPRISE"]           ?? "price_1TYpSc9eqtbj6iPBm2SuIBkS",
-  aiWorkspaceLaunch:    process.env["STRIPE_PRICE_ID_AI_WORKSPACE_LAUNCH"]      ?? "price_1TYpUj9eqtbj6iPBhXpzUjTH",
 
   // ── Support ────────────────────────────────────────────────────────────────
   prioritySupport:      process.env["STRIPE_PRICE_ID_PRIORITY_SUPPORT"]         ?? "price_1T6AXP9eqtbj6iPBVSbenAbR",
@@ -335,12 +443,19 @@ export const FLAG_ADDONS = new Set([
   "enterprisePermissions",
   "retention90d","retention365d",
   "advancedWebhooks","zapierIntegration","crmIntegration",
-  "customDomain","ssoEnterprise","aiWorkspaceLaunch",
+  "customDomain","ssoEnterprise",
+  // NOTE: "aiWorkspaceLaunch" removed (owner arbitration 24/11/2026) — no entitlement flag
   // NOTE: "prioritySupport" removed — feature not implemented, no commercial exposure
 ]);
 
-/** Legacy keys retained only for historical Stripe/DB reconciliation. */
-export const REMOVED_ADDONS = new Set<string>(["prioritySupport"]);
+/**
+ * Legacy keys retained only for historical Stripe/DB reconciliation.
+ * "aiWorkspaceLaunch" : retire definitivement de l'offre commerciale (arbitrage du
+ * proprietaire, 24/11/2026). La definition reste pour que la cle soit reconnue comme
+ * retiree (activation -> 410, devis -> ADDON_REMOVED) ; aucun prix, aucun plan, aucune
+ * carte, aucune inclusion. Ne PAS la remettre dans COMING_SOON_ADDONS ni dans un plan.
+ */
+export const REMOVED_ADDONS = new Set<string>(["prioritySupport", "aiWorkspaceLaunch"]);
 
 /**
  * COMING_SOON_ADDONS — add-ons visible in the UI (roadmap) but NOT yet
@@ -386,11 +501,17 @@ export const COMING_SOON_ADDONS = new Set<string>([
   // Only Google Workspace OIDC works today (plan feature, not this addon).
   "ssoEnterprise",
 
-  // aiWorkspaceLaunch: ai-workspace-launch.ts routes exist (POST + GET /:sessionId)
-  // but NO requireAddon("aiWorkspaceLaunch",...) gate — the addon key is not enforced.
-  // Route uses DEFAULT_ROADMAP / DEFAULT_MISSIONS hardcoded fallbacks as primary content.
-  // Not commercially released.
-  "aiWorkspaceLaunch",
+  // ── RETRAIT TEMPORAIRE DE LA VENTE (jusqu'a certification de l'achat) ──────────────────────
+  // Ces add-ons etaient achetables en production via des prix LIVE codes en dur, sans prix TEST ni
+  // parcours d'achat certifie. Definitions, lignes org_addons, droits et abonnements existants sont
+  // CONSERVES (aucune desactivation) ; seule la vente est fermee (activation 503, devis ADDON_COMING_SOON).
+  // REMISE EN VENTE : retirer ces cles d'ici + les remettre dans _PRO_EXCLUSIVE (et BETA_ADDONS si besoin)
+  // une fois les variables STRIPE_TEST_PRICE_ID_ADDON_* posees et l'achat TEST certifie.
+  // aiGbpPosting : reste Pro + Ultra par definition ; routes /gbp-posts protegees par requireAddon.
+  "aiGbpPosting",
+  "marketIntelligence",
+  "aiCro",
+  "revenueLeak",
 
   // customDomain: route exists but feature is not commercially available yet for
   // Standard/Pro. Included in Ultra but still "coming soon" functionally.
@@ -436,14 +557,11 @@ export const BETA_ADDONS = new Set<string>([
   // BETA_ADDONS ∩ PLAN_INCLUDED_ADDONS is a valid non-empty set by design.
   //
   // Dépendance snippet onsite
+  // behavioralAI / aiForecasting : restent BETA (inclus Ultra, achat Pro ferme temporairement).
+  // aiCro / revenueLeak / marketIntelligence / aiGbpPosting : COMING_SOON (retrait temporaire de la vente).
   "behavioralAI",
-  "revenueLeak",
-  "aiCro",
   // Couverture données partielle / DFS non complète
   "aiForecasting",
-  "marketIntelligence",
-  // Dépendance OAuth externe
-  "aiGbpPosting",
   // Route /seo/backlinks réelle + requireAddon gate. DFS backlink integration
   // partielle (endpoint live, couverture données limitée). Inclus Pro & Ultra.
   "backlinkIntelligence",
@@ -556,10 +674,50 @@ export const PLAN_INCLUDED_ADDONS: Record<string, ReadonlySet<string>> = {
     // aiForecasting: BETA + included in Ultra → same "🧪 Beta — Inclus" rendering
     "aiForecasting",
     "enterprisePermissions",
+    // Matrice officielle (billing-addon-included-matrix) : Ultra hérite des six inclusions
+    // Pro (dont retention90d) + quatre propres (customDomain, behavioralAI, aiForecasting,
+    // retention365d) = 10. keywordDomination n'est PAS inclus : achat séparé Pro/Ultra.
+    "retention90d",
     "retention365d",
-    "keywordDomination",
   ]),
 };
+
+/**
+ * Droits historiques préservés (grandfathering).
+ *
+ * Avant l'alignement sur la matrice officielle, Ultra incluait keywordDomination.
+ * Les organisations créées AVANT GRANDFATHER_CUTOFF_ISO conservent ce droit (jamais
+ * retiré à un abonné existant) ; les organisations créées après suivent la matrice.
+ * Source unique : tout consommateur d'inclusion par organisation passe par
+ * getIncludedAddonsForOrg().
+ */
+export const GRANDFATHER_CUTOFF_ISO = "2026-11-25T00:00:00.000Z";
+export const GRANDFATHERED_INCLUDED_ADDONS: Record<string, ReadonlySet<string>> = {
+  ultra: new Set<string>(["keywordDomination"]),
+};
+
+/** Vrai quand l'organisation (date de création) existait avant la bascule de matrice. */
+export function isGrandfatheredOrg(orgCreatedAt: Date | string | null | undefined): boolean {
+  if (!orgCreatedAt) return false;
+  const t = orgCreatedAt instanceof Date ? orgCreatedAt.getTime() : Date.parse(String(orgCreatedAt));
+  return Number.isFinite(t) && t < Date.parse(GRANDFATHER_CUTOFF_ISO);
+}
+
+/**
+ * Add-ons inclus pour une organisation : inclusions du plan + droits historiques
+ * préservés pour les organisations antérieures à la bascule. Sans date de création
+ * (inconnue), seule la matrice courante s'applique.
+ */
+export function getIncludedAddonsForOrg(
+  plan: string,
+  orgCreatedAt?: Date | string | null,
+): ReadonlySet<string> {
+  const planKey = plan.toLowerCase();
+  const base = PLAN_INCLUDED_ADDONS[planKey] ?? new Set<string>();
+  const legacy = GRANDFATHERED_INCLUDED_ADDONS[planKey];
+  if (!legacy || !isGrandfatheredOrg(orgCreatedAt)) return base;
+  return new Set<string>([...base, ...legacy]);
+}
 
 /**
  * PLAN_ALLOWED_ADDONS — which add-ons can be PURCHASED (paid) per plan tier.
@@ -588,14 +746,13 @@ const _PRO_EXCLUSIVE = new Set<string>([
   //          crmIntegration, aiExecutiveReport, aiWorkflows, localDominationMaps,
   //          zapierIntegration (all COMING_SOON)
   "keywordDomination",
-  "aiGbpPosting",
-  "aiCro", "behavioralAI", "revenueLeak",
-  "aiForecasting", "marketIntelligence",
+  // behavioralAI / aiForecasting : achat Pro ferme temporairement (restent inclus Ultra, sans facturation).
+  // aiGbpPosting, aiCro, revenueLeak, marketIntelligence : COMING_SOON temporaire (voir COMING_SOON_ADDONS).
   "enterprisePermissions",
 ]);
 
 const _ULTRA_EXCLUSIVE = new Set<string>([
-  // NOTE: agencyPacks, ssoEnterprise, aiWorkspaceLaunch are COMING_SOON — not purchasable.
+  // NOTE: agencyPacks, ssoEnterprise are COMING_SOON — not purchasable. aiWorkspaceLaunch is REMOVED.
   "retention365d",
 ]);
 
@@ -617,21 +774,49 @@ export function isPlanAllowedAddon(plan: string, addonKey: string): boolean {
   return allowed.has(addonKey);
 }
 
-export function getPlanForPriceId(priceId: string): string | null {
-  // Check live-mode price IDs first
-  for (const [plan, id] of Object.entries(PLAN_PRICE_IDS)) {
-    if (id && id === priceId) return plan;
+/** Mode d'une recherche inverse : cle sk_test_/sk_live_, ou « test »/« live » explicite ; null = les deux tables. */
+function reverseLookupMode(stripeKeyOrMode?: string | null): StripePriceMode | null {
+  if (!stripeKeyOrMode) return null;
+  if (stripeKeyOrMode === "test" || stripeKeyOrMode === "live") return stripeKeyOrMode;
+  return priceModeFromStripeKey(stripeKeyOrMode);
+}
+
+/**
+ * Recherche inverse prix -> plan. Avec `stripeKey` (ou « test »/« live »), seule la table du mode de la cle est consultee
+ * (un id TEST n'est jamais reconnu en LIVE, ni l'inverse) ; sans cle, les deux tables (historique).
+ */
+export function getPlanForPriceId(priceId: string, stripeKey?: string | null): string | null {
+  if (!priceId) return null;
+  const mode = reverseLookupMode(stripeKey);
+  if (mode !== "test") {
+    for (const [plan, id] of Object.entries(PLAN_PRICE_IDS)) {
+      if (id && id === priceId) return plan;
+    }
   }
-  // Fallback: check test-mode price IDs (populated via STRIPE_TEST_PRICE_ID_* env vars)
-  for (const [plan, id] of Object.entries(PLAN_PRICE_IDS_TEST)) {
-    if (id && id === priceId) return plan;
+  if (mode !== "live") {
+    for (const [plan, id] of Object.entries(PLAN_PRICE_IDS_TEST)) {
+      if (id && id === priceId) return plan;
+    }
   }
   return null;
 }
 
-export function getAddonForPriceId(priceId: string): string | null {
-  for (const [addon, id] of Object.entries(ADDON_PRICE_IDS)) {
-    if (id && id === priceId) return addon;
+/** Recherche inverse prix -> add-on, meme regle de mode que getPlanForPriceId. */
+export function getAddonForPriceId(priceId: string, stripeKey?: string | null): string | null {
+  if (!priceId) return null;
+  const mode = reverseLookupMode(stripeKey);
+  if (mode !== "test") {
+    for (const [addon, id] of Object.entries(ADDON_PRICE_IDS)) {
+      if (id && id === priceId) return addon;
+    }
+  }
+  // Mode TEST : addon-stripe-sync facture avec ADDON_PRICE_IDS_TEST (cf. getAddonPriceId).
+  // Sans cette recherche, la reconciliation du webhook (customer.subscription.updated) ne
+  // reconnait aucun item TEST et desactive TOUS les add-ons payants des qu'un 2e item est ajoute.
+  if (mode !== "live") {
+    for (const [addon, id] of Object.entries(ADDON_PRICE_IDS_TEST)) {
+      if (id && id === priceId) return addon;
+    }
   }
   return null;
 }

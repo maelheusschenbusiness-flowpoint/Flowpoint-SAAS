@@ -6,7 +6,7 @@ function sha256hex(s: string): string {
 }
 import { store } from "../services/store.js";
 import { logger } from "../lib/logger.js";
-import { getPlanForPriceId, getAddonForPriceId, FLAG_ADDONS, QTY_ADDONS } from "../lib/plans.js";
+import { getPlanForPriceId, getAddonForPriceId, currentPriceMode, FLAG_ADDONS, QTY_ADDONS } from "../lib/plans.js";
 import { mailer } from "../services/mailer.js";
 import { persistOrgData, loadOrgData, findOrgByStripeCustomer } from "../services/org-data.js";
 import { getStripeKey, createStripeClient } from "../services/stripe-factory.js";
@@ -169,7 +169,7 @@ function parsePlanFromSubscription(subscription: Record<string, unknown>): strin
     if (!price) continue;
     if (price.metadata?.["plan"]) return price.metadata["plan"];
     if (price.id) {
-      const found = getPlanForPriceId(price.id);
+      const found = getPlanForPriceId(price.id, currentPriceMode());
       if (found) return found;
     }
     if (price.nickname && ["standard","pro","ultra"].includes(price.nickname.toLowerCase())) {
@@ -194,7 +194,7 @@ function parseAddonsFromSubscription(subscription: Record<string, unknown>): Rec
     if (!item.price?.id) continue;
 
     // Primary: match by registered price ID in ADDON_PRICE_IDS
-    let addonKey = getAddonForPriceId(item.price.id);
+    let addonKey = getAddonForPriceId(item.price.id, currentPriceMode());
 
     // Fallback: item-level metadata.addonKey — set by addon-stripe-sync.ts and E2E tests.
     // Validates the key against known addon sets to prevent arbitrary key injection.
@@ -251,11 +251,11 @@ async function persistAddonsFromSubscription(
 
   try {
     const { activateAddon, deactivateAddon } = await import("../services/addons-service.js");
-    const { PLAN_INCLUDED_ADDONS: PIA, ADDON_PRICE_IDS: APIDS } = await import("../lib/plans.js");
+    const { getIncludedAddonsForOrg, getAddonPriceId: _apid } = await import("../lib/plans.js"); // prix du mode courant uniquement
     const { loadOrgData } = await import("../services/org-data.js");
     const orgInfo = await loadOrgData(orgId).catch(() => null);
     const planName = (orgInfo?.plan ?? "standard").toLowerCase();
-    const planIncluded = PIA[planName] ?? new Set<string>();
+    const planIncluded = getIncludedAddonsForOrg(planName, orgInfo?.createdAt);
 
     // ── 1. Activate addons present in this subscription's items ──────────────
     // Quantity add-ons persist their Stripe line-item quantity to org_addons.quantity
@@ -329,7 +329,7 @@ async function persistAddonsFromSubscription(
           let addonKey: string | null = null;
           if (priceId) {
             const { getAddonForPriceId: _gafp } = await import("../lib/plans.js");
-            addonKey = _gafp(priceId);
+            addonKey = _gafp(priceId, currentPriceMode());
           }
           // Fallback: item-level metadata.addonKey (set by addon-stripe-sync.ts and
           // E2E/test subscriptions). Same validation as parseAddonsFromSubscription.
@@ -363,7 +363,7 @@ async function persistAddonsFromSubscription(
         // Never deactivate plan-included addons via subscription reconciliation
         if (planIncluded.has(key)) continue;
         // Only deactivate addons that have a Stripe price ID (paid add-ons)
-        if (!APIDS[key]) continue;
+        if (!_apid(key)) continue;
         // If not found in ANY live subscription → deactivate
         if (!aggregateAddonKeys.has(key)) {
           await deactivateAddon(key, orgId).catch(err =>
