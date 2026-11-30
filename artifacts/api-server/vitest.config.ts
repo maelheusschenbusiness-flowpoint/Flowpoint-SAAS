@@ -16,6 +16,8 @@ export default defineConfig({
       // AI GBP Posting : tables, publication reelle (jamais simulee), isolation, generation.
       "src/services/gbp-posting-tables-db.test.ts",
       "src/routes/gbp-posts.test.ts",
+      // Garde reelle plan Pro/Ultra + add-on aiGbpPosting (402 / 403 / 200) et planificateur
+      "src/routes/gbp-posts-addon-gate.test.ts",
       "src/routes/gbp-posts-org-isolation.test.ts",
       "src/routes/gbp-posts-lifecycle-postgres.test.ts",
       "src/services/gbp-posting-generation.test.ts",
