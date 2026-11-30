@@ -13,6 +13,7 @@ if (!ip || !testScope) {
 }
 
 const request = {
+  headers: {},
   ip: "203.0.113.99",
   secure: true,
   get(name: string) {
@@ -40,7 +41,11 @@ async function run(): Promise<void> {
     if (error instanceof PublicAuditQuotaError && error.kind === "network") {
       console.log(JSON.stringify({ outcome: "network-limit" }));
     } else {
-      console.error("Isolated quota worker failed.");
+      console.error(
+        error instanceof Error
+          ? `Isolated quota worker failed: ${error.name}: ${error.message}`
+          : "Isolated quota worker failed with an unknown error.",
+      );
       process.exitCode = 1;
     }
   } finally {

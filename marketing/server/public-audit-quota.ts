@@ -143,8 +143,9 @@ export function resolvePublicAuditNetworkIp(req: Request): string {
   // and X-Forwarded-For can contain caller-supplied entries.
   //
   // This is intentionally for public-ingress requests. Render private-network
-  // traffic bypasses Cloudflare, so callers on that trusted network must not
-  // be treated as authenticated merely because they provide this header.
+  // traffic bypasses Cloudflare, so this function cannot authenticate the
+  // header's origin. Deployments must exclude untrusted private callers or
+  // place an authenticated gateway in front of this endpoint.
   const clientIp = req.get("cf-connecting-ip")?.trim();
   if (!clientIp || clientIp.includes(",")) {
     throw new PublicAuditUnavailableError();

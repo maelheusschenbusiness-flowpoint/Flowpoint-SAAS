@@ -95,34 +95,47 @@ inventer de jeton DNS.
 
 ### Porte de sécurité obligatoire pour l’audit gratuit
 
-    Les contrôles PostgreSQL de `flowpoint_audit_staging` ont été exécutés en lecture seule par l’utilisateur le 26 novembre 2026 et sont clôturés : 9/9 colonnes conformes; DELETE, USAGE du schéma, résolution des tables et index de purge conformes; clés, contraintes, droits SELECT/INSERT/UPDATE et absence de RLS confirmés. Le rôle et la base n’ont pas de limite de connexion spécifique; max_connections vaut 103, avec 8 connexions au relevé précédent. Deux slots et zéro compteur au relevé précédent. **Ne pas relancer ces contrôles PostgreSQL.** Aucun accès ni changement à une base de production.
+Les contrôles structurels PostgreSQL de `flowpoint_audit_staging` communiqués
+par l’utilisateur le 26 novembre 2026 restent clôturés; **ne pas les relancer**.
+Le seul test PostgreSQL exécuté pour ce chantier a utilisé une instance jetable
+locale et a vérifié le partage du quota entre six processus Node indépendants.
+Aucune base de production n’a été consultée.
 
-    Quatre valeurs du profil pilote sont à corriger/expliciter sur le service Render staging :
+Les trois observations Render confirment que `req.ip` diffère de l’empreinte
+Edge et que le canari `X-Forwarded-For` est présent mais non sélectionné. Le
+quota utilise maintenant `CF-Connecting-IP` pour les requêtes publiques.
+Toutefois, Render documente que les appels par réseau privé contournent
+Cloudflare et peuvent falsifier directement cet en-tête. L’application ne
+dispose pas d’un signal d’ingress authentifié pour distinguer les deux chemins.
+**État actuel : NO-GO pour la migration définitive tant que les appels privés
+ne sont pas exclus ou qu’un proxy authentifié ne signe l’IP client.**
 
-    ```text
-    PUBLIC_AUDIT_TEST_MODE=false
-    PUBLIC_AUDIT_DAILY_LIMIT=10
-    PUBLIC_AUDIT_NETWORK_DAILY_LIMIT=5
-    PUBLIC_AUDIT_MAX_CONCURRENT=2
-    ```
+Render documente que les règles IP entrantes couvrent le trafic public, pas
+les appels inter-services privés; voir [réseau privé](https://render.com/docs/private-network)
+et [règles IP entrantes](https://render.com/docs/inbound-ip-rules). Ces règles
+ne permettent donc pas de bloquer un service particulier sur le réseau privé.
 
-    Le contrôle de longueur du secret est réussi sans en exposer la valeur. `PUBLIC_AUDIT_ENABLED=true` est déjà signalé sur le service Render mesuré. Ce processus effectue des purges périodiques; aucune variable ou base n’a été modifiée ici.
+Après résolution de ce blocage, utiliser cette procédure unique, sans répéter
+les contrôles PostgreSQL structurels :
 
-    Le code utilise `trust proxy = 1`, puis `req.ip` normalisé et pseudonymisé. Deux contrôles staging ont envoyé 62 GET à `/api/public-audit/quota` avec X-Forwarded-For distincts; aucune requête POST d’audit. Les réponses HTTP 200 et les compteurs de limiteur qui diminuent/se réinitialisent selon le processus ne certifient pas que l’IP retenue est le visiteur plutôt qu’un proxy partagé. **Ne pas basculer l’audit sur flowpoint.pro avant une observation Render qui confirme l’IP retenue et la résistance aux en-têtes falsifiés.** Ne pas exposer d’adresse IP dans une route publique.
+1. Dans Render staging, supprimer `PUBLIC_AUDIT_IP_DIAGNOSTIC_TOKEN` et désactiver
+   `PUBLIC_AUDIT_IP_DIAGNOSTIC` si la variable existe.
+2. Attendre l’autorisation explicite de déploiement, puis déployer le SHA final
+   examiné de la PR #556 sur le service existant; ne pas appliquer `render.yaml`.
+3. Vérifier en lecture seule `/healthz`, le code HTTP, `X-Robots-Tag` sur
+   `.onrender.com`, le rendu SSR, les routes publiques et l’absence de tracking.
+   Ne pas lancer de POST d’audit réel ni de commande PostgreSQL structurelle.
+4. Vérifier que la sonde temporaire n’existe plus dans le bundle déployé et que
+   les contrôles GitHub de la PR sont au vert. Si le blocage réseau privé reste
+   ouvert, arrêter ici : ne pas fusionner et ne pas basculer le DNS.
+5. Après un GO explicite et une autorisation DNS distincte, appliquer uniquement
+   la modification DNS prévue plus bas; garder Replit actif jusqu’aux contrôles
+   de production et au plan de retour arrière.
 
-    Voir le [rapport de préparation](./flowpoint-render-readiness.md) pour les replis du code, l’analyse du proxy et les conditions de fusion. Aucun merge, déploiement, changement DNS, accès à une base de production ou modification des branches `Flowpoint` / `Test-Replit` n’a été effectué. Replit reste la cible de `flowpoint.pro` jusqu’à une bascule explicitement autorisée.
-
-    7. Avant DNS, vérifier en lecture seule la paire de domaines dans Render, puis
-   le staging :
-   - l’URL `.onrender.com` répond 200 et garde
-     `X-Robots-Tag: noindex, nofollow`;
-   - le rendu SSR, les routes publiques, le favicon et les erreurs 404 sont
-     corrects;
-   - aucune requête de tracking ne part depuis le domaine staging;
-   - le service et PostgreSQL restent sur les ressources existantes.
-8. Lire les instructions DNS affichées pour `flowpoint.pro`. Si elles
-   contredisent la valeur A indiquée plus haut ou demandent un coût, une autre
-   ressource, ou une modification de base, ne pas continuer avant une décision.
+Voir le [rapport de préparation](./flowpoint-render-readiness.md) pour les
+empreintes, le test de quota inter-processus et l’analyse de falsification.
+Cette préparation ne déploie rien, ne modifie pas le DNS et ne fusionne pas la
+PR #556.
 
 ## Étapes chez Namecheap — uniquement après approbation DNS explicite
 
