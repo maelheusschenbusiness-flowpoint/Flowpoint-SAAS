@@ -20,36 +20,14 @@ Tous les contrôles communiqués sont acquis. Ne pas les relancer :
 Aucune nouvelle commande SQL ou écriture PostgreSQL n’est demandée ni effectuée.
 Aucune base de production n’a été consultée.
 
-## Quatre variables Render à régler
+## Quotas Render confirmés
 
-Render rapporte `production=true`, `session_secret_min_32=true` et
-`audit_enabled_now=true`. Les indicateurs `test_mode_false`, `global_10`,
-`network_5` et `concurrency_2` sont faux; ils ne révèlent pas les valeurs brutes.
-
-Valeurs par défaut effectives dans le code :
-
-- Le test mode n’est actif que si `PUBLIC_AUDIT_TEST_MODE` vaut exactement
-  `"true"`; une variable absente agit donc comme test mode false.
-- La limite globale retombe à 10 si `PUBLIC_AUDIT_DAILY_LIMIT` est absente,
-  invalide ou non positive. Une autre valeur positive est utilisée, jusqu’à
-  10 000 en mode production.
-- La limite réseau retombe à 5 si `PUBLIC_AUDIT_NETWORK_DAILY_LIMIT` est
-  absente, invalide ou non positive. Une autre valeur positive est utilisée,
-  jusqu’à 500 en mode production.
-- La simultanéité retombe à 2 si `PUBLIC_AUDIT_MAX_CONCURRENT` est absente,
-  invalide ou non positive; une valeur positive différente est utilisée,
-  plafonnée à 4.
-
-Les valeurs de repli sont sûres, mais les indicateurs false ne permettent pas
-de confirmer qu’elles sont les valeurs actives. Pour le profil pilote attendu,
-configurer exactement :
-
-```text
-PUBLIC_AUDIT_TEST_MODE=false
-PUBLIC_AUDIT_DAILY_LIMIT=10
-PUBLIC_AUDIT_NETWORK_DAILY_LIMIT=5
-PUBLIC_AUDIT_MAX_CONCURRENT=2
-```
+Le 30 novembre 2026, l’utilisateur a confirmé que les quatre valeurs du staging
+sont conformes : `PUBLIC_AUDIT_TEST_MODE=false`,
+`PUBLIC_AUDIT_DAILY_LIMIT=10`, `PUBLIC_AUDIT_NETWORK_DAILY_LIMIT=5` et
+`PUBLIC_AUDIT_MAX_CONCURRENT=2`. Les marqueurs Render précédents ne montraient
+pas les valeurs brutes; cette confirmation vient de l’utilisateur, et aucune
+variable n’a été changée ici.
 
 Ne jamais afficher ni copier `SESSION_SECRET`. L’audit est déjà activé sur le
 service Render mesuré. Son démarrage déclenche une purge DELETE et une purge
@@ -91,47 +69,67 @@ privé.
 Sources officielles : [Render — client IP et proxy de confiance](https://render.com/articles/host-pocketbase-on-render),
 [Render — réseau privé](https://render.com/docs/private-network),
 [Render — projets et isolation réseau](https://render.com/docs/projects),
-[Render — règles IP entrantes](https://render.com/docs/inbound-ip-rules) et
+[Render — règles IP entrantes](https://render.com/docs/inbound-ip-rules),
 [Render — web services gratuits](https://render.com/docs/free) et
 [tarifs Render](https://render.com/pricing).
 
-### Option native Render, sans service supplémentaire
+### Options Render et passerelle : coût et limites
 
-Render propose le blocage natif du trafic privé entre environnements de projet.
-Cela peut fermer l’accès privé à ce service sans ajouter un service applicatif,
-mais **seulement** si :
+Render propose le blocage natif du trafic privé entre environnements de projet,
+mais l’utilisateur a confirmé que le workspace est actuellement sur **Hobby**.
+Cette option est réservée à Pro ou supérieur (Pro : 25 USD/mois hors calcul).
+Elle n’est donc pas disponible dans l’état actuel. Si Pro était autorisé plus
+tard, elle ne suffirait que si le service marketing et la base quota sont dans
+un environnement dédié, sans service non fiable; les services du même
+environnement restent joignables entre eux. Render précise que l’activation ne
+termine pas les connexions existantes. Un redémarrage staging pourrait les
+fermer, avec une brève indisponibilité possible.
 
-1. Le workspace dispose déjà de Pro ou supérieur. Pro coûte actuellement
-   25 USD/mois, hors calcul; ne pas passer à Pro pour ce chantier sans accord,
-   car cela dépasse le plafond de coût déjà fixé.
-2. Le service marketing et sa base quota sont dans un environnement dédié dont
-   le blocage du trafic privé inter-environnements est activé.
-3. Aucun service non fiable ne partage cet environnement : Render autorise
-   toujours la communication privée entre services du même environnement.
-4. Les appels actifs depuis les autres environnements sont fermés après
-   activation; Render précise que l’activation seule ne termine pas les
-   connexions déjà ouvertes. Un redémarrage contrôlé du service peut être requis
-   et entraîner une brève indisponibilité selon la stratégie d’instance.
+Un service Web **Free** ne reçoit pas de connexions privées. Attention :
+Hobby désigne le plan du workspace; le plan de calcul du service est distinct.
+Le Web Shell Render utilisé pour les vérifications indique que le service est
+probablement sur un plan de calcul payant, car Render ne fournit pas de shell
+aux services Web Free. Le plan exact n’a toutefois pas été communiqué.
 
-Le blocage ne change pas l’accès public au domaine `onrender.com`. En revanche,
-un service du même environnement peut encore envoyer un `CF-Connecting-IP`
-falsifié. Le réglage doit donc être une vraie frontière d’environnement, pas
-seulement un bouton activé dans un environnement partagé.
+Si le service est déjà Free et le reste, l’absence d’ingress privé est une
+protection Render native sans coût supplémentaire. Si le service est payant, le
+passer à Free est techniquement possible mais dégrade la disponibilité : un
+service Free peut s’endormir après 15 minutes, mettre environ une minute à
+redémarrer et consomme un quota de 750 heures partagé dans le workspace. Render
+déconseille les services Free pour la production. Ne pas rétrograder sans accord;
+une mise à niveau ultérieure réactiverait l’accès privé.
 
-Les règles IP entrantes pour les services Web requièrent Scale ou Enterprise,
-mais filtrent uniquement Internet public et ne bloquent pas le réseau privé :
-elles ne résolvent pas ce cas. Les web services gratuits ne reçoivent pas de
-trafic privé, mais remplacer le service existant par un service gratuit n’est
-pas retenu comme correctif fiable pour le site public, qui pourrait être
-redémarré à tout moment.
+Si le workspace reste Hobby et que le service conserve son plan actuel, la
+solution stricte nécessite une passerelle publique qui ne reçoit pas le réseau
+privé. Le backend doit refuser toute requête d’audit non signée; la passerelle
+valide l’IP Cloudflare, signe l’IP avec HMAC lié à la méthode, au chemin, au
+corps et à une date courte, puis relaie uniquement les routes d’audit au backend
+privé. Sans vérification HMAC côté backend, un appel direct au service Render
+contournerait la passerelle.
 
-Le dépôt ne permet pas de connaître le plan Render actuel, l’affectation du
-service et de la base aux environnements, ni la liste des services partageant
-l’environnement. Donc la fonction Render native est identifiée, mais son
-applicabilité à l’instance existante n’est pas encore démontrée. L’état reste
-**NO-GO** jusqu’à confirmation de ces trois faits. Si le plan est déjà Pro et
-la frontière peut être isolée sans nouvelle ressource ni coût, aucune passerelle
-ni modification du résolveur n’est nécessaire.
+Options de passerelle non créées :
+
+- **Render Web Service Free** : coût de calcul 0 USD, mais nouveau service
+  sujet aux délais d’endormissement et limites ci-dessus. Le cookie visiteur
+  actuel est `HttpOnly; SameSite=Lax`; un hôte séparé `.onrender.com` est
+  cross-site pour `flowpoint.pro`. Un sous-domaine même-site, CORS avec
+  credentials et transfert du cookie demanderaient une entrée DNS.
+- **Cloudflare Worker** : le plan Free comprend 100 000 requêtes/jour et 10 ms
+  CPU par invocation. Le plan payant coûte au minimum 5 USD/mois et inclut
+  10 millions de requêtes et 30 millions de millisecondes CPU/mois, puis usage
+  facturé. Un Worker signerait l’IP à l’entrée publique; le backend n’accepterait
+  que la signature. Un domaine personnalisé requiert une zone Cloudflare active.
+  `workers.dev` évite le DNS, mais ne préserverait pas le cookie HttpOnly
+  `SameSite=Lax` depuis `flowpoint.pro` sans refonte du flux.
+
+Les règles IP entrantes des services Web requièrent Scale ou Enterprise, mais
+filtrent uniquement Internet public et ne bloquent pas le réseau privé. Aucun
+plan, service ou réglage Render n’a été ajouté. Le service et la base quota sont
+supposés partager un environnement, mais l’utilisateur a indiqué ne pas en être
+certain; la liste des autres services n’est pas vérifiée. Sous Hobby avec un
+service Web payant, aucune option native ne respecte simultanément les exigences
+de sécurité, disponibilité et coût. Le statut reste **NO-GO**. Ne rien
+rétrograder, créer, facturer ni router sans accord explicite.
 
 La sonde temporaire a été entièrement retirée du code, du bundle et des tests
 après collecte des trois résultats. Les variables Render de la sonde doivent
@@ -145,9 +143,8 @@ effectué par cette mise à jour.
   PR #556 reste ouverte et aucune fusion n’a été effectuée.
 - Aucun contrôle structurel PostgreSQL déjà validé n’a été relancé. Le test
   multi-processus a utilisé uniquement une instance PostgreSQL jetable locale.
-- Avant fusion autorisée : confirmer le plan et l’environnement isolé Render,
-  régler les quatre variables ci-dessus, puis attendre les validations et
-  approbations exigées par la branche cible.
+- Avant fusion autorisée : choisir une solution d’ingress approuvée, confirmer
+  l’environnement Render et attendre les validations exigées par la branche.
 - Avant déploiement manuel autorisé : vérifier le SHA approuvé et `/healthz`
   sur le service Render existant.
 - Avant bascule autorisée : vérifier SSR, routes SEO, noindex et absence de

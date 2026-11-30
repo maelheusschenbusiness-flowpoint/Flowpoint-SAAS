@@ -108,39 +108,53 @@ Toutefois, Render documente que les appels par réseau privé contournent
 Cloudflare et peuvent falsifier directement cet en-tête. L’application ne
 dispose pas d’un signal d’ingress authentifié pour distinguer les deux chemins.
 **État actuel : NO-GO tant que l’isolation réseau Render de l’environnement
-existant et ses services membres ne sont pas confirmés.**
+existant n’est pas résolue. Le workspace est confirmé Hobby; le service et la
+base semblent partager un environnement, mais cette affectation n’est pas sûre.
 
-Render offre une option native sans service supplémentaire : bloquer le trafic
-privé qui traverse la frontière d’un environnement. Cette option requiert un
-workspace Pro ou supérieur (Pro : 25 USD/mois, hors calcul). Elle n’est
-économique que si le workspace dispose déjà de ce plan. Les services d’un même
-environnement restent connectés entre eux; l’environnement du marketing doit
-donc contenir uniquement le service et les dépendances de confiance, notamment
-la base quota. Le réglage ne coupe pas les connexions privées déjà ouvertes :
-Render recommande de redémarrer les services pour les terminer.
+Render offre un blocage natif des connexions privées inter-environnements, mais
+il requiert Pro ou supérieur. Le workspace Hobby n’y a pas accès; Pro coûte
+25 USD/mois hors calcul et dépasse le plafond autorisé. Ne pas mettre à niveau.
+Même avec Pro, les services d’un même environnement restent connectés entre
+eux. Il faudrait isoler le service et sa base quota des autres services, activer
+le blocage inter-environnements et redémarrer le staging pour fermer d’anciennes
+connexions. Ce redémarrage peut causer une brève indisponibilité.
+
+Un service Web Free ne reçoit pas de trafic privé, mais Hobby est le plan du
+workspace, pas le plan de calcul du service. Le Web Shell utilisé dans les
+vérifications suggère que le service marketing est payant; confirmer son plan
+exact avant tout changement. Passer à Free imposerait des réveils pouvant durer
+environ une minute après 15 minutes d’inactivité; Render déconseille ce plan
+pour la production, et une mise à niveau ultérieure réactiverait l’accès privé.
 
 Les règles IP entrantes de service sont réservées à Scale/Enterprise et ne
 couvrent que le trafic Internet public; elles ne règlent pas l’accès privé.
 Documentation : [réseau privé](https://render.com/docs/private-network),
 [projets et isolation](https://render.com/docs/projects),
 [règles IP](https://render.com/docs/inbound-ip-rules) et
-[services gratuits](https://render.com/docs/free) et
+[services gratuits](https://render.com/docs/free),
 [tarifs](https://render.com/pricing). Aucun service ni plan n’a été ajouté.
 
-Après résolution de ce blocage, utiliser cette procédure unique, sans répéter
-les contrôles PostgreSQL structurels :
+Si une passerelle est autorisée plus tard, elle devra signer l’IP client par
+HMAC et le backend devra refuser toute requête d’audit non signée. Une
+passerelle Render Free coûte 0 USD en calcul mais s’endort après 15 minutes et
+met environ une minute à se réveiller; elle n’est pas adaptée à la disponibilité
+attendue. Une Cloudflare Worker peut rester à 0 USD sous 100 000 requêtes/jour,
+ou coûter au minimum 5 USD/mois sur le plan payant; elle requiert une zone
+Cloudflare et un domaine personnalisé. Dans les deux cas, un sous-domaine
+même-site et une entrée DNS sont nécessaires pour préserver le cookie visiteur
+`HttpOnly; SameSite=Lax`. Ne créer ni service ni route DNS avant approbation.
 
-1. Dans le tableau Render, confirmer le plan, que le service et la base quota
-   sont dans le même environnement, et qu’aucun service non fiable ne partage
-   cet environnement. Si le workspace n’est pas déjà Pro, arrêter : ne pas
-   mettre à niveau ni créer de service sans accord. Confirmer également
+Utiliser cette procédure unique après qu’une option a été approuvée, sans
+répéter les contrôles PostgreSQL structurels :
+
+1. Si l’option Pro est explicitement autorisée, confirmer le plan, l’environnement
+   dédié, ses seuls services de confiance et la base quota; activer l’isolation
+   inter-environnements puis redémarrer le staging de façon contrôlée. Sinon,
+   conserver le NO-GO jusqu’à l’approbation d’une passerelle et de son DNS.
+2. Conserver les quatre quotas déjà confirmés par l’utilisateur :
    `PUBLIC_AUDIT_TEST_MODE=false`, `PUBLIC_AUDIT_DAILY_LIMIT=10`,
-   `PUBLIC_AUDIT_NETWORK_DAILY_LIMIT=5` et `PUBLIC_AUDIT_MAX_CONCURRENT=2`;
-   les indicateurs Render actuels ne permettent pas de certifier ces valeurs.
-2. Si cette frontière existe déjà sans coût supplémentaire, activer le blocage
-   des connexions privées inter-environnements. Redémarrer le service staging
-   de façon contrôlée pour fermer les connexions privées déjà ouvertes. Si un
-   service non fiable reste dans le même environnement, conserver le NO-GO.
+   `PUBLIC_AUDIT_NETWORK_DAILY_LIMIT=5` et `PUBLIC_AUDIT_MAX_CONCURRENT=2`.
+   Ne pas les modifier.
 3. Dans Render staging, supprimer `PUBLIC_AUDIT_IP_DIAGNOSTIC_TOKEN` et
    désactiver `PUBLIC_AUDIT_IP_DIAGNOSTIC` si la variable existe.
 4. Attendre l’autorisation explicite de déploiement, puis déployer le SHA final
