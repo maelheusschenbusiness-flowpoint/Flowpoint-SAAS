@@ -79,6 +79,8 @@ export default defineConfig({
       "src/lib/plans.test.ts",
       // Catalogue d'add-ons : test bloquant contre addon-catalog.reference.json
       "src/lib/addon-catalog-reference.test.ts",
+      // aiWorkspaceLaunch retire (24/11/2026) : 410 ADDON_REMOVED sur add-on et routes residuelles, assistant retire
+      "src/routes/addon-ai-workspace-launch-removed.test.ts",
       // Droits acquis : keywordDomination Ultra conserve pour les organisations anterieures a la matrice
       "src/lib/addon-grandfathering.test.ts",
       // Lot 1 add-ons : garde prix LIVE (add-on invisible et non achetable sans variable de prix)
