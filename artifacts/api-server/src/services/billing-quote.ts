@@ -1,9 +1,12 @@
 import {
   ADDON_DEFINITIONS,
-  ADDON_PRICE_IDS,
   PLAN_DEFINITIONS,
   PLAN_INCLUDED_ADDONS,
-  PLAN_PRICE_IDS,
+  currentPriceMode,
+  getAddonPriceId,
+  getPlanPriceId,
+  requireAddonPriceId,
+  requirePlanPriceId,
   COMING_SOON_ADDONS,
   REMOVED_ADDONS,
   isPlanAllowedAddon,
@@ -134,7 +137,9 @@ export function createBillingQuote(selection: BillingSelection): BillingQuote {
   const lines: QuoteLine[] = [];
 
   if (planDefinition) {
-    const priceId = PLAN_PRICE_IDS[plan];
+    // TEST : prix de plan TEST uniquement (PLAN_TEST_PRICE_NOT_CONFIGURED sinon, jamais d'id LIVE) ;
+    // LIVE : prix LIVE uniquement (MISSING_PRICE_ID inchange).
+    const priceId = currentPriceMode() === "test" ? requirePlanPriceId(plan) : getPlanPriceId(plan);
     if (!priceId) throw new Error("MISSING_PRICE_ID");
     const unitAmountMinor = Math.round(planDefinition.priceEur * 100);
     lines.push({
@@ -161,8 +166,11 @@ export function createBillingQuote(selection: BillingSelection): BillingQuote {
     if (REMOVED_ADDONS.has(key))      throw new Error("ADDON_REMOVED");
     if (COMING_SOON_ADDONS.has(key))  throw new Error("ADDON_COMING_SOON");
     const definition = ADDON_DEFINITIONS[key];
-    const priceId = ADDON_PRICE_IDS[key];
-    if (!definition || !priceId) throw new Error("UNKNOWN_OR_UNBILLABLE_ADDON");
+    if (!definition) throw new Error("UNKNOWN_OR_UNBILLABLE_ADDON");
+    // TEST : prix TEST uniquement (ADDON_TEST_PRICE_NOT_CONFIGURED sinon, jamais d'id LIVE) ;
+    // LIVE : prix LIVE uniquement (UNKNOWN_OR_UNBILLABLE_ADDON inchange).
+    const priceId = currentPriceMode() === "test" ? requireAddonPriceId(key) : getAddonPriceId(key);
+    if (!priceId) throw new Error("UNKNOWN_OR_UNBILLABLE_ADDON");
     const quantity = typeof rawQuantity === "number" ? rawQuantity : 1;
     if (!Number.isInteger(quantity) || quantity < 1) throw new Error("INVALID_ADDON_QUANTITY");
     // Included addons are always compatible with the plan (they're free).

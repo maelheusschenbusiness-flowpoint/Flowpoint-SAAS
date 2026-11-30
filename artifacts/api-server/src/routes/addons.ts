@@ -126,11 +126,16 @@ router.post("/addons/:key/activate", ownerOnly, async (req: Request, res: Respon
       no_subscription_id:   { code: 402, msg: "Aucun abonnement Stripe trouvé — passez par la page Tarifs pour activer cet add-on" },
       no_stripe_key:        { code: 503, msg: "Service de facturation indisponible — activation annulée" },
       no_price_id:          { code: 422, msg: "Aucun prix Stripe configuré pour cet add-on — contactez le support" },
+      addon_test_price_not_configured: { code: 503, msg: "Le prix Stripe TEST de cet add-on n'est pas configuré — activation annulée" },
       one_time_addon:       { code: 422, msg: "Cet add-on s'achète en paiement unique — utilisez le checkout dédié" },
     };
     const mapped = statusByReason[stripeSync.reason] ?? { code: 402, msg: "Facturation non confirmée — activation annulée" };
     logger.warn({ orgId, addonKey: key, reason: stripeSync.reason }, "[Addons] activation blocked — Stripe billing not secured");
-    res.status(mapped.code).json({ error: mapped.msg, stripe: stripeSync });
+    res.status(mapped.code).json({
+      error: mapped.msg,
+      ...(stripeSync.reason === "addon_test_price_not_configured" ? { code: "ADDON_TEST_PRICE_NOT_CONFIGURED" } : {}),
+      stripe: stripeSync,
+    });
     return;
   }
   const ok = await activateAddon(key, orgId, quantity);
