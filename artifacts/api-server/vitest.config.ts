@@ -89,6 +89,8 @@ export default defineConfig({
       "src/tests/addon-grandfathered-included-ui.test.ts",
       // Lot 1 add-ons : garde prix LIVE (add-on invisible et non achetable sans variable de prix)
       "src/lib/addon-price-gate.test.ts",
+      // Separation stricte des prix Stripe TEST / LIVE : chaque add-on facture et chaque plan
+      "src/lib/stripe-test-live-separation.test.ts",
       "src/lib/addon-test-price-overrides.test.ts",
       "src/lib/addon-market-intelligence-test-price.test.ts",
       // gsc_keyword_data creee hors du bloc v3 (absente de la production)
