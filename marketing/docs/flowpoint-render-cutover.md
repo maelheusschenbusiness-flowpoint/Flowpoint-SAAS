@@ -133,7 +133,10 @@ les contrôles PostgreSQL structurels :
 1. Dans le tableau Render, confirmer le plan, que le service et la base quota
    sont dans le même environnement, et qu’aucun service non fiable ne partage
    cet environnement. Si le workspace n’est pas déjà Pro, arrêter : ne pas
-   mettre à niveau ni créer de service sans accord.
+   mettre à niveau ni créer de service sans accord. Confirmer également
+   `PUBLIC_AUDIT_TEST_MODE=false`, `PUBLIC_AUDIT_DAILY_LIMIT=10`,
+   `PUBLIC_AUDIT_NETWORK_DAILY_LIMIT=5` et `PUBLIC_AUDIT_MAX_CONCURRENT=2`;
+   les indicateurs Render actuels ne permettent pas de certifier ces valeurs.
 2. Si cette frontière existe déjà sans coût supplémentaire, activer le blocage
    des connexions privées inter-environnements. Redémarrer le service staging
    de façon contrôlée pour fermer les connexions privées déjà ouvertes. Si un
