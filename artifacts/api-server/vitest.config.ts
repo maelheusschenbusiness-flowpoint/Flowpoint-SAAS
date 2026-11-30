@@ -16,6 +16,8 @@ export default defineConfig({
       // AI GBP Posting : tables, publication reelle (jamais simulee), isolation, generation.
       "src/services/gbp-posting-tables-db.test.ts",
       "src/routes/gbp-posts.test.ts",
+      // Garde reelle plan Pro/Ultra + add-on aiGbpPosting (402 / 403 / 200) et planificateur
+      "src/routes/gbp-posts-addon-gate.test.ts",
       "src/routes/gbp-posts-org-isolation.test.ts",
       "src/routes/gbp-posts-lifecycle-postgres.test.ts",
       "src/services/gbp-posting-generation.test.ts",
@@ -79,6 +81,8 @@ export default defineConfig({
       "src/lib/plans.test.ts",
       // Catalogue d'add-ons : test bloquant contre addon-catalog.reference.json
       "src/lib/addon-catalog-reference.test.ts",
+      // aiWorkspaceLaunch retire (24/11/2026) : 410 ADDON_REMOVED sur add-on et routes residuelles, assistant retire
+      "src/routes/addon-ai-workspace-launch-removed.test.ts",
       // Droits acquis : keywordDomination Ultra conserve pour les organisations anterieures a la matrice
       "src/lib/addon-grandfathering.test.ts",
       // Lot 1 add-ons : garde prix LIVE (add-on invisible et non achetable sans variable de prix)

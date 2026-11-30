@@ -35,6 +35,9 @@ vi.mock("../services/google-service.js", () => ({ publishGBPPost: vi.fn() }));
 vi.mock("../middlewares/planGate.js", () => ({
   requireFeature: () => (_q: unknown, _s: unknown, next: () => void) => next(),
   requireAddon: () => (_q: unknown, _s: unknown, next: () => void) => next(),
+  requireAddonOrFeature: () => (_q: unknown, _s: unknown, next: () => void) => next(),
+  requirePlan: () => (_q: unknown, _s: unknown, next: () => void) => next(),
+  resolveGbpPostingEntitlement: async () => "granted",
 }));
 
 import router from "./gbp-posts.js";
