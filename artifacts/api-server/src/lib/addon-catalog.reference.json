@@ -504,7 +504,7 @@
         "ultra"
       ],
       "price": {
-        "amountMinor": 4400,
+        "amountMinor": 3400,
         "currency": "EUR",
         "interval": "month"
       },
