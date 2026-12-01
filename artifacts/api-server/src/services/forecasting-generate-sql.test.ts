@@ -73,13 +73,17 @@ describe("forecast day serialisation", () => {
 
   it("getForecastData exposes ISO days, never String(Date)", async () => {
     mockQuery.mockReset();
+    // Future day: getForecastData ignores stored days before today (UTC).
+    const future = new Date();
+    future.setDate(future.getDate() + 3);
     mockQuery.mockResolvedValue({
       rows: [{
-        forecast_date: new Date(2026, 10, 25), predicted_traffic: 10, predicted_conversions: 0,
+        forecast_date: future, predicted_traffic: 10, predicted_conversions: 0,
         predicted_revenue: 0, confidence: 70, scenario: "realistic", source: "gsc",
       }],
     });
     const data = await getForecastData({ orgId: "org-1", siteUrl: "https://example.com/" });
-    expect(data.forecasts[0]?.date).toBe("2026-11-25");
+    expect(data.forecasts[0]?.date).toBe(toIsoDay(future));
+    expect(data.forecasts[0]?.date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   });
 });
