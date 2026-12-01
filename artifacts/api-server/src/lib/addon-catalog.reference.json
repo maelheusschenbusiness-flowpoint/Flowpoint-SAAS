@@ -57,26 +57,6 @@
     {
       "op": "status",
       "keys": [
-        "aiGbpPosting",
-        "aiCro",
-        "revenueLeak",
-        "marketIntelligence"
-      ],
-      "to": "coming_soon",
-      "source": "RETRAIT TEMPORAIRE DE LA VENTE (audit achetabilite production, 2026-11-30) : prix LIVE codes en dur, aucun prix TEST ni achat certifie ; meme approche que la PR #543 validee par le proprietaire. Remise en vente = retirer de COMING_SOON_ADDONS + variables STRIPE_TEST_PRICE_ID_ADDON_* + achat TEST certifie."
-    },
-    {
-      "op": "plansAllowed",
-      "keys": [
-        "behavioralAI",
-        "aiForecasting"
-      ],
-      "to": [],
-      "source": "Achat Pro ferme temporairement (audit 2026-11-30) ; inclus Ultra conserve ; droits existants preserves."
-    },
-    {
-      "op": "status",
-      "keys": [
         "localDominationMaps",
         "zapierIntegration"
       ],
@@ -95,7 +75,6 @@
     "inBranch=false : clé validée mais pas encore portée sur Flowpoint (lot 2 / SEO Content Decay Radar). Le test exige qu'elle soit absente du code ; son portage doit passer inBranch à true avec son statut exact.",
     "gating=price-gated : add-on du lot 1 ouvert uniquement quand sa variable de prix Stripe est configurée (applyPriceGatedAddons) ; le test l'ouvre avec des variables factices.",
     "Droits acquis (grandfathering) : keywordDomination n'est plus inclus dans Ultra (matrice officielle) mais les organisations créées avant GRANDFATHER_CUTOFF_ISO (lib/plans.ts) conservent leur inclusion ; champ grandfatheredIncluded. Ultra = 10 inclusions (six Pro dont retention90d + customDomain, behavioralAI, aiForecasting, retention365d).",
-    "RETRAIT TEMPORAIRE DE LA VENTE (2026-11-30) : aiGbpPosting, marketIntelligence, aiCro, revenueLeak passent coming_soon ; behavioralAI et aiForecasting ne sont plus achetables en Pro (restent inclus Ultra). Nombre de cartes inchange (39 garde prix ouverte / 35 fermee) ; repartition par plan mise a jour. TEMPORAIRE jusqu'a certification de l'achat : remise en vente = retirer les quatre cles de COMING_SOON_ADDONS, restaurer _PRO_EXCLUSIVE, poser les variables STRIPE_TEST_PRICE_ID_ADDON_* et certifier l'achat TEST.",
     "REMISE EN VENTE (PR #542) : localDominationMaps et zapierIntegration passent available (Pro + Ultra) ; repartition par plan mise a jour, nombre de cartes inchange (39 garde ouverte / 35 fermee)."
   ],
   "addons": [
@@ -394,8 +373,11 @@
       "key": "aiGbpPosting",
       "label": "AI GBP Posting",
       "type": "feature",
-      "status": "coming_soon",
-      "plansAllowed": [],
+      "status": "beta",
+      "plansAllowed": [
+        "pro",
+        "ultra"
+      ],
       "plansIncluded": [],
       "price": {
         "amountMinor": 2900,
@@ -461,8 +443,11 @@
       "key": "aiCro",
       "label": "AI CRO Strategist",
       "type": "feature",
-      "status": "coming_soon",
-      "plansAllowed": [],
+      "status": "beta",
+      "plansAllowed": [
+        "pro",
+        "ultra"
+      ],
       "plansIncluded": [],
       "price": {
         "amountMinor": 3400,
@@ -499,7 +484,10 @@
       "label": "Behavioral AI",
       "type": "feature",
       "status": "beta",
-      "plansAllowed": [],
+      "plansAllowed": [
+        "pro",
+        "ultra"
+      ],
       "plansIncluded": [
         "ultra"
       ],
@@ -516,8 +504,11 @@
       "key": "revenueLeak",
       "label": "Revenue Leak AI",
       "type": "feature",
-      "status": "coming_soon",
-      "plansAllowed": [],
+      "status": "beta",
+      "plansAllowed": [
+        "pro",
+        "ultra"
+      ],
       "plansIncluded": [],
       "price": {
         "amountMinor": 2900,
@@ -601,7 +592,10 @@
       "label": "AI Forecasting Engine",
       "type": "feature",
       "status": "beta",
-      "plansAllowed": [],
+      "plansAllowed": [
+        "pro",
+        "ultra"
+      ],
       "plansIncluded": [
         "ultra"
       ],
@@ -618,8 +612,11 @@
       "key": "marketIntelligence",
       "label": "AI Market Intelligence",
       "type": "feature",
-      "status": "coming_soon",
-      "plansAllowed": [],
+      "status": "beta",
+      "plansAllowed": [
+        "pro",
+        "ultra"
+      ],
       "plansIncluded": [],
       "price": {
         "amountMinor": 4900,
@@ -1002,40 +999,40 @@
       "priceGateOpen": {
         "standard": {
           "included": 1,
-          "soon": 16,
+          "soon": 12,
           "enable": 12,
-          "planUnavailable": 10
+          "planUnavailable": 14
         },
         "pro": {
           "included": 6,
-          "soon": 16,
-          "enable": 14,
-          "planUnavailable": 3
+          "soon": 12,
+          "enable": 20,
+          "planUnavailable": 1
         },
         "ultra": {
           "included": 9,
-          "soon": 16,
-          "enable": 14,
+          "soon": 12,
+          "enable": 18,
           "planUnavailable": 0
         }
       },
       "priceGateClosed": {
         "standard": {
           "included": 1,
-          "soon": 16,
+          "soon": 12,
           "enable": 8,
-          "planUnavailable": 10
+          "planUnavailable": 14
         },
         "pro": {
           "included": 6,
-          "soon": 16,
-          "enable": 10,
-          "planUnavailable": 3
+          "soon": 12,
+          "enable": 16,
+          "planUnavailable": 1
         },
         "ultra": {
           "included": 9,
-          "soon": 16,
-          "enable": 10,
+          "soon": 12,
+          "enable": 14,
           "planUnavailable": 0
         }
       }
