@@ -66,13 +66,12 @@ Références officielles :
 ## Inventaire DNS public relevé en lecture seule
 
 Relevé DNS public du 30 novembre 2026 via le résolveur Google Public DNS,
-complété par les captures Namecheap du 1er décembre 2026. Les TTL publics
-continueront à diminuer; l’interface affiche les TTL des Host Records comme
-« Automatic ». Les captures confirment aussi un CNAME `api` et un TXT de
-vérification dont le nom et la valeur sont tronqués à l’écran. Avant tout
-transfert, recopier ces deux entrées directement depuis Namecheap et comparer
-chaque enregistrement avec la zone faisant autorité. Une interrogation DNS
-publique ne peut pas énumérer tous les noms d’une zone.
+complété par les captures Namecheap du 1er décembre 2026 et la confirmation
+ultérieure des champs coupés à l’écran. Les TTL publics continueront à
+diminuer; l’interface affiche les TTL des Host Records comme « Automatic ».
+Avant tout transfert, comparer chaque enregistrement avec la zone faisant
+autorité. Une interrogation DNS publique ne peut pas énumérer tous les noms
+d’une zone.
 
 | Nom / type | Valeur observée | TTL | Rôle / action lors d’un transfert |
 | --- | --- | ---: | --- |
@@ -90,7 +89,7 @@ publique ne peut pas énumérer tous les noms d’une zone.
 | `@` / TXT | `v=spf1 include:_spf.google.com include:spf.resend.com ~all` | ~1 780 s | SPF combiné Google Workspace + Resend. Conserver ce seul SPF; ne pas en ajouter un deuxième. |
 | `@` / TXT | `google-site-verification=6ZBgFcguYhYc7khNRhz9HH4aqoL0MJC22hVsv0liSPo` | ~1 780 s | Vérification Search Console observée; recopier sans modification. |
 | `@` / TXT | `replit-verify=f84710ef-853d-4e10-ae71-9633c111c9e9` | ~1 780 s | Vérification Replit; la conserver pendant la période de retour arrière. |
-| `_flowpoint-verif…` / TXT | Capture tronquée (`fpv_…`); nom et valeur complets à relever dans Namecheap | Automatic (Namecheap) | Enregistrement de vérification visible dans Advanced DNS. Ne pas l’omettre ni recréer sa valeur à partir de la capture. |
+| `_flowpoint-verify.custom-test` / TXT | `fpv_465af05581f1893c2d998727f97bbfad77ebef441b0b85d316044b0f83e2f90d` | Automatic (Namecheap) | Enregistrement de vérification Flowpoint confirmé depuis Namecheap; conserver exactement. |
 | `google._domainkey` / TXT | `v=DKIM1;k=rsa;p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqdNVKg15tBK4/VubfMWwXZT7uNRuYx5s7NZNhJDDI2qmlZmSI1tonrYcaCg/4dkwMmQ7EZQ4SbaVyPI7zEEJXnmMNKFTME6uv9zeuaocSlCRxyxljHU4BqRy241pmyulUy5s5jn7PqOhPHhPA/suOARTGMTfBAQdG8llKMBlbkEFsLgDlH8pxp29NafJ7BJDk6nEJJ9WIIp8A89nLu1yc/e7opp1JNUT4fc1fzCsK+BKMIIG+vZd9iERt/ab2rqQSDeP7xB8oP1s9WNGDP8uJaTaYi0OUVzbi+8HMKhWC7y8nXOFlUv8V6FiPeRuBtvcbNOkOZaEMH4IXPI0nUXeswIDAQAB` | ~1 780 s | Google Workspace, sélecteur `google`; copier sans altérer. |
 | `resend._domainkey` / TXT | `p=MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDTqxp6j1G3Jz6+A5Yzf5tcu+y9YYMwX9+ziG5OGG0qudagCGQKkbCej8kaJv5/zqTZ0JWk983qkNP0D5i0QRXt9m93HsuR59ixhb8It5bI/lnGxGMt5/8zwzCs3SAFp9njcAgPRRK4udKbDDhB7mO75S6ar8aBkFVoxCLuyqiCYwIDAQAB` | ~1 800 s | Resend; copier sans altérer. |
 | `_dmarc` / TXT | `v=DMARC1; p=quarantine; rua=mailto:support@flowpoint.pro` | ~1 800 s | Conserver la politique et le rapport DMARC. |
