@@ -65,19 +65,23 @@ Références officielles :
 
 ## Inventaire DNS public relevé en lecture seule
 
-Relevé DNS public du 30 novembre 2026 via le résolveur Google Public DNS. Les
-TTL sont des valeurs observées et continueront à diminuer. Les valeurs exactes
-doivent être comparées à la zone faisant autorité dans Namecheap avant toute
-migration. Une interrogation DNS publique ne peut pas énumérer tous les noms
-d’une zone; l’interface Namecheap reste la source exhaustive.
+Relevé DNS public du 30 novembre 2026 via le résolveur Google Public DNS,
+complété par les captures Namecheap du 1er décembre 2026. Les TTL publics
+continueront à diminuer; l’interface affiche les TTL des Host Records comme
+« Automatic ». Les captures confirment aussi un CNAME `api` et un TXT de
+vérification dont le nom et la valeur sont tronqués à l’écran. Avant tout
+transfert, recopier ces deux entrées directement depuis Namecheap et comparer
+chaque enregistrement avec la zone faisant autorité. Une interrogation DNS
+publique ne peut pas énumérer tous les noms d’une zone.
 
-| Nom / type | Valeur publique observée | TTL observé | Rôle / action lors d’un transfert |
+| Nom / type | Valeur observée | TTL | Rôle / action lors d’un transfert |
 | --- | --- | ---: | --- |
 | Zone / NS | `dns1.registrar-servers.com`, `dns2.registrar-servers.com` | — | Namecheap est actuellement autoritaire. Ne changer les serveurs qu’après copie et comparaison complète de la zone Cloudflare. |
-| `@` / A | `34.111.179.208` | ~1 780 s | Origine Replit actuelle. Garder cette valeur jusqu’à une bascule Render autorisée distinctement. |
+| `@` / A | `34.111.179.208` | Automatic (Namecheap) | Origine Replit actuelle. Garder cette valeur jusqu’à une bascule Render autorisée distinctement. |
 | `@` / AAAA | Aucun observé | — | Ne pas en créer pendant cette migration. |
-| `www` / CNAME | `flowpoint.pro.` | ~1 780 s | Conserver; suit l’origine de l’apex. |
-| `app` / CNAME | `flowpoint-saas-1.onrender.com.` | ~1 780 s | Conserver exactement; `app.flowpoint.pro` reste hors de cette migration. |
+| `api` / CNAME | `flowpoint-saas-1.onrender.com.` | Automatic (Namecheap) | Confirmé par la capture et la résolution publique. Conserver exactement et laisser DNS-only sur Cloudflare. |
+| `app` / CNAME | `flowpoint-saas-1.onrender.com.` | Automatic (Namecheap) | Conserver exactement; `app.flowpoint.pro` reste hors de cette migration. |
+| `www` / CNAME | `flowpoint.pro.` | Automatic (Namecheap) | Conserver; suit l’origine de l’apex. |
 | `@` / MX | `1 aspmx.l.google.com.` | ~1 780 s | Google Workspace; conserver la priorité et la cible. |
 | `@` / MX | `5 alt1.aspmx.l.google.com.` | ~1 780 s | Google Workspace; conserver la priorité et la cible. |
 | `@` / MX | `5 alt2.aspmx.l.google.com.` | ~1 780 s | Google Workspace; conserver la priorité et la cible. |
@@ -86,6 +90,7 @@ d’une zone; l’interface Namecheap reste la source exhaustive.
 | `@` / TXT | `v=spf1 include:_spf.google.com include:spf.resend.com ~all` | ~1 780 s | SPF combiné Google Workspace + Resend. Conserver ce seul SPF; ne pas en ajouter un deuxième. |
 | `@` / TXT | `google-site-verification=6ZBgFcguYhYc7khNRhz9HH4aqoL0MJC22hVsv0liSPo` | ~1 780 s | Vérification Search Console observée; recopier sans modification. |
 | `@` / TXT | `replit-verify=f84710ef-853d-4e10-ae71-9633c111c9e9` | ~1 780 s | Vérification Replit; la conserver pendant la période de retour arrière. |
+| `_flowpoint-verif…` / TXT | Capture tronquée (`fpv_…`); nom et valeur complets à relever dans Namecheap | Automatic (Namecheap) | Enregistrement de vérification visible dans Advanced DNS. Ne pas l’omettre ni recréer sa valeur à partir de la capture. |
 | `google._domainkey` / TXT | `v=DKIM1;k=rsa;p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqdNVKg15tBK4/VubfMWwXZT7uNRuYx5s7NZNhJDDI2qmlZmSI1tonrYcaCg/4dkwMmQ7EZQ4SbaVyPI7zEEJXnmMNKFTME6uv9zeuaocSlCRxyxljHU4BqRy241pmyulUy5s5jn7PqOhPHhPA/suOARTGMTfBAQdG8llKMBlbkEFsLgDlH8pxp29NafJ7BJDk6nEJJ9WIIp8A89nLu1yc/e7opp1JNUT4fc1fzCsK+BKMIIG+vZd9iERt/ab2rqQSDeP7xB8oP1s9WNGDP8uJaTaYi0OUVzbi+8HMKhWC7y8nXOFlUv8V6FiPeRuBtvcbNOkOZaEMH4IXPI0nUXeswIDAQAB` | ~1 780 s | Google Workspace, sélecteur `google`; copier sans altérer. |
 | `resend._domainkey` / TXT | `p=MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDTqxp6j1G3Jz6+A5Yzf5tcu+y9YYMwX9+ziG5OGG0qudagCGQKkbCej8kaJv5/zqTZ0JWk983qkNP0D5i0QRXt9m93HsuR59ixhb8It5bI/lnGxGMt5/8zwzCs3SAFp9njcAgPRRK4udKbDDhB7mO75S6ar8aBkFVoxCLuyqiCYwIDAQAB` | ~1 800 s | Resend; copier sans altérer. |
 | `_dmarc` / TXT | `v=DMARC1; p=quarantine; rua=mailto:support@flowpoint.pro` | ~1 800 s | Conserver la politique et le rapport DMARC. |
@@ -93,6 +98,12 @@ d’une zone; l’interface Namecheap reste la source exhaustive.
 | Zone / DS et DNSKEY | Aucun observé publiquement | — | Vérifier aussi le réglage DNSSEC dans Namecheap avant le changement d’autorité. |
 | `audit` / A, AAAA, CNAME, TXT | Aucun observé | — | Le nom Worker de production n’existe pas encore; Cloudflare le créera après liaison du domaine personnalisé. |
 | `audit-staging` / A, AAAA, CNAME, TXT | Aucun observé | — | Le nom Worker de staging n’existe pas encore; Cloudflare le créera après liaison du domaine personnalisé. |
+
+Les captures Namecheap montrent aussi **DNSSEC désactivé**, **Dynamic DNS
+désactivé**, **Mail Settings : Custom MX** et **Standard Nameservers**. Le mode
+Custom MX est cohérent avec les cinq MX Google ci-dessus. Le CNAME `api` n’était
+pas visible dans le relevé public précédent; la copie Cloudflare doit donc
+explicitement le conserver.
 
 Les clés DKIM sont des valeurs publiques dans le DNS; la procédure demande de les
 copier depuis la zone source plutôt que de recopier une transcription susceptible
@@ -108,11 +119,12 @@ CAA, MX/TXT additionnels et éventuels enregistrements de service.
 2. Ajouter `flowpoint.pro` à Cloudflare sur le forfait gratuit. Importer les
    enregistrements, puis comparer chaque ligne avec l’export Namecheap. Ne pas
    se fier uniquement à l’import automatique.
-3. Conserver `@ A → 34.111.179.208`, `www CNAME → flowpoint.pro` et
-   `app CNAME → flowpoint-saas-1.onrender.com` à l’identique. Garder ces
-   enregistrements DNS-only; ne pas modifier le routage de `app.flowpoint.pro`.
-   Recopier tous les MX, SPF, DKIM, DMARC, Search Console, vérifications et
-   enregistrements non listés dans la photographie publique.
+3. Conserver `@ A → 34.111.179.208`, `www CNAME → flowpoint.pro`, `api CNAME
+   → flowpoint-saas-1.onrender.com` et `app CNAME → flowpoint-saas-1.onrender.com`
+   à l’identique. Garder ces enregistrements DNS-only; ne pas modifier le
+   routage de `api.flowpoint.pro` ou `app.flowpoint.pro`. Recopier tous les MX,
+   SPF, DKIM, DMARC, Search Console, les vérifications et les enregistrements
+   non listés dans la photographie publique.
 4. Vérifier que la zone Cloudflare est activée et que les valeurs MX/TXT et les
    domaines du site sont identiques. Si un enregistrement source manque ou
    diffère, arrêter avant le changement de serveurs DNS.
@@ -121,12 +133,13 @@ CAA, MX/TXT additionnels et éventuels enregistrements de service.
    Ne pas inventer ces valeurs. Garder la zone Namecheap intacte pour le retour
    arrière.
 6. Après propagation, vérifier les serveurs NS, l’accueil `flowpoint.pro`,
-   `www.flowpoint.pro`, `app.flowpoint.pro`, les cinq MX Google, le SPF, les
-   deux sélecteurs DKIM, le DMARC et la vérification Search Console.
+   `www.flowpoint.pro`, `api.flowpoint.pro`, `app.flowpoint.pro`, les cinq MX
+   Google, le SPF, les deux sélecteurs DKIM, le DMARC, Search Console et le TXT
+   de vérification Flowpoint.
 7. Seulement lorsque la zone Cloudflare est active et les opérations autorisées,
    déployer d’abord le Worker **staging** sur `audit-staging.flowpoint.pro`. Le
-   domaine personnalisé crée son entrée DNS automatiquement. Garder l’apex et
-   `app.flowpoint.pro` inchangés.
+   domaine personnalisé crée son entrée DNS automatiquement. Garder l’apex,
+   `api.flowpoint.pro` et `app.flowpoint.pro` inchangés.
 8. Après revue et autorisations distinctes de production, lier le Worker
    **production** à `audit.flowpoint.pro`; ne pas réutiliser le secret staging.
 
