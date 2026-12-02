@@ -9,7 +9,7 @@
       "name": "flowpoint-public-audit-gateway-staging",
       "vars": {
         "BACKEND_ORIGIN": "https://flowpoint-marketing-staging.onrender.com",
-        "PUBLIC_SITE_ORIGIN": "https://flowpoint-marketing-staging.onrender.com"
+        "PUBLIC_SITE_ORIGIN": "https://marketing-staging.flowpoint.pro"
       },
       "routes": [
         {

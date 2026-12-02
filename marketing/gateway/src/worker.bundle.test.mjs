@@ -1,12 +1,29 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { canonicalGatewayMessage, createGatewayHandler } from "../../dist/gateway/worker.mjs";
 
 const SECRET = "test-only-gateway-secret-with-at-least-32-characters";
-const ORIGIN = "https://flowpoint.pro";
+const ORIGIN = "https://marketing-staging.flowpoint.pro";
 const BACKEND = "https://flowpoint-marketing-staging.onrender.com";
 const EDGE_IP = "198.51.100.42";
+
+test("staging Worker config uses the public staging site and fixed Render backend", async () => {
+  const config = JSON.parse(
+    await readFile(new URL("../../wrangler.jsonc", import.meta.url), "utf8"),
+  );
+  assert.equal(
+    config.env.staging.vars.PUBLIC_SITE_ORIGIN,
+    "https://marketing-staging.flowpoint.pro",
+  );
+  assert.equal(config.env.staging.vars.BACKEND_ORIGIN, BACKEND);
+  assert.equal(
+    config.env.staging.routes[0].pattern,
+    "audit-staging.flowpoint.pro",
+  );
+  assert.equal(config.env.production.vars.PUBLIC_SITE_ORIGIN, "https://flowpoint.pro");
+});
 
 test("compiled Worker bundle proxies only signed audit requests", async () => {
   let upstream;

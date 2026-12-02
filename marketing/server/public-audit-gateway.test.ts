@@ -100,7 +100,7 @@ test("valid signature authenticates the edge IP and consumes the nonce", async (
 });
 
 test("staging signatures require only the separately configured staging origin", async () => {
-  const stagingOrigin = "https://flowpoint-marketing-staging.onrender.com";
+  const stagingOrigin = "https://marketing-staging.flowpoint.pro";
   const verifier = createPublicAuditGatewayVerifier({
     getSecret: () => SECRET,
     getAllowedOrigin: () => stagingOrigin,

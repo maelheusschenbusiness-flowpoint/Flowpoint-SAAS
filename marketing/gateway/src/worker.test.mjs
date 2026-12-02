@@ -8,7 +8,7 @@ import {
 
 const SECRET = "test-only-gateway-secret-with-at-least-32-characters";
 const BACKEND = "https://flowpoint-marketing-staging.onrender.com";
-const ORIGIN = "https://flowpoint.pro";
+const ORIGIN = "https://marketing-staging.flowpoint.pro";
 const EDGE_IP = "198.51.100.42";
 const FORGED_IP = "203.0.113.77";
 const NOW = 1_800_000_000_000;
@@ -134,7 +134,7 @@ test("quota GET carries cookies and only reaches the exact quota endpoint", asyn
 
 test("staging requests use the staging origin without widening production CORS", async () => {
   let forwarded;
-  const stagingOrigin = "https://flowpoint-marketing-staging.onrender.com";
+  const stagingOrigin = "https://marketing-staging.flowpoint.pro";
   const handle = createGatewayHandler({
     fetchImpl: async (outbound) => {
       forwarded = outbound;
@@ -154,9 +154,23 @@ test("staging requests use the staging origin without widening production CORS",
   assert.equal(response.headers.get("access-control-allow-origin"), stagingOrigin);
   assert.equal(forwarded.headers.get("origin"), stagingOrigin);
 
+  const rejectedRenderOrigin = await handle(
+    new Request("https://audit-staging.flowpoint.pro/api/public-audit/quota", {
+      headers: {
+        Origin: "https://flowpoint-marketing-staging.onrender.com",
+        "CF-Connecting-IP": EDGE_IP,
+      },
+    }),
+    env({ PUBLIC_SITE_ORIGIN: stagingOrigin }),
+  );
+  assert.equal(rejectedRenderOrigin.status, 403);
+
   const rejectedProductionOrigin = await handle(
     new Request("https://audit.flowpoint.pro/api/public-audit/quota", {
-      headers: { Origin: ORIGIN, "CF-Connecting-IP": EDGE_IP },
+      headers: {
+        Origin: "https://flowpoint.pro",
+        "CF-Connecting-IP": EDGE_IP,
+      },
     }),
     env({ PUBLIC_SITE_ORIGIN: stagingOrigin }),
   );

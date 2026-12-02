@@ -143,22 +143,21 @@ Le Worker préparé utilise les limites gratuites documentées de Cloudflare :
 est de 10 audits globaux par jour. Le plan Workers payant (à partir de
 5 USD/mois) n’est pas nécessaire selon ce volume et n’est pas autorisé.
 
-Cloudflare exige une zone active pour un domaine personnalisé. Les serveurs DNS
-publics sont actuellement chez Namecheap; l’ajout de `audit.flowpoint.pro`
-nécessitera donc un transfert d’autorité complet vers Cloudflare, après
-inventaire et comparaison de toute la zone. L’inventaire public du 30 novembre
-est dans [la procédure passerelle et DNS](./flowpoint-cloudflare-gateway-dns.md);
+Cloudflare exige une zone active pour un domaine personnalisé. Au relevé du
+30 novembre, les serveurs DNS publics étaient encore chez Namecheap; depuis,
+Cloudflare est actif et les serveurs NS publics ont été vérifiés. L’inventaire
+initial est dans [la procédure passerelle et DNS](./flowpoint-cloudflare-gateway-dns.md);
 il inclut Google Workspace, SPF, les deux sélecteurs DKIM publiés, DMARC,
-Search Console, `flowpoint.pro` et `app.flowpoint.pro`. La photographie DNS
-publique ne peut pas révéler les enregistrements non interrogés; l’export
-Namecheap reste nécessaire avant un transfert.
+Search Console, `flowpoint.pro` et `app.flowpoint.pro`. La vérification du
+2 décembre confirme les 16 enregistrements initiaux et le nouveau CNAME
+`marketing-staging`; aucune modification DNS n’a été faite par cette PR.
 
 Les règles IP entrantes des services Web requièrent Scale ou Enterprise, mais
 ne couvrent pas le réseau privé. Aucun changement de plan, DNS, Worker ou Render
-n’a été effectué. La passerelle est seulement préparée dans le code. Le statut
-reste **NO-GO pour le déploiement et la bascule** jusqu’à l’inventaire et au
-transfert DNS autorisé, la configuration du secret dans Cloudflare et Render,
-le déploiement manuel puis les vérifications de staging.
+n’a été effectué par cette PR. La passerelle est seulement préparée dans le
+code. Le statut reste **NO-GO pour l’audit public via Worker** jusqu’à la
+configuration manuelle du secret partagé, au déploiement staging autorisé et
+aux vérifications réelles de bout en bout.
 
 La sonde temporaire a été entièrement retirée du code, du bundle et des tests
 après collecte des trois résultats. Les variables Render de la sonde doivent
@@ -175,9 +174,9 @@ effectué par cette mise à jour.
   uniquement un PostgreSQL jetable local pour vérifier que deux processus
   concurrents ne peuvent consommer le même nonce qu’une fois.
 - Avant fusion autorisée : terminer les tests de la PR et effectuer la revue.
-- Avant déploiement manuel autorisé : effectuer l’inventaire Namecheap, activer
-  la zone Cloudflare Free, transférer les serveurs DNS après validation de tous
-  les enregistrements, puis configurer les deux secrets et l’URL Worker.
+- Avant déploiement manuel autorisé : les vérifications DNS et l’activation
+  Cloudflare sont déjà faites; configurer uniquement le secret staging et
+  l’URL Worker, puis tester les endpoints sur le domaine staging.
 - Avant bascule autorisée : vérifier SSR, routes SEO, noindex et absence de
   tracking sur staging; confirmer domaines/TLS, retour arrière et disponibilité
   de Replit. Aucun audit POST réel n’est lancé par ces contrôles.
@@ -185,3 +184,39 @@ effectué par cette mise à jour.
 `flowpoint.pro` reste servi par Replit. Aucun DNS, service public, base de
 production, branche `Flowpoint` ou `Test-Replit` n’a été modifié. Aucune
 infrastructure payante n’a été créée.
+
+## Mise à jour du 2 décembre 2026 — PR #556
+
+Les noms autoritaires publics sont maintenant `augustus.ns.cloudflare.com` et
+`rosalie.ns.cloudflare.com`. L’apex garde `34.111.179.208`; les 16 entrées
+initiales, dont les MX Google, SPF, DKIM, DMARC, Search Console, les alias
+`api`, `app` et `www`, ont les valeurs attendues. Le seul ajout DNS est
+`marketing-staging CNAME flowpoint-marketing-staging.onrender.com`. Aucun
+enregistrement existant n’a été changé par cette PR.
+
+Le site staging répond en HTTPS avec `/healthz` HTTP 200 et une page d’accueil
+SSR HTTP 200. Les réponses incluent `X-Robots-Tag: noindex, nofollow`; les
+canonical/hreflang pointent vers `https://flowpoint.pro/`. `app.flowpoint.pro`
+redirige vers `/signin.html`. Le probe depuis ce workspace reçoit un 403
+Cloudflare sur `api.flowpoint.pro`, tandis que son hôte Render direct répond
+200 à `/api/healthz`; l’accessibilité de l’API à travers le défi public reste à
+confirmer depuis un navigateur/utilisateur autorisé.
+
+La configuration staging préparée pour le Worker utilise
+`PUBLIC_SITE_ORIGIN=https://marketing-staging.flowpoint.pro` et conserve
+`BACKEND_ORIGIN=https://flowpoint-marketing-staging.onrender.com`. Le serveur
+Render doit recevoir la même origine dans
+`PUBLIC_AUDIT_GATEWAY_SITE_ORIGIN`; le build frontend devra recevoir
+`VITE_PUBLIC_AUDIT_GATEWAY_URL=https://audit-staging.flowpoint.pro`.
+L’origine du POST est désormais admise par le contrôle secondaire uniquement
+si elle correspond à l’origine staging configurée, après validation HMAC.
+
+Validations ciblées : `pnpm run check` réussi; tests des routes et signatures
+backend 10/10; tests du Worker et de son bundle compilé 12/12; build frontend,
+SSR et backend réussi avec l’URL Worker staging vérifiée dans le bundle. Le
+build conserve l’avertissement de chunk frontend >500 kB déjà présent.
+
+Le domaine `audit-staging.flowpoint.pro` ne résout pas encore, le Worker n’est
+pas déployé et aucun test réel via Cloudflare n’a été effectué. Aucun audit
+POST, contrôle PostgreSQL, changement DNS, secret, déploiement Render ou fusion
+n’a été réalisé pendant cette mise à jour.

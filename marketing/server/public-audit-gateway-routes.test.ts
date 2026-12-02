@@ -4,10 +4,51 @@ import express from "express";
 import { createServer } from "node:http";
 import test from "node:test";
 import { createPublicAuditGatewayVerifier } from "./public-audit-gateway";
-import { registerPublicAuditRoutes } from "./public-audit-routes";
+import {
+  isAllowedPublicAuditOrigin,
+  registerPublicAuditRoutes,
+} from "./public-audit-routes";
 
 const SECRET = "test-only-gateway-secret-with-at-least-32-characters";
 const ORIGIN = "https://flowpoint.pro";
+
+test("audit route accepts only its configured site origin behind the signed gateway", () => {
+  const stagingOrigin = "https://marketing-staging.flowpoint.pro";
+  const backendOrigin = "https://flowpoint-marketing-staging.onrender.com";
+
+  assert.equal(
+    isAllowedPublicAuditOrigin(stagingOrigin, backendOrigin, stagingOrigin),
+    true,
+  );
+  assert.equal(
+    isAllowedPublicAuditOrigin(backendOrigin, "https://backend.internal", stagingOrigin),
+    false,
+  );
+  assert.equal(
+    isAllowedPublicAuditOrigin("https://attacker.example", "https://backend.internal", stagingOrigin),
+    false,
+  );
+  assert.equal(
+    isAllowedPublicAuditOrigin("https://flowpoint.pro", "https://backend.internal", stagingOrigin),
+    false,
+  );
+  assert.equal(
+    isAllowedPublicAuditOrigin(
+      "https://flowpoint.pro",
+      "https://backend.internal",
+      "https://flowpoint.pro",
+    ),
+    true,
+  );
+  assert.equal(
+    isAllowedPublicAuditOrigin(
+      stagingOrigin,
+      "https://backend.internal",
+      "http://marketing-staging.flowpoint.pro",
+    ),
+    false,
+  );
+});
 
 function signedHeaders({
   method,

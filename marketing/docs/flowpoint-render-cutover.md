@@ -155,26 +155,26 @@ PostgreSQL structurels :
    `PUBLIC_AUDIT_TEST_MODE=false`, `PUBLIC_AUDIT_DAILY_LIMIT=10`,
    `PUBLIC_AUDIT_NETWORK_DAILY_LIMIT=5`,
    `PUBLIC_AUDIT_MAX_CONCURRENT=2`.
-2. Exporter tous les Host Records Namecheap, les comparer à la zone Cloudflare
-   et préserver Google Workspace MX, SPF, DKIM, DMARC, Search Console,
-   `flowpoint.pro`, `www` et `app.flowpoint.pro`. Ne changer aucun serveur DNS
-   sans autorisation distincte.
-3. Après autorisation DNS, activer Cloudflare Free et changer les serveurs NS
-   uniquement après comparaison complète; garder l’apex sur Replit et `app`
-   sur son CNAME Render existant.
-4. Après autorisation de création/déploiement, déployer d’abord le Worker
-   staging sur `audit-staging.flowpoint.pro`, avec un secret staging distinct
-   dans Cloudflare et Render. Configurer `PUBLIC_AUDIT_GATEWAY_SITE_ORIGIN` et
-   `VITE_PUBLIC_AUDIT_GATEWAY_URL` pour l’environnement staging. Pour la
+2. Conserver les enregistrements Namecheap initiaux et la zone Cloudflare
+   actuelle. Les serveurs NS Cloudflare, les 16 enregistrements antérieurs et
+   le CNAME `marketing-staging` ont été vérifiés publiquement; ne pas modifier
+   l’apex, les MX, SPF, DKIM, DMARC, Search Console, `www`, `api` ou `app`.
+3. Après autorisation de création/déploiement, déployer d’abord le Worker
+   staging sur `audit-staging.flowpoint.pro`; cette opération ajoutera seulement
+   son nouveau domaine personnalisé, sans modifier les enregistrements existants.
+   Utiliser un secret staging identique dans Cloudflare et Render.
+   Configurer `PUBLIC_AUDIT_GATEWAY_SITE_ORIGIN=https://marketing-staging.flowpoint.pro`,
+   `VITE_PUBLIC_AUDIT_GATEWAY_URL=https://audit-staging.flowpoint.pro` et garder
+   `BACKEND_ORIGIN=https://flowpoint-marketing-staging.onrender.com`. Pour la
    production, ne lier `audit.flowpoint.pro` et ne configurer ses secrets qu’avec
    autorisation distincte; ne jamais publier ou transmettre une valeur secrète.
-5. Déployer manuellement le SHA approuvé sur le service Render existant
+4. Déployer manuellement le SHA approuvé sur le service Render existant
    seulement après autorisation; ne pas appliquer `render.yaml`.
-6. Vérifier `/healthz`, SSR, les routes SEO, `noindex` du domaine Render, CORS,
+5. Vérifier `/healthz`, SSR, les routes SEO, `noindex` du domaine Render, CORS,
    le cookie, le rejet 401 des appels directs non signés et l’absence de
    tracking hors domaine public. Ne pas lancer un audit réel ni une commande
    PostgreSQL structurelle sans autorisation spécifique.
-7. Garder Replit actif et les zones DNS des deux fournisseurs intactes pendant
+6. Garder Replit actif et les zones DNS des deux fournisseurs intactes pendant
    l’observation. Toute bascule de l’apex vers Render et toute fusion demandent
    une autorisation distincte.
 

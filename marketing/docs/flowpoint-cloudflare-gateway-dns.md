@@ -8,12 +8,16 @@ ne change aucun DNS, ne déploie aucun code et ne modifie pas Render.
 - Un Cloudflare Worker sur le forfait gratuit ne traite que
   `GET /api/public-audit/quota` et `POST /api/public-audit`. Il n’est ni un proxy
   générique ni une route vers les autres API du site.
-- Le Worker accepte uniquement l’origine `https://flowpoint.pro`, transmet les
-  cookies vers le backend et retransmet `Set-Cookie`. Les réponses CORS
-  n’autorisent que cette origine et les credentials.
-- `audit.flowpoint.pro` est un sous-domaine du même site. Le cookie
-  `HttpOnly; SameSite=Lax` reste limité à ce sous-domaine lorsqu’il est émis par
-  le Worker; la page utilise `credentials: "include"`.
+- Le Worker accepte uniquement l’origine exacte configurée par environnement :
+  `https://marketing-staging.flowpoint.pro` en staging et
+  `https://flowpoint.pro` en production. Il transmet les cookies vers le backend
+  et retransmet `Set-Cookie`; CORS n’autorise que cette origine et les credentials.
+- `audit-staging.flowpoint.pro` et `audit.flowpoint.pro` sont des sous-domaines
+  du même site que leurs pages correspondantes. Le cookie
+  `HttpOnly; SameSite=Lax` reste limité au sous-domaine du Worker; la page utilise
+  `credentials: "include"`. HTTPS et le domaine enregistrable commun
+  `flowpoint.pro` rendent la requête same-site, sans partage du cookie de session
+  principal de l’application.
 - Le Worker signe avec HMAC-SHA-256 la version, la méthode, le chemin, l’heure,
   un nonce aléatoire, l’IP donnée par l’entrée Cloudflare, l’origine et le hash
   du corps. Il supprime les en-têtes d’IP fournis par le client et les
@@ -63,14 +67,14 @@ Références officielles :
 - [Workers — domaines personnalisés](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)
 - [En-têtes HTTP Cloudflare et CF-Connecting-IP](https://developers.cloudflare.com/fundamentals/reference/http-headers/)
 
-## Inventaire DNS public relevé en lecture seule
+## Inventaire DNS initial relevé en lecture seule
 
 Relevé DNS public du 30 novembre 2026 via le résolveur Google Public DNS,
 complété par les captures Namecheap du 1er décembre 2026 et la confirmation
 ultérieure des champs coupés à l’écran. Les TTL publics continueront à
 diminuer; l’interface affiche les TTL des Host Records comme « Automatic ».
-Avant tout transfert, comparer chaque enregistrement avec la zone faisant
-autorité. Une interrogation DNS publique ne peut pas énumérer tous les noms
+Cet inventaire est le point de comparaison initial, avant l’activation de
+Cloudflare. Une interrogation DNS publique ne peut pas énumérer tous les noms
 d’une zone.
 
 | Nom / type | Valeur observée | TTL | Rôle / action lors d’un transfert |
@@ -98,11 +102,39 @@ d’une zone.
 | `audit` / A, AAAA, CNAME, TXT | Aucun observé | — | Le nom Worker de production n’existe pas encore; Cloudflare le créera après liaison du domaine personnalisé. |
 | `audit-staging` / A, AAAA, CNAME, TXT | Aucun observé | — | Le nom Worker de staging n’existe pas encore; Cloudflare le créera après liaison du domaine personnalisé. |
 
-Les captures Namecheap montrent aussi **DNSSEC désactivé**, **Dynamic DNS
-désactivé**, **Mail Settings : Custom MX** et **Standard Nameservers**. Le mode
-Custom MX est cohérent avec les cinq MX Google ci-dessus. Le CNAME `api` n’était
-pas visible dans le relevé public précédent; la copie Cloudflare doit donc
-explicitement le conserver.
+## État DNS public après activation de Cloudflare — lecture seule
+
+Vérification du 2 décembre 2026 : les serveurs autoritaires publics sont
+`augustus.ns.cloudflare.com` et `rosalie.ns.cloudflare.com`. Les 16
+enregistrements de l’inventaire initial sont toujours résolus avec les mêmes
+cibles/valeurs; le seul ajout observé est
+`marketing-staging CNAME flowpoint-marketing-staging.onrender.com`, qui répond
+en HTTPS. Les CNAME publics `api`, `app`, `www` et `marketing-staging` résolvent
+encore vers leurs cibles déclarées, ce qui confirme qu’ils ne sont pas proxifiés
+dans les réponses DNS observées. L’apex A reste `34.111.179.208`.
+
+Les cinq MX Google, le SPF unique Google/Resend, les TXT Google Search Console
+et Replit, le DMARC, les deux sélecteurs DKIM et le TXT
+`_flowpoint-verify.custom-test` ont été lus publiquement et concordent avec le
+tableau initial. Les valeurs publiques complètes restent dans le tableau
+ci-dessus. L’absence d’un nom ne peut pas être prouvée par énumération DNS :
+`audit-staging.flowpoint.pro` ne résout toujours pas et n’a pas été créé par
+cette mise à jour. Le déploiement du Worker avec son domaine personnalisé
+créera cette nouvelle entrée, séparément des 16 enregistrements existants.
+
+Contrôles HTTPS en lecture seule : `marketing-staging.flowpoint.pro/` répond
+200 avec du HTML SSR, `X-Robots-Tag: noindex, nofollow`, un canonical et des
+hreflang vers `https://flowpoint.pro/`; son `robots.txt` répond 200. `app.flowpoint.pro`
+redirige vers `/signin.html`. Le domaine public `api.flowpoint.pro` répond 403
+depuis le point de contrôle utilisé, avec une page de défi Cloudflare; le même
+endpoint de santé est joignable sur la cible Render directe. Cela ne prouve pas
+une panne de l’API, mais n’atteste pas son accès public à travers ce défi.
+
+Les captures Namecheap initiales montrent **DNSSEC désactivé**, **Dynamic DNS
+désactivé**, **Mail Settings : Custom MX** et **Standard Nameservers** avant le
+changement d’autorité. Le mode Custom MX est cohérent avec les cinq MX Google
+ci-dessus. Le CNAME `api` n’était pas visible dans le relevé public précédent;
+il a été inclus dans l’inventaire et reste résolu vers la même cible.
 
 Les clés DKIM sont des valeurs publiques dans le DNS; la procédure demande de les
 copier depuis la zone source plutôt que de recopier une transcription susceptible
@@ -110,60 +142,54 @@ d’être tronquée. Il faut aussi relever dans Namecheap toute entrée non visi
 dans cette photographie : CNAME de vérification, domaines d’envoi, sous-domaines,
 CAA, MX/TXT additionnels et éventuels enregistrements de service.
 
-## Procédure DNS — uniquement après autorisation distincte
+## Préservation DNS et prochaines étapes — aucun changement fait par cette PR
 
-1. Dans Namecheap, ouvrir **Advanced DNS** et enregistrer une copie lisible de
-   tous les Host Records, y compris les types, noms, valeurs, priorités, TTL et
-   états éventuels. Confirmer que Namecheap est toujours l’autorité.
-2. Ajouter `flowpoint.pro` à Cloudflare sur le forfait gratuit. Importer les
-   enregistrements, puis comparer chaque ligne avec l’export Namecheap. Ne pas
-   se fier uniquement à l’import automatique.
-3. Conserver `@ A → 34.111.179.208`, `www CNAME → flowpoint.pro`, `api CNAME
+1. Garder une copie de la zone Namecheap et comparer les valeurs à Cloudflare
+   avant toute modification DNS. Cloudflare est maintenant l’autorité publique;
+   ne pas remplacer ses serveurs DNS ni changer les enregistrements existants.
+2. Conserver `@ A → 34.111.179.208`, `www CNAME → flowpoint.pro`, `api CNAME
    → flowpoint-saas-1.onrender.com` et `app CNAME → flowpoint-saas-1.onrender.com`
    à l’identique. Garder ces enregistrements DNS-only; ne pas modifier le
    routage de `api.flowpoint.pro` ou `app.flowpoint.pro`. Recopier tous les MX,
    SPF, DKIM, DMARC, Search Console, les vérifications et les enregistrements
    non listés dans la photographie publique.
-4. Vérifier que la zone Cloudflare est activée et que les valeurs MX/TXT et les
-   domaines du site sont identiques. Si un enregistrement source manque ou
-   diffère, arrêter avant le changement de serveurs DNS.
-5. Après autorisation DNS explicite, remplacer dans Namecheap les deux
-   serveurs autoritaires par les valeurs exactes fournies par Cloudflare.
-   Ne pas inventer ces valeurs. Garder la zone Namecheap intacte pour le retour
-   arrière.
-6. Après propagation, vérifier les serveurs NS, l’accueil `flowpoint.pro`,
+3. La zone Cloudflare est active et les serveurs NS publics ont été vérifiés.
+   Ne pas répéter l’import ni toucher à l’autorité DNS dans le cadre du
+   déploiement Worker.
+4. Après déploiement Worker staging autorisé, revérifier l’accueil `flowpoint.pro`,
    `www.flowpoint.pro`, `api.flowpoint.pro`, `app.flowpoint.pro`, les cinq MX
    Google, le SPF, les deux sélecteurs DKIM, le DMARC, Search Console et le TXT
    de vérification Flowpoint.
-7. Seulement lorsque la zone Cloudflare est active et les opérations autorisées,
-   déployer d’abord le Worker **staging** sur `audit-staging.flowpoint.pro`. Le
-   domaine personnalisé crée son entrée DNS automatiquement. Garder l’apex,
+5. Déployer le Worker **staging** uniquement après l’autorisation de déploiement
+   correspondante sur `audit-staging.flowpoint.pro`. Le domaine personnalisé
+   crée une nouvelle entrée DNS automatiquement. Garder l’apex,
    `api.flowpoint.pro` et `app.flowpoint.pro` inchangés.
-8. Après revue et autorisations distinctes de production, lier le Worker
+6. Après revue et autorisations distinctes de production, lier le Worker
    **production** à `audit.flowpoint.pro`; ne pas réutiliser le secret staging.
 
-Le transfert de serveurs DNS n’est **pas autorisé** par la présente préparation.
-Il doit rester une décision distincte, car il déplace l’autorité de tous les
-enregistrements du domaine.
+Le transfert d’autorité vers Cloudflare est déjà effectué. Cette PR n’apporte
+aucune modification de zone; le déploiement du Worker ajoutera uniquement le
+nom `audit-staging.flowpoint.pro` après approbation de cette opération.
 
 ## Préparation et contrôles de la passerelle — déploiement non autorisé
 
 1. Pour le staging seulement, créer le Worker à partir de `wrangler.jsonc`,
-   environnement `staging`, sur Cloudflare Workers Free. Sa cible est
-   `flowpoint-marketing-staging.onrender.com`, son origine autorisée est ce
-   même hôte Render et son URL frontend est
+   environnement `staging`, sur Cloudflare Workers Free. Sa cible backend reste
+   `https://flowpoint-marketing-staging.onrender.com`; son origine autorisée est
+   `https://marketing-staging.flowpoint.pro` et son URL frontend est
    `https://audit-staging.flowpoint.pro`.
 2. Générer une valeur aléatoire de 32 octets par environnement dans un terminal
    de confiance, par exemple `openssl rand -hex 32`. Saisir directement chaque
    valeur dans le secret Worker et dans le secret Render correspondant. Ne
    jamais l’écrire dans Git, une commande visible, les journaux ou le chat.
    Les secrets staging et production doivent être distincts.
-3. Dans Render, définir `PUBLIC_AUDIT_GATEWAY_SITE_ORIGIN` sur
-   `https://flowpoint-marketing-staging.onrender.com` pour le service de staging
-   et sur `https://flowpoint.pro` pour la production. La valeur doit correspondre
+3. Dans le service Render staging, définir
+   `PUBLIC_AUDIT_GATEWAY_SITE_ORIGIN=https://marketing-staging.flowpoint.pro`.
+   En production, garder `https://flowpoint.pro`. La valeur doit correspondre
    exactement à `PUBLIC_SITE_ORIGIN` du Worker.
-4. Définir `VITE_PUBLIC_AUDIT_GATEWAY_URL=https://audit-staging.flowpoint.pro`
-   pour le build staging; pour la production, utiliser
+4. Dans les variables d’environnement de build du service Render staging,
+   définir `VITE_PUBLIC_AUDIT_GATEWAY_URL=https://audit-staging.flowpoint.pro`
+   avant le prochain build. Pour la production, utiliser
    `https://audit.flowpoint.pro` uniquement après autorisation de production.
    Conserver les variables de quotas existantes :
    `PUBLIC_AUDIT_TEST_MODE=false`, `PUBLIC_AUDIT_DAILY_LIMIT=10`,

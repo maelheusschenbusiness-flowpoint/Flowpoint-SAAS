@@ -23,23 +23,38 @@ import {
   type PublicAuditGatewayVerifier,
 } from "./public-audit-gateway";
 
-const ALLOWED_PUBLIC_ORIGINS = new Set([
-  "https://flowpoint.pro",
-]);
+const DEFAULT_PUBLIC_AUDIT_ORIGIN = "https://flowpoint.pro";
+
+export function isAllowedPublicAuditOrigin(
+  candidate: string | undefined,
+  requestOrigin: string,
+  configuredOrigin =
+    process.env.PUBLIC_AUDIT_GATEWAY_SITE_ORIGIN ?? DEFAULT_PUBLIC_AUDIT_ORIGIN,
+): boolean {
+  if (!candidate) return false;
+  try {
+    const candidateOrigin = new URL(candidate).origin;
+    const allowed = new URL(configuredOrigin);
+    if (
+      allowed.protocol !== "https:" ||
+      allowed.origin !== configuredOrigin ||
+      allowed.pathname !== "/" ||
+      allowed.search !== "" ||
+      allowed.hash !== ""
+    ) {
+      return false;
+    }
+    return candidateOrigin === requestOrigin || candidateOrigin === allowed.origin;
+  } catch {
+    return false;
+  }
+}
 
 function hasSameOrigin(req: Request): boolean {
   const origin = req.get("origin") ?? req.get("referer");
   if (!origin) return false;
-  try {
-    const originUrl = new URL(origin);
-    const requestOrigin = `${req.protocol}://${req.get("host")}`;
-    return (
-      originUrl.origin === requestOrigin ||
-      ALLOWED_PUBLIC_ORIGINS.has(originUrl.origin)
-    );
-  } catch {
-    return false;
-  }
+  const requestOrigin = `${req.protocol}://${req.get("host")}`;
+  return isAllowedPublicAuditOrigin(origin, requestOrigin);
 }
 
 const auditRateLimit = rateLimit({
