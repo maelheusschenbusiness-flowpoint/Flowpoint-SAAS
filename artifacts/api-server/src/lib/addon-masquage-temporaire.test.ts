@@ -15,8 +15,8 @@ describe("retrait temporaire de la vente : gbpSlots10 et reviewIntelligence", ()
 });
 
 // ── REMISE EN VENTE (2026-12-01) : six add-ons certifies en achat TEST (prix LIVE verifies par le proprietaire).
-describe("remise en vente : aiGbpPosting, marketIntelligence, aiCro, revenueLeak, behavioralAI, aiForecasting", () => {
-  for (const key of ["aiGbpPosting", "marketIntelligence", "aiCro", "revenueLeak", "behavioralAI", "aiForecasting"]) {
+describe("remise en vente : marketIntelligence, aiCro, revenueLeak, behavioralAI, aiForecasting", () => {
+  for (const key of ["marketIntelligence", "aiCro", "revenueLeak", "behavioralAI", "aiForecasting"]) {
     it(`${key} : beta, achetable Pro et Ultra, refuse sur Standard`, () => {
       expect(COMING_SOON_ADDONS.has(key)).toBe(false);
       expect(getAddonAvailability(key)).toBe("beta");
@@ -30,6 +30,12 @@ describe("remise en vente : aiGbpPosting, marketIntelligence, aiCro, revenueLeak
     expect(PLAN_INCLUDED_ADDONS["ultra"]!.has("behavioralAI")).toBe(true);
     const q = createBillingQuote({ plan: "ultra", addons: { behavioralAI: true } } as never);
     expect(q.lines.find(l => l.key === "behavioralAI")!.amountMinor).toBe(0);
+  });
+  it("aiGbpPosting : coming_soon (API Google Business Profile non operationnelle), definition conservee, devis refuse", () => {
+    expect(COMING_SOON_ADDONS.has("aiGbpPosting")).toBe(true);
+    expect(ADDON_DEFINITIONS["aiGbpPosting"]).toBeDefined();
+    expect(getAddonAvailability("aiGbpPosting")).toBe("coming_soon");
+    expect(() => createBillingQuote({ plan: "pro", addons: { aiGbpPosting: true } } as never)).toThrowError("ADDON_COMING_SOON");
   });
   it("crmIntegration reste coming_soon", () => {
     expect(getAddonAvailability("crmIntegration")).toBe("coming_soon");

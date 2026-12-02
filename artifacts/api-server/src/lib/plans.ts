@@ -498,6 +498,11 @@ export const COMING_SOON_ADDONS = new Set<string>([
   // Only Google Workspace OIDC works today (plan feature, not this addon).
   "ssoEnterprise",
 
+  // aiGbpPosting : publication via l'API Google Business Profile, dont le quota est a 0 (acces non approuve ;
+  // FlowPoint n'a pas de fiche d'etablissement). Vente fermee tant que l'API n'est pas operationnelle.
+  // Definition, lignes org_addons, droits et abonnements existants CONSERVES ; routes /gbp-posts protegees par requireAddon.
+  "aiGbpPosting",
+
   // customDomain: route exists but feature is not commercially available yet for
   // Standard/Pro. Included in Ultra but still "coming soon" functionally.
   // getAddonStatus returns "included" first for Ultra users so this is safe.
@@ -549,8 +554,6 @@ export const BETA_ADDONS = new Set<string>([
   // Couverture données partielle / DFS non complète
   "aiForecasting",
   "marketIntelligence",
-  // Dépendance OAuth externe
-  "aiGbpPosting",
   // Route /seo/backlinks réelle + requireAddon gate. DFS backlink integration
   // partielle (endpoint live, couverture données limitée). Inclus Pro & Ultra.
   "backlinkIntelligence",
@@ -738,7 +741,6 @@ const _PRO_EXCLUSIVE = new Set<string>([
   // localDominationMaps / zapierIntegration : remis en vente (Pro/Ultra), hors COMING_SOON.
   "localDominationMaps",
   "zapierIntegration",
-  "aiGbpPosting",
   "aiCro", "behavioralAI", "revenueLeak",
   "aiForecasting", "marketIntelligence",
   "enterprisePermissions",

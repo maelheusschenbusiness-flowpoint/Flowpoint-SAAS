@@ -373,11 +373,8 @@
       "key": "aiGbpPosting",
       "label": "AI GBP Posting",
       "type": "feature",
-      "status": "beta",
-      "plansAllowed": [
-        "pro",
-        "ultra"
-      ],
+      "status": "coming_soon",
+      "plansAllowed": [],
       "plansIncluded": [],
       "price": {
         "amountMinor": 2900,
@@ -999,40 +996,40 @@
       "priceGateOpen": {
         "standard": {
           "included": 1,
-          "soon": 12,
+          "soon": 13,
           "enable": 12,
-          "planUnavailable": 14
+          "planUnavailable": 13
         },
         "pro": {
           "included": 6,
-          "soon": 12,
-          "enable": 20,
+          "soon": 13,
+          "enable": 19,
           "planUnavailable": 1
         },
         "ultra": {
           "included": 9,
-          "soon": 12,
-          "enable": 18,
+          "soon": 13,
+          "enable": 17,
           "planUnavailable": 0
         }
       },
       "priceGateClosed": {
         "standard": {
           "included": 1,
-          "soon": 12,
+          "soon": 13,
           "enable": 8,
-          "planUnavailable": 14
+          "planUnavailable": 13
         },
         "pro": {
           "included": 6,
-          "soon": 12,
-          "enable": 16,
+          "soon": 13,
+          "enable": 15,
           "planUnavailable": 1
         },
         "ultra": {
           "included": 9,
-          "soon": 12,
-          "enable": 14,
+          "soon": 13,
+          "enable": 13,
           "planUnavailable": 0
         }
       }
