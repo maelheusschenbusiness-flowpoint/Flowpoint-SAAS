@@ -432,3 +432,16 @@ test("all nine revised titles fit 50–65 characters and match search and social
     assert.equal(jsonLd(html)[0].headline, article.h1, "keep the editorial headline");
   }
 });
+
+test("unknown routes use English noindex metadata without a false canonical", () => {
+  const html = injectMetadata(template, "/not-a-known-marketing-page");
+
+  assert.match(html, /<title>Page not found \| FlowPoint<\/title>/);
+  assert.match(
+    html,
+    /<meta name="description" content="This page does not exist or may have moved\."/,
+  );
+  assert.match(html, /<meta name="robots" content="noindex,follow"/);
+  assert.doesNotMatch(html, /<link rel="canonical"/);
+  assert.deepEqual(jsonLd(html), []);
+});
