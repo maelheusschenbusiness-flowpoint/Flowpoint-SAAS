@@ -173,54 +173,63 @@ nom `audit-staging.flowpoint.pro` après approbation de cette opération.
 
 ## Préparation et contrôles de la passerelle — déploiement non autorisé
 
-1. Pour le staging seulement, créer le Worker à partir de `wrangler.jsonc`,
+1. Après approbation de la PR #556 vers `marketing-render-staging`, préparer
+   uniquement le Worker staging depuis `wrangler.jsonc`,
    environnement `staging`, sur Cloudflare Workers Free. Sa cible backend reste
    `https://flowpoint-marketing-staging.onrender.com`; son origine autorisée est
    `https://marketing-staging.flowpoint.pro` et son URL frontend est
    `https://audit-staging.flowpoint.pro`.
-2. Générer une valeur aléatoire de 32 octets par environnement dans un terminal
-   de confiance, par exemple `openssl rand -hex 32`. Saisir directement chaque
-   valeur dans le secret Worker et dans le secret Render correspondant. Ne
-   jamais l’écrire dans Git, une commande visible, les journaux ou le chat.
-   Les secrets staging et production doivent être distincts.
+2. Générer une seule valeur de 32 octets aléatoires avec un gestionnaire de mots
+   de passe, puis la saisir directement dans le champ secret de Render. Ne pas
+   la placer dans Git, une commande, des journaux ou le chat. Garder la même
+   valeur en lieu sûr jusqu’à sa saisie dans Cloudflare; les secrets production
+   et staging doivent rester distincts.
 3. Dans le service Render staging, définir
+   `PUBLIC_AUDIT_GATEWAY_SECRET` avec cette valeur et
    `PUBLIC_AUDIT_GATEWAY_SITE_ORIGIN=https://marketing-staging.flowpoint.pro`.
-   En production, garder `https://flowpoint.pro`. La valeur doit correspondre
-   exactement à `PUBLIC_SITE_ORIGIN` du Worker.
-4. Dans les variables d’environnement de build du service Render staging,
-   définir `VITE_PUBLIC_AUDIT_GATEWAY_URL=https://audit-staging.flowpoint.pro`
-   avant le prochain build. Pour la production, utiliser
-   `https://audit.flowpoint.pro` uniquement après autorisation de production.
-   Conserver les variables de quotas existantes :
+   Ne pas changer les quotas confirmés :
    `PUBLIC_AUDIT_TEST_MODE=false`, `PUBLIC_AUDIT_DAILY_LIMIT=10`,
    `PUBLIC_AUDIT_NETWORK_DAILY_LIMIT=5`,
    `PUBLIC_AUDIT_MAX_CONCURRENT=2`.
-5. Après autorisation de déployer, se placer dans `marketing` et lancer le
-   Worker staging avec Wrangler :
+4. Après approbation du déploiement staging, se placer dans `marketing` et
+   lancer le Worker :
 
    ```sh
-   pnpm dlx wrangler@4 secret put PUBLIC_AUDIT_GATEWAY_SECRET --env staging
    pnpm dlx wrangler@4 deploy --env staging
    ```
 
-   Wrangler demande le secret en saisie masquée. Ne pas le passer comme argument
-   de commande. La variable `BACKEND_ORIGIN` est déjà fixée à l’hôte Render
-   staging dans la configuration. Déployer le frontend staging avec sa valeur
-   `VITE_PUBLIC_AUDIT_GATEWAY_URL`.
-6. Tester sur le staging uniquement : GET quota, prévol CORS et conservation du
-   cookie; audit POST seulement avec autorisation d’effectuer un audit réel.
-   Appeler directement les deux endpoints `.onrender.com` avec de faux
-   `CF-Connecting-IP`/`X-Forwarded-For` doit retourner 401 sans consommer de
-   quota. Les tests locaux vérifient déjà la signature, le corps, l’IP, le
-   timestamp, le rejeu et les routes; les vérifications réellement routées par
-   Cloudflare restent à exécuter après autorisation de créer et déployer le Worker.
-7. Pour une future production approuvée seulement : remplacer `BACKEND_ORIGIN`
+   Ce premier déploiement crée seulement le nouveau domaine personnalisé
+   `audit-staging.flowpoint.pro` et son entrée DNS; les enregistrements existants
+   ne doivent pas changer. Tant que le secret Worker n’est pas ajouté, la
+   passerelle échoue volontairement en 503.
+5. Dans Cloudflare, ouvrir **Workers & Pages → Overview →**
+   `flowpoint-public-audit-gateway-staging` **→ Settings → Variables and
+   Secrets → Add → Secret**. Nommer le secret
+   `PUBLIC_AUDIT_GATEWAY_SECRET`, saisir la même valeur que dans Render puis
+   enregistrer/déployer. Cloudflare masque ensuite sa valeur. Ne jamais passer
+   le secret comme argument Wrangler ni le mettre dans un fichier versionné.
+6. Dans Render, avant le prochain build staging, définir
+   `VITE_PUBLIC_AUDIT_GATEWAY_URL=https://audit-staging.flowpoint.pro`, puis
+   déployer manuellement le SHA approuvé/mergé de la PR #556 sur le service
+   staging existant. La configuration Wrangler garde
+   `BACKEND_ORIGIN=https://flowpoint-marketing-staging.onrender.com`.
+   Pour la production, utiliser `https://audit.flowpoint.pro` uniquement après
+   autorisation distincte.
+7. Sur staging seulement, vérifier le GET de quota, le prévol CORS, l’absence
+   d’erreur CORS et la conservation du cookie visiteur `HttpOnly; Secure;
+   SameSite=Lax`. Les appels directs non signés aux deux endpoints backend
+   `.onrender.com` avec des faux `CF-Connecting-IP`/`X-Forwarded-For` doivent
+   retourner 401 sans consommer de quota. Un POST d’audit réel va chercher le
+   site saisi et consomme le quota; ne le faire qu’après autorisation explicite.
+   Les tests locaux vérifient déjà signature, corps, IP, timestamp, rejeu et
+   routes; les tests Cloudflare réels restent à effectuer après déploiement.
+8. Pour une future production approuvée seulement : remplacer `BACKEND_ORIGIN`
    de l’environnement `production` par l’hôte `.onrender.com` exact affiché dans
    Render, saisir un nouveau secret propre à la production avec
    `pnpm dlx wrangler@4 secret put PUBLIC_AUDIT_GATEWAY_SECRET --env production`,
    puis déployer avec `pnpm dlx wrangler@4 deploy --env production`. Configurer
    le même secret dans Render et `VITE_PUBLIC_AUDIT_GATEWAY_URL` dans son build.
-8. Ne basculer aucun nom de site vers Render, ne fusionner aucune branche et ne
+ 9. Ne basculer aucun nom de site vers Render, ne fusionner aucune branche et ne
    supprimer aucune infrastructure avant validation et autorisation dédiées.
 
 ## Retour arrière
