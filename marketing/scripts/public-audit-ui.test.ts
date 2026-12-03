@@ -17,6 +17,10 @@ const widgetSource = readFileSync(
 const pricingSource = readFileSync("client/src/pages/Pricing.tsx", "utf8");
 const planSource = readFileSync("shared/public-audit.ts", "utf8");
 const recommendationSource = readFileSync("server/public-audit-report.ts", "utf8");
+const landingSource = readFileSync(
+  "client/src/components/home/flowpoint-landing/LandingV2.tsx",
+  "utf8",
+);
 
 test("audit form and report switch to a single-column layout on narrow screens", () => {
   const mobileRules = styles.match(
@@ -52,6 +56,13 @@ test("audit results show evidence coverage, problem severity, and all plan CTAs"
   assert.match(planSource, /href: "\/pricing#plan-pro"/);
   assert.match(planSource, /href: "\/pricing#plan-ultra"/);
   assert.match(recommendationSource, /href: "\/pricing"/);
+});
+
+test("audit requests use the optional same-site gateway with credentials", () => {
+  assert.match(landingSource, /VITE_PUBLIC_AUDIT_GATEWAY_URL/);
+  assert.match(landingSource, /credentials:\s*"include"/);
+  assert.match(landingSource, /publicAuditUrl\("\/api\/public-audit\/quota"\)/);
+  assert.match(landingSource, /publicAuditUrl\("\/api\/public-audit"\)/);
 });
 
 test("homepage hero glow stays within the viewport", () => {

@@ -82,6 +82,7 @@ async function buildAll() {
     external: externals,
     logLevel: "info",
   });
+
 }
 
 async function generateProductionSitemap() {

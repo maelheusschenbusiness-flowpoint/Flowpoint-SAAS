@@ -10,9 +10,12 @@
 import { describe, it, expect } from "vitest";
 import { normalizeSubscriptionStatus, grantsPaidAccess } from "./subscription-state.js";
 
-const NOW = new Date("2026-11-08T12:00:00Z");
-const future = "2026-11-20T00:00:00Z";
-const past = "2026-11-01T00:00:00Z";
+const DAY_MS = 24 * 60 * 60 * 1000;
+const NOW = new Date();
+// normalizeSubscriptionStatus reads the wall clock, so keep these fixtures
+// relative to the test run instead of letting a hard-coded date expire.
+const future = new Date(NOW.getTime() + 12 * DAY_MS).toISOString();
+const past = new Date(NOW.getTime() - 7 * DAY_MS).toISOString();
 const SUB = "sub_123";
 const CUS = "cus_123";
 

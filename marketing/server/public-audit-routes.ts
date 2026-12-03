@@ -16,25 +16,45 @@ import {
   createPublicAuditReport,
   getPublicAuditFailureMessage,
 } from "./public-audit-report";
+import {
+  PublicAuditGatewayAuthError,
+  PublicAuditGatewayUnavailableError,
+  verifyPublicAuditGatewayRequest,
+  type PublicAuditGatewayVerifier,
+} from "./public-audit-gateway";
 
-const ALLOWED_PUBLIC_ORIGINS = new Set([
-  "https://flowpoint.pro",
-  "https://www.flowpoint.pro",
-]);
+const DEFAULT_PUBLIC_AUDIT_ORIGIN = "https://flowpoint.pro";
+
+export function isAllowedPublicAuditOrigin(
+  candidate: string | undefined,
+  requestOrigin: string,
+  configuredOrigin =
+    process.env.PUBLIC_AUDIT_GATEWAY_SITE_ORIGIN ?? DEFAULT_PUBLIC_AUDIT_ORIGIN,
+): boolean {
+  if (!candidate) return false;
+  try {
+    const candidateOrigin = new URL(candidate).origin;
+    const allowed = new URL(configuredOrigin);
+    if (
+      allowed.protocol !== "https:" ||
+      allowed.origin !== configuredOrigin ||
+      allowed.pathname !== "/" ||
+      allowed.search !== "" ||
+      allowed.hash !== ""
+    ) {
+      return false;
+    }
+    return candidateOrigin === requestOrigin || candidateOrigin === allowed.origin;
+  } catch {
+    return false;
+  }
+}
 
 function hasSameOrigin(req: Request): boolean {
   const origin = req.get("origin") ?? req.get("referer");
   if (!origin) return false;
-  try {
-    const originUrl = new URL(origin);
-    const requestOrigin = `${req.protocol}://${req.get("host")}`;
-    return (
-      originUrl.origin === requestOrigin ||
-      ALLOWED_PUBLIC_ORIGINS.has(originUrl.origin)
-    );
-  } catch {
-    return false;
-  }
+  const requestOrigin = `${req.protocol}://${req.get("host")}`;
+  return isAllowedPublicAuditOrigin(origin, requestOrigin);
 }
 
 const auditRateLimit = rateLimit({
@@ -69,6 +89,7 @@ const auditRequestSchema = z
 
 type PublicAuditRouteOptions = {
   createReport?: typeof createPublicAuditReport;
+  verifyGateway?: PublicAuditGatewayVerifier;
 };
 
 function isMissingAuditTable(error: unknown): boolean {
@@ -142,9 +163,37 @@ export function registerPublicAuditRoutes(
 ): void {
   startPublicAuditQuotaCleanup();
   const createReport = options.createReport ?? createPublicAuditReport;
+  const verifyGateway =
+    options.verifyGateway ?? verifyPublicAuditGatewayRequest;
+  const requireGateway = async (req: Request, res: Response, next: () => void) => {
+    try {
+      await verifyGateway(req);
+      next();
+    } catch (error) {
+      if (error instanceof PublicAuditGatewayUnavailableError) {
+        res.status(503).json({
+          code: "PUBLIC_AUDIT_UNAVAILABLE",
+          message: "The public website audit is temporarily unavailable.",
+        });
+        return;
+      }
+      if (error instanceof PublicAuditGatewayAuthError) {
+        res.status(401).json({
+          code: "PUBLIC_AUDIT_UNAUTHENTICATED",
+          message: "This request is not authorized.",
+        });
+        return;
+      }
+      res.status(503).json({
+        code: "PUBLIC_AUDIT_UNAVAILABLE",
+        message: "The public website audit is temporarily unavailable.",
+      });
+    }
+  };
 
   app.get(
     "/api/public-audit/quota",
+    requireGateway,
     quotaReadRateLimit,
     async (req, res) => {
       if (!ensureEnabled(res)) return;
@@ -161,6 +210,7 @@ export function registerPublicAuditRoutes(
 
   app.post(
     "/api/public-audit",
+    requireGateway,
     auditRateLimit,
     async (req, res) => {
       if (!ensureEnabled(res)) return;

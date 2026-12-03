@@ -1,0 +1,34 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "flowpoint-public-audit-gateway",
+  "main": "gateway/src/worker.mjs",
+  "compatibility_date": "2026-11-30",
+  "workers_dev": false,
+  "env": {
+    "staging": {
+      "name": "flowpoint-public-audit-gateway-staging",
+      "vars": {
+        "BACKEND_ORIGIN": "https://flowpoint-marketing-staging.onrender.com",
+        "PUBLIC_SITE_ORIGIN": "https://marketing-staging.flowpoint.pro"
+      },
+      "routes": [
+        {
+          "pattern": "audit-staging.flowpoint.pro",
+          "custom_domain": true
+        }
+      ]
+    },
+    "production": {
+      "name": "flowpoint-public-audit-gateway-production",
+      "vars": {
+        "PUBLIC_SITE_ORIGIN": "https://flowpoint.pro"
+      },
+      "routes": [
+        {
+          "pattern": "audit.flowpoint.pro",
+          "custom_domain": true
+        }
+      ]
+    }
+  }
+}

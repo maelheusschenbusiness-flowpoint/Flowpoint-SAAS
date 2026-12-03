@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createHmac, randomUUID } from "node:crypto";
 import test, { after } from "node:test";
+import { once } from "node:events";
 import ipaddr from "ipaddr.js";
 import type { Request, Response } from "express";
+import { resolve } from "node:path";
 import {
   closePublicAuditQuotaPool,
+  consumePublicAuditGatewayNonce,
   getPublicAuditQuotaPool,
   PublicAuditBusyError,
   PublicAuditQuotaError,
@@ -80,10 +85,18 @@ function fakeRequest(
   cookie?: string,
   ip = "198.51.100.42",
 ): Request {
+  const headers: Record<string, string> = {
+    "cf-connecting-ip": ip,
+  };
+  if (cookie) headers.cookie = cookie;
   return {
-    headers: cookie ? { cookie } : {},
+    headers,
+    publicAuditClientIp: ip,
     secure: true,
     ip,
+    get(name: string) {
+      return headers[name.toLowerCase()];
+    },
   } as unknown as Request;
 }
 
@@ -135,6 +148,7 @@ test(
     assert.equal(initialQuota.remaining, 3);
     const visitorId = cookie.split("=")[1].split(".")[0];
     const visitorKey = digest(`visitor:${visitorId}`);
+    const additionalVisitorKeys: string[] = [];
     await getTestPool().query(
       `INSERT INTO public_audit_quota_counters
          (quota_type, quota_key, day_utc, used, expires_at, updated_at)
@@ -205,12 +219,17 @@ test(
       for (let attempt = 0; attempt < 2; attempt += 1) {
         const forgedCookie =
           `fp_public_audit_visitor=${randomUUID()}.${"0".repeat(64)}`;
+        const forgedResponse = fakeResponse();
         const reservation = await reservePublicAudit(
           fakeRequest(forgedCookie),
-          fakeResponse(),
+          forgedResponse,
           testScope,
         );
         reservations.push(reservation);
+        const issuedCookie = forgedResponse.headers["set-cookie"]?.split(";")[0];
+        assert.ok(issuedCookie);
+        const issuedVisitorId = issuedCookie.split("=")[1].split(".")[0];
+        additionalVisitorKeys.push(digest(`visitor:${issuedVisitorId}`));
         await releasePublicAuditSlot(reservation.slotId, reservation.leaseId);
       }
       assert.equal(reservations.length - initialReservationCount, 2);
@@ -238,9 +257,9 @@ test(
       await getTestPool().query(
         `DELETE FROM public_audit_quota_counters
           WHERE quota_type IN ('visitor', 'network', 'global')
-            AND quota_key IN ($1, $2, $3)
-            AND day_utc IN ($4::date, $5::date)`,
-        [visitorKey, networkKey, globalKey, day, yesterdayDay],
+            AND quota_key = ANY($1::text[])
+            AND day_utc = ANY($2::date[])`,
+        [[visitorKey, networkKey, globalKey, ...additionalVisitorKeys], [day, yesterdayDay]],
       );
     }
   },
@@ -323,6 +342,209 @@ test(
       } else {
         process.env.PUBLIC_AUDIT_MAX_CONCURRENT = previousConcurrency;
       }
+    }
+  },
+);
+
+test(
+  "global daily quota allows exactly ten audits across distinct networks and visitors",
+  { skip: !runDatabaseTest },
+  async (context) => {
+    const secret = process.env.SESSION_SECRET;
+    if (!secret || secret.length < 32) {
+      context.skip("A configured session secret is required.");
+      return;
+    }
+
+    const previousDailyLimit = process.env.PUBLIC_AUDIT_DAILY_LIMIT;
+    process.env.PUBLIC_AUDIT_DAILY_LIMIT = "10";
+    const day = new Date().toISOString().slice(0, 10);
+    const testScope = randomUUID();
+    const globalKey = digest(`global:test:${testScope}`);
+    const quotaKeys = new Set<string>([globalKey]);
+    const reservations: Awaited<ReturnType<typeof reservePublicAudit>>[] = [];
+
+    try {
+      assert.equal(getQuotaLimits().global, 10);
+      for (let attempt = 0; attempt < 10; attempt += 1) {
+        const ip = `198.51.100.${70 + attempt}`;
+        quotaKeys.add(digest(`network:${ipaddr.process(ip).toString()}`));
+        const response = fakeResponse();
+        const reservation = await reservePublicAudit(
+          fakeRequest(undefined, ip),
+          response,
+          testScope,
+        );
+        reservations.push(reservation);
+        const cookie = response.headers["set-cookie"]?.split(";")[0];
+        assert.ok(cookie);
+        const visitorId = cookie.split("=")[1].split(".")[0];
+        quotaKeys.add(digest(`visitor:${visitorId}`));
+        await releasePublicAuditSlot(reservation.slotId, reservation.leaseId);
+      }
+
+      await assert.rejects(
+        () =>
+          reservePublicAudit(
+            fakeRequest(undefined, "198.51.100.80"),
+            fakeResponse(),
+            testScope,
+          ),
+        (error) =>
+          error instanceof PublicAuditQuotaError &&
+          error.kind === "global",
+      );
+
+      const globalCounter = await getTestPool().query<{ used: number }>(
+        `SELECT used
+           FROM public_audit_quota_counters
+          WHERE quota_type = 'global' AND quota_key = $1 AND day_utc = $2::date`,
+        [globalKey, day],
+      );
+      assert.equal(Number(globalCounter.rows[0]?.used), 10);
+    } finally {
+      await Promise.all(
+        reservations.map((reservation) =>
+          releasePublicAuditSlot(reservation.slotId, reservation.leaseId),
+        ),
+      );
+      await getTestPool().query(
+        `DELETE FROM public_audit_quota_counters
+          WHERE quota_type IN ('visitor', 'network', 'global')
+            AND quota_key = ANY($1::text[])
+            AND day_utc = $2::date`,
+        [[...quotaKeys], day],
+      );
+      if (previousDailyLimit === undefined) {
+        delete process.env.PUBLIC_AUDIT_DAILY_LIMIT;
+      } else {
+        process.env.PUBLIC_AUDIT_DAILY_LIMIT = previousDailyLimit;
+      }
+    }
+  },
+);
+
+test(
+  "network quota is shared across separate server processes",
+  { skip: !runDatabaseTest },
+  async (context) => {
+    const secret = process.env.SESSION_SECRET;
+    if (!secret || secret.length < 32) {
+      context.skip("A configured session secret is required.");
+      return;
+    }
+
+    const testScope = randomUUID();
+    const ip = `198.51.100.${1 + (Number.parseInt(testScope.slice(0, 8), 16) % 254)}`;
+    const networkKey = digest(`network:${ipaddr.process(ip).toString()}`);
+    const globalKey = digest(`global:test:${testScope}`);
+    const workerPath = resolve(
+      process.cwd(),
+      "server/public-audit-quota-process-worker.ts",
+    );
+    const visitorKeys: string[] = [];
+
+    try {
+      const outcomes: string[] = [];
+      for (let attempt = 0; attempt < 6; attempt += 1) {
+        const output = execFileSync(
+          process.execPath,
+          ["--import", "tsx", workerPath],
+          {
+            cwd: process.cwd(),
+            encoding: "utf8",
+            timeout: 30_000,
+            env: {
+              ...process.env,
+              PUBLIC_AUDIT_TEST_MODE: "true",
+              PUBLIC_AUDIT_DAILY_LIMIT: "10",
+              PUBLIC_AUDIT_NETWORK_DAILY_LIMIT: "5",
+              PUBLIC_AUDIT_MAX_CONCURRENT: "4",
+              PUBLIC_AUDIT_TEST_SCOPE: testScope,
+              PUBLIC_AUDIT_TEST_IP: ip,
+            },
+          },
+        );
+        const result = JSON.parse(output.trim()) as {
+          outcome: string;
+          visitorId?: string;
+        };
+        outcomes.push(result.outcome);
+        if (result.visitorId) {
+          visitorKeys.push(digest(`visitor:${result.visitorId}`));
+        }
+      }
+
+      assert.deepEqual(outcomes, [
+        "allowed",
+        "allowed",
+        "allowed",
+        "allowed",
+        "allowed",
+        "network-limit",
+      ]);
+    } finally {
+      await getTestPool().query(
+        `DELETE FROM public_audit_quota_counters
+          WHERE quota_type IN ('visitor', 'network', 'global')
+            AND quota_key = ANY($1::text[])
+            AND day_utc = $2::date`,
+        [[networkKey, globalKey, ...visitorKeys], new Date().toISOString().slice(0, 10)],
+      );
+    }
+  },
+);
+
+test(
+  "gateway replay nonce is accepted only once across separate server processes",
+  { skip: !runDatabaseTest },
+  async (context) => {
+    const secret = process.env.SESSION_SECRET;
+    if (!secret || secret.length < 32) {
+      context.skip("A configured test session secret is required.");
+      return;
+    }
+
+    const nonce = randomUUID().replaceAll("-", "");
+    const nonceKey = digest(`gateway-replay:${nonce}`);
+    const workerPath = resolve(
+      process.cwd(),
+      "server/public-audit-gateway-nonce-process-worker.ts",
+    );
+
+    const runWorker = async () => {
+      const child = spawn(process.execPath, ["--import", "tsx", workerPath], {
+        cwd: process.cwd(),
+        env: {
+          ...process.env,
+          PUBLIC_AUDIT_GATEWAY_NONCE: nonce,
+        },
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+        stdout += chunk;
+      });
+      child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+        stderr += chunk;
+      });
+      const [exitCode] = (await once(child, "close")) as [number];
+      assert.equal(exitCode, 0, stderr);
+      return (JSON.parse(stdout.trim()) as { accepted: boolean }).accepted;
+    };
+
+    try {
+      const results = await Promise.all([runWorker(), runWorker()]);
+      assert.deepEqual(results.sort(), [false, true]);
+    } finally {
+      await getTestPool().query(
+        `DELETE FROM public_audit_quota_counters
+          WHERE quota_type = 'visitor'
+            AND quota_key = $1
+            AND day_utc = '2000-01-01'::date`,
+        [nonceKey],
+      );
     }
   },
 );

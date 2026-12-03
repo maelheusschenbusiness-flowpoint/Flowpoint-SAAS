@@ -24,53 +24,53 @@ from xml.etree import ElementTree
 
 
 CLUSTERS = {
-    "Audit SEO": [
-        "comment-faire-audit-seo-site-web",
-        "checklist-audit-seo-technique",
-        "interpreter-resultats-audit-seo",
-        "audit-contenu-seo",
-        "audit-seo-pme-priorites",
-        "frequence-audit-seo-site",
+    "SEO Audit": [
+        "how-to-perform-website-seo-audit",
+        "technical-seo-audit-checklist",
+        "interpret-seo-audit-results",
+        "seo-content-audit",
+        "small-business-seo-audit-priorities",
+        "website-seo-audit-frequency",
     ],
-    "SEO local": [
-        "guide-referencement-local",
-        "optimiser-google-business-profile",
-        "audit-seo-local",
-        "referencement-google-maps",
-        "mots-cles-seo-local",
-        "pages-locales-seo",
-        "avis-google-seo-local",
-        "suivi-referencement-local",
+    "Local SEO": [
+        "local-seo-guide",
+        "optimize-google-business-profile",
+        "local-seo-audit",
+        "google-maps-rankings",
+        "local-seo-keywords",
+        "local-seo-pages",
+        "google-reviews-local-seo",
+        "local-seo-rank-tracking",
     ],
-    "Monitoring SEO": [
-        "monitoring-seo-guide",
-        "surveillance-site-web-indicateurs",
-        "monitoring-disponibilite-site",
-        "alertes-monitoring-site",
-        "suivi-performances-site-web",
-        "monitoring-seo-automatique",
-        "audit-seo-vs-monitoring",
-        "choisir-outil-monitoring-seo",
+    "SEO Monitoring": [
+        "seo-monitoring-guide",
+        "website-monitoring-metrics",
+        "website-uptime-monitoring",
+        "website-monitoring-alerts",
+        "website-performance-tracking",
+        "automated-seo-monitoring",
+        "seo-audit-vs-monitoring",
+        "choose-seo-monitoring-tool",
     ],
-    "Reporting SEO": [
-        "reporting-seo-guide",
-        "rapport-seo-automatique",
-        "tableau-de-bord-seo-kpi",
-        "rapport-google-search-console",
-        "reporting-seo-pme",
-        "rapport-seo-mensuel",
-        "reporting-seo-client",
-        "choisir-outil-reporting-seo",
+    "SEO Reporting": [
+        "seo-reporting-guide",
+        "automated-seo-report",
+        "seo-kpi-dashboard",
+        "google-search-console-report",
+        "small-business-seo-reporting",
+        "monthly-seo-report",
+        "client-seo-reporting",
+        "choose-seo-reporting-tool",
     ],
-    "Analyse concurrentielle SEO": [
-        "analyse-concurrentielle-seo-guide",
-        "identifier-concurrents-seo",
-        "analyse-mots-cles-concurrents",
-        "analyse-contenu-concurrents",
-        "benchmark-seo-indicateurs",
-        "analyse-backlinks-concurrents",
-        "opportunites-seo-concurrence",
-        "choisir-outil-analyse-concurrentielle-seo",
+    "SEO Competitor Analysis": [
+        "seo-competitor-analysis-guide",
+        "identify-seo-competitors",
+        "competitor-keyword-analysis",
+        "competitor-content-analysis",
+        "seo-benchmark-metrics",
+        "competitor-backlink-analysis",
+        "competitor-seo-opportunities",
+        "choose-seo-competitor-analysis-tool",
     ],
 }
 
@@ -125,19 +125,19 @@ LANDINGS = [
 
 LANDING_ARTICLE_LINKS = {
     "/website-monitoring": [
-        "monitoring-seo-guide",
-        "surveillance-site-web-indicateurs",
-        "alertes-monitoring-site",
+        "seo-monitoring-guide",
+        "website-monitoring-metrics",
+        "website-monitoring-alerts",
     ],
     "/seo-reporting": [
-        "reporting-seo-guide",
-        "tableau-de-bord-seo-kpi",
-        "rapport-google-search-console",
+        "seo-reporting-guide",
+        "seo-kpi-dashboard",
+        "google-search-console-report",
     ],
     "/competitor-analysis": [
-        "analyse-concurrentielle-seo-guide",
-        "identifier-concurrents-seo",
-        "opportunites-seo-concurrence",
+        "seo-competitor-analysis-guide",
+        "identify-seo-competitors",
+        "competitor-seo-opportunities",
     ],
 }
 
@@ -274,7 +274,7 @@ def internal_path(href: str, base_url: str) -> str | None:
         return None
     base_host = (urlsplit(base_url).hostname or "").lower()
     host = (candidate.hostname or "").lower()
-    allowed_hosts = {base_host, "flowpoint.pro", "www.flowpoint.pro"}
+    allowed_hosts = {base_host, "flowpoint.pro"}
     if host not in allowed_hosts:
         return None
     return candidate.path or "/"
@@ -299,7 +299,7 @@ def parse_page(
         return body, None
     if not parser.h1_values or not any(parser.h1_values):
         errors.append(f"H1 SSR manquant {path}")
-    if parser.html_lang and not parser.html_lang.lower().startswith("en"):
+    if not parser.html_lang.lower().startswith("en"):
         errors.append(f"HTML SSR non anglais {path}: lang={parser.html_lang}")
     return body, parser
 
@@ -324,23 +324,29 @@ def main() -> int:
         for cluster, slugs in CLUSTERS.items()
         for slug in slugs
     }
+    source_slugs_by_canonical = {
+        canonical: source for source, canonical in CANONICAL_RESOURCE_SLUGS.items()
+    }
     legacy_aliases: dict[str, str] = {}
     for slug in article_slugs:
         canonical_path = canonical_resource_path(slug)
-        for alias_path in (
-            f"{RESOURCE_HUB}/{slug}",
-            f"{LEGACY_RESOURCE_HUB}/{slug}",
-        ):
-            if alias_path != canonical_path:
-                legacy_aliases[alias_path] = canonical_path
-
+        source_slug = source_slugs_by_canonical.get(slug, slug)
+        for alias_slug in {slug, source_slug}:
+            for prefix in (RESOURCE_HUB, LEGACY_RESOURCE_HUB):
+                alias_path = f"{prefix}/{alias_slug}"
+                if alias_path != canonical_path:
+                    legacy_aliases[alias_path] = canonical_path
     page_paths = [RESOURCE_HUB, *article_paths, *LANDINGS]
     errors: list[str] = []
     page_parsers: dict[str, PageParser] = {}
     discovered_internal_paths: set[str] = set()
     titles: list[str] = []
     descriptions: list[str] = []
-    if set(CANONICAL_RESOURCE_SLUGS) != set(article_slugs):
+    if (
+        set(CANONICAL_RESOURCE_SLUGS.values()) != set(article_slugs)
+        or len(set(CANONICAL_RESOURCE_SLUGS.values()))
+        != len(CANONICAL_RESOURCE_SLUGS)
+    ):
         errors.append("SLUGS CANONIQUES ET ARTICLES ATTENDUS DÉSALIGNÉS")
     if len(set(article_paths)) != len(article_paths):
         errors.append("URLS CANONIQUES D'ARTICLES EN DOUBLON")
@@ -369,10 +375,10 @@ def main() -> int:
         titles.append(page.title)
         if len(page.canonicals) != 1 or page.canonicals[0].rstrip("/") != canonical:
             errors.append(f"CANONICAL {path}: {page.canonicals}")
-        if page.hreflangs != [
+        if sorted(page.hreflangs) != sorted([
             ("en", canonical),
             ("x-default", canonical),
-        ]:
+        ]):
             errors.append(f"HREFLANG {path}: {page.hreflangs}")
 
         for required_og in ("og:title", "og:description", "og:url"):
@@ -404,11 +410,11 @@ def main() -> int:
         if page_paths_found.isdisjoint(peers):
             errors.append(f"LIEN VERS UN ARTICLE DU CLUSTER absent {path}")
         parent = {
-            "Audit SEO": "/seo-audit",
-            "SEO local": "/local-seo",
-            "Monitoring SEO": "/website-monitoring",
-            "Reporting SEO": "/seo-reporting",
-            "Analyse concurrentielle SEO": "/competitor-analysis",
+            "SEO Audit": "/seo-audit",
+            "Local SEO": "/local-seo",
+            "SEO Monitoring": "/website-monitoring",
+            "SEO Reporting": "/seo-reporting",
+            "SEO Competitor Analysis": "/competitor-analysis",
         }[cluster]
         if parent not in page_paths_found:
             errors.append(f"LIEN VERS LANDING absent {path} -> {parent}")

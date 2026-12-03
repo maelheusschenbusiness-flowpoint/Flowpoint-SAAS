@@ -28,6 +28,13 @@ import Current from "./Current";
 import "./LandingV2.css";
 import "./ConnectedView.css";
 
+const publicAuditGatewayBase =
+  import.meta.env.VITE_PUBLIC_AUDIT_GATEWAY_URL?.replace(/\/+$/, "") ?? "";
+
+function publicAuditUrl(path: string): string {
+  return `${publicAuditGatewayBase}${path}`;
+}
+
 const signupUrl = "https://app.flowpoint.pro/signin.html";
 
 function Eyebrow({ children }: { children: ReactNode }) {
@@ -133,9 +140,10 @@ function LandingV2() {
 
   useEffect(() => {
     const controller = new AbortController();
-    fetch("/api/public-audit/quota", {
+    fetch(publicAuditUrl("/api/public-audit/quota"), {
       cache: "no-store",
       signal: controller.signal,
+      credentials: "include",
       headers: { Accept: "application/json" },
     })
       .then(async (response) => {
@@ -157,8 +165,9 @@ function LandingV2() {
     setAuditReport(null);
     trackEvent("public_audit_started", { location: "homepage" });
     try {
-      const response = await fetch("/api/public-audit", {
+      const response = await fetch(publicAuditUrl("/api/public-audit"), {
         method: "POST",
+        credentials: "include",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
         body: JSON.stringify({ url }),
       });
