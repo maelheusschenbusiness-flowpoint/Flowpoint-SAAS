@@ -148,6 +148,7 @@ test(
     assert.equal(initialQuota.remaining, 3);
     const visitorId = cookie.split("=")[1].split(".")[0];
     const visitorKey = digest(`visitor:${visitorId}`);
+    const additionalVisitorKeys: string[] = [];
     await getTestPool().query(
       `INSERT INTO public_audit_quota_counters
          (quota_type, quota_key, day_utc, used, expires_at, updated_at)
@@ -218,12 +219,17 @@ test(
       for (let attempt = 0; attempt < 2; attempt += 1) {
         const forgedCookie =
           `fp_public_audit_visitor=${randomUUID()}.${"0".repeat(64)}`;
+        const forgedResponse = fakeResponse();
         const reservation = await reservePublicAudit(
           fakeRequest(forgedCookie),
-          fakeResponse(),
+          forgedResponse,
           testScope,
         );
         reservations.push(reservation);
+        const issuedCookie = forgedResponse.headers["set-cookie"]?.split(";")[0];
+        assert.ok(issuedCookie);
+        const issuedVisitorId = issuedCookie.split("=")[1].split(".")[0];
+        additionalVisitorKeys.push(digest(`visitor:${issuedVisitorId}`));
         await releasePublicAuditSlot(reservation.slotId, reservation.leaseId);
       }
       assert.equal(reservations.length - initialReservationCount, 2);
@@ -251,9 +257,9 @@ test(
       await getTestPool().query(
         `DELETE FROM public_audit_quota_counters
           WHERE quota_type IN ('visitor', 'network', 'global')
-            AND quota_key IN ($1, $2, $3)
-            AND day_utc IN ($4::date, $5::date)`,
-        [visitorKey, networkKey, globalKey, day, yesterdayDay],
+            AND quota_key = ANY($1::text[])
+            AND day_utc = ANY($2::date[])`,
+        [[visitorKey, networkKey, globalKey, ...additionalVisitorKeys], [day, yesterdayDay]],
       );
     }
   },
@@ -335,6 +341,84 @@ test(
         delete process.env.PUBLIC_AUDIT_MAX_CONCURRENT;
       } else {
         process.env.PUBLIC_AUDIT_MAX_CONCURRENT = previousConcurrency;
+      }
+    }
+  },
+);
+
+test(
+  "global daily quota allows exactly ten audits across distinct networks and visitors",
+  { skip: !runDatabaseTest },
+  async (context) => {
+    const secret = process.env.SESSION_SECRET;
+    if (!secret || secret.length < 32) {
+      context.skip("A configured session secret is required.");
+      return;
+    }
+
+    const previousDailyLimit = process.env.PUBLIC_AUDIT_DAILY_LIMIT;
+    process.env.PUBLIC_AUDIT_DAILY_LIMIT = "10";
+    const day = new Date().toISOString().slice(0, 10);
+    const testScope = randomUUID();
+    const globalKey = digest(`global:test:${testScope}`);
+    const quotaKeys = new Set<string>([globalKey]);
+    const reservations: Awaited<ReturnType<typeof reservePublicAudit>>[] = [];
+
+    try {
+      assert.equal(getQuotaLimits().global, 10);
+      for (let attempt = 0; attempt < 10; attempt += 1) {
+        const ip = `198.51.100.${70 + attempt}`;
+        quotaKeys.add(digest(`network:${ipaddr.process(ip).toString()}`));
+        const response = fakeResponse();
+        const reservation = await reservePublicAudit(
+          fakeRequest(undefined, ip),
+          response,
+          testScope,
+        );
+        reservations.push(reservation);
+        const cookie = response.headers["set-cookie"]?.split(";")[0];
+        assert.ok(cookie);
+        const visitorId = cookie.split("=")[1].split(".")[0];
+        quotaKeys.add(digest(`visitor:${visitorId}`));
+        await releasePublicAuditSlot(reservation.slotId, reservation.leaseId);
+      }
+
+      await assert.rejects(
+        () =>
+          reservePublicAudit(
+            fakeRequest(undefined, "198.51.100.80"),
+            fakeResponse(),
+            testScope,
+          ),
+        (error) =>
+          error instanceof PublicAuditQuotaError &&
+          error.kind === "global",
+      );
+
+      const globalCounter = await getTestPool().query<{ used: number }>(
+        `SELECT used
+           FROM public_audit_quota_counters
+          WHERE quota_type = 'global' AND quota_key = $1 AND day_utc = $2::date`,
+        [globalKey, day],
+      );
+      assert.equal(Number(globalCounter.rows[0]?.used), 10);
+    } finally {
+      await Promise.all(
+        reservations.map((reservation) =>
+          releasePublicAuditSlot(reservation.slotId, reservation.leaseId),
+        ),
+      );
+      await getTestPool().query(
+        `DELETE FROM public_audit_quota_counters
+          WHERE quota_type IN ('visitor', 'network', 'global')
+            AND quota_key = ANY($1::text[])
+            AND day_utc = $2::date`,
+        [[...quotaKeys], day],
+      );
+      if (previousDailyLimit === undefined) {
+        delete process.env.PUBLIC_AUDIT_DAILY_LIMIT;
+      } else {
+        process.env.PUBLIC_AUDIT_DAILY_LIMIT = previousDailyLimit;
       }
     }
   },

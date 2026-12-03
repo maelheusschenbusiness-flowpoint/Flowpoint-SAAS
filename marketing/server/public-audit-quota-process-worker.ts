@@ -14,6 +14,7 @@ if (!ip || !testScope) {
 
 const request = {
   headers: {},
+  publicAuditClientIp: ip,
   ip: "203.0.113.99",
   secure: true,
   get(name: string) {
