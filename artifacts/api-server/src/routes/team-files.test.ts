@@ -105,14 +105,17 @@ describe("POST /team/files — upload", () => {
     expect(res.body.file.name).toMatch(/\.pdf$/);
   });
 
-  it("D — name > 200 chars loses extension after truncation → 415", async () => {
-    // "a"×200 + ".pdf" = 204 chars → slice(0,200) removes ".pdf"
+  it("D — name > 200 chars → truncated but keeps '.pdf', 201", async () => {
+    // "a"×200 + ".pdf" = 204 chars → stem truncated to fit ".pdf" within 200
     const longName = "a".repeat(200) + ".pdf";
-    const res = await request(makeApp(makeDb()))
+    const db = makeDbSeq([{ cnt: 0, total_bytes: 0 }], []);
+    const res = await request(makeApp(db))
       .post("/team/files")
       .send({ name: longName, type: "application/pdf", content: SMALL_B64 });
 
-    expect(res.status).toBe(415);
+    expect(res.status).toBe(201);
+    expect(res.body.file.name).toBe("a".repeat(196) + ".pdf");
+    expect(res.body.file.name.length).toBeLessThanOrEqual(200);
   });
 
   it("E — CSV with text/csv → 201", async () => {
