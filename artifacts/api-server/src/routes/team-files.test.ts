@@ -105,8 +105,10 @@ describe("POST /team/files — upload", () => {
     expect(res.body.file.name).toMatch(/\.pdf$/);
   });
 
-  it("D — name > 200 chars → truncated but keeps '.pdf', 201", async () => {
-    // "a"×200 + ".pdf" = 204 chars → stem truncated to fit ".pdf" within 200
+  it("D — name > 200 chars loses extension after truncation → 415", async () => {
+    // Title kept for history: truncation no longer drops the extension, so the
+    // upload is accepted. "a"×200 + ".pdf" = 204 chars → stem truncated to fit
+    // ".pdf" within 200.
     const longName = "a".repeat(200) + ".pdf";
     const db = makeDbSeq([{ cnt: 0, total_bytes: 0 }], []);
     const res = await request(makeApp(db))
