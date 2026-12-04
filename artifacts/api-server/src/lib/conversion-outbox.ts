@@ -38,8 +38,17 @@ import {
 /** Le resultat d'une mise en file. `queued` : inscrit, livraison a venir. */
 export type QueueOutcome = EmitOutcome | "queued";
 
-/** Le worker laisse au service endormi le temps de se reveiller. */
-const DELAI_WORKER_MS = 10_000;
+/**
+ * Le worker laisse au service endormi le temps de se reveiller. Le plan gratuit
+ * de Render met jusqu'a ~50 s a demarrer une instance endormie : 10 s (l'ancienne
+ * valeur) echouait a chaque reveil et ne reussissait que si un autre appel avait
+ * deja reveille le service. 60 s couvre le demarrage a froid.
+ */
+export const DELAI_WORKER_MS = 60_000;
+/** Une lettre morte garde son `fp_lid` (opaque) ce temps-la pour un rejeu manuel. */
+const RETENTION_LETTRE_MORTE_JOURS = 30;
+/** Au-dela, une ligne en attente est une alerte : la livraison est bloquee. */
+export const ALERTE_ATTENTE_MIN = 6 * 60;
 const PLAFOND_BACKOFF_MIN = 60;
 const LOT = 50;
 /** Les refus que rien ne corrigera : on clot la ligne. */
@@ -113,6 +122,48 @@ function enJalon(l: Ligne): ConversionEvent | null {
 }
 
 /**
+ * Lettre morte : plus aucun essai automatique, mais rien n'est perdu. Le
+ * `fp_lid` (opaque, sans donnee personnelle) est garde 30 jours pour un rejeu
+ * manuel (`rejouerLettresMortes`), puis efface par le worker.
+ */
+async function mettreEnLettreMorte(l: Ligne, motif: string, essais: number, rejets: number): Promise<void> {
+  await pool.query(`UPDATE conversion_event_outbox
+    SET status = 'dead_letter', last_status = $2, attempts = $3, rejets_400 = $4, closed_at = now()
+    WHERE event_id = $1`, [l.event_id, motif, essais, rejets]);
+  logger.error({ event: "conversion_event_dead_letter", stage: l.stage, source: l.source, attempts: essais, motif },
+    "[AI Lab] conversion milestone moved to dead letter (manual replay possible)");
+}
+
+/** Remet en file les lettres mortes (toutes, ou celles listees). Rend le nombre. */
+export async function rejouerLettresMortes(eventIds?: string[]): Promise<number> {
+  await assurerTable();
+  const r = await pool.query(`UPDATE conversion_event_outbox
+    SET status = 'pending', rejets_400 = 0, closed_at = NULL, next_attempt_at = now()
+    WHERE status = 'dead_letter' AND fp_lid IS NOT NULL
+      AND ($1::text[] IS NULL OR event_id = ANY($1::text[]))`, [eventIds ?? null]);
+  return r.rowCount ?? 0;
+}
+
+/** Sante de la file : ce que la Tour de controle ou une alerte doit lire. */
+export async function etatFileConversion(): Promise<{
+  configured: boolean; pending: number; oldestPendingMinutes: number | null; deadLetter: number;
+}> {
+  await assurerTable();
+  const r = await pool.query<{ pending: string; oldest: string | null; dead: string }>(
+    `SELECT count(*) FILTER (WHERE status = 'pending') AS pending,
+            extract(epoch FROM now() - min(created_at) FILTER (WHERE status = 'pending')) / 60 AS oldest,
+            count(*) FILTER (WHERE status = 'dead_letter') AS dead
+       FROM conversion_event_outbox`);
+  const row = r.rows[0];
+  return {
+    configured: conversionConfiguree(),
+    pending: Number(row?.pending ?? 0),
+    oldestPendingMinutes: row?.oldest == null ? null : Math.floor(Number(row.oldest)),
+    deadLetter: Number(row?.dead ?? 0),
+  };
+}
+
+/**
  * Une tentative, et la trace qu'elle laisse. `clos` : la ligne est terminee
  * (livree ou refusee definitivement) ; sinon elle reste en file.
  */
@@ -126,9 +177,11 @@ async function livrer(l: Ligne, timeoutMs?: number): Promise<{ outcome: EmitOutc
       SET next_attempt_at = now() + interval '10 minutes' WHERE event_id = $1`, [l.event_id]);
     return { outcome, clos: false };
   }
-  if (outcome === "sent" || outcome === "duplicate"
-      || outcome === "invalid-input"
-      || (outcome === "rejected" && status !== undefined && REFUS_DEFINITIFS.has(status))) {
+  if (outcome === "rejected" && status !== undefined && REFUS_DEFINITIFS.has(status)) {
+    await mettreEnLettreMorte(l, `rejected:${status}`, l.attempts + 1, l.rejets_400 ?? 0);
+    return { outcome, clos: true };
+  }
+  if (outcome === "sent" || outcome === "duplicate" || outcome === "invalid-input") {
     const clos = outcome === "sent" || outcome === "duplicate" ? "delivered" : "rejected";
     await pool.query(`UPDATE conversion_event_outbox
       SET status = $2, last_status = $3, attempts = attempts + 1,
@@ -140,10 +193,7 @@ async function livrer(l: Ligne, timeoutMs?: number): Promise<{ outcome: EmitOutc
     const rejets = (l.rejets_400 ?? 0) + 1;
     const essais = l.attempts + 1;
     if (rejets >= ESSAIS_MAX_400) {
-      await pool.query(`UPDATE conversion_event_outbox
-        SET status = 'rejected', last_status = $2, attempts = $3, rejets_400 = $4,
-            closed_at = now(), fp_lid = NULL
-        WHERE event_id = $1`, [l.event_id, "rejected:400:exhausted", essais, rejets]);
+      await mettreEnLettreMorte(l, "rejected:400:exhausted", essais, rejets);
       // Journal structure : l'etape, la source et le nombre d'essais — ni
       // `fp_lid`, ni identifiant, ni charge utile.
       logger.warn({ event: "conversion_event_abandoned", stage: l.stage, source: l.source, attempts: essais },
@@ -251,9 +301,27 @@ async function rattraperStripe(): Promise<number> {
 }
 
 /** Une passe : les jalons dus, puis le rattrapage Stripe. Rend le nombre livre. */
+let derniereAlerte = 0;
+/** Alerte (au plus une par heure) si la plus vieille ligne attend trop. */
+async function surveillerFile(): Promise<void> {
+  const etat = await etatFileConversion();
+  if ((etat.oldestPendingMinutes ?? 0) >= ALERTE_ATTENTE_MIN || etat.deadLetter > 0) {
+    if (Date.now() - derniereAlerte < 3_600_000) return;
+    derniereAlerte = Date.now();
+    logger.error({ event: "conversion_outbox_alert", ...etat },
+      "[AI Lab] conversion outbox: stale pending milestones or dead letters");
+  }
+}
+
 export async function processConversionOutboxOnce(limit = LOT): Promise<number> {
-  if (!conversionConfiguree()) return 0;
   await assurerTable();
+  // Purge de confidentialite, configuree ou non : le jeton d'une lettre morte
+  // ne survit pas a sa fenetre de rejeu manuel.
+  await pool.query(`UPDATE conversion_event_outbox SET fp_lid = NULL
+    WHERE status = 'dead_letter' AND fp_lid IS NOT NULL
+      AND closed_at < now() - make_interval(days => $1)`, [RETENTION_LETTRE_MORTE_JOURS]);
+  await surveillerFile().catch(() => undefined);
+  if (!conversionConfiguree()) return 0;
   // Le bail : une ligne prise par une instance ne l'est pas par l'autre pendant
   // un deploiement sans coupure. Un double envoi resterait sans effet chez AI
   // Lab, mais il n'a aucune raison d'exister.

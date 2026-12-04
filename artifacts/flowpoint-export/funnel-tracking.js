@@ -128,6 +128,12 @@
     }
   }
 
+  // Signal humain pour le filtre robots serveur : une interaction reelle
+  // (defilement, pointeur, clavier, toucher) et le temps passe sur la page.
+  // Les scanners de messagerie chargent la page sans jamais interagir.
+  const PAGE_START = Date.now();
+  let interacted = false;
+
   function send(step, categorie) {
     const id = visitorId();
     if (!id) return;
@@ -140,6 +146,7 @@
       keepalive: true,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ etape: step, visiteurId: id, source: source(), fp_lid: fpLid(),
+                           interaction: interacted, dwellMs: Date.now() - PAGE_START,
                            ...(categorie ? { categorie } : {}), ...campaign() }),
     }).catch(() => {});
   }
@@ -149,8 +156,33 @@
   window.fpFunnelTrack = function (step) { if (step === "checkout_payment_failed") send(step); };
 
   const pathname = location.pathname.toLowerCase();
-  if (pathname === "/") send("landing_vue");
-  if (pathname.endsWith("/pricing.html")) send("tarifs_vus");
+  // Vue de page : emise a la premiere interaction humaine apres 2 s de presence,
+  // jamais au simple chargement (que les scanners declenchent).
+  const pageStep = pathname === "/" ? "landing_vue"
+    : pathname.endsWith("/pricing.html") ? "tarifs_vus" : null;
+  const listen = (t, fn, opts) => {
+    if (typeof window.addEventListener === "function") window.addEventListener(t, fn, opts);
+  };
+  if (pageStep) {
+    let sent = false;
+    const onHuman = () => {
+      interacted = true;
+      if (sent) return;
+      const wait = 2000 - (Date.now() - PAGE_START);
+      if (wait > 0) { setTimeout(onHuman, wait); return; }
+      sent = true;
+      send(pageStep);
+      if (typeof window.removeEventListener === "function") {
+        ["scroll", "pointerdown", "pointermove", "keydown", "touchstart"].forEach((t) =>
+          window.removeEventListener(t, onHuman, true));
+      }
+    };
+    ["scroll", "pointerdown", "pointermove", "keydown", "touchstart"].forEach((t) =>
+      listen(t, onHuman, { capture: true, passive: true }));
+  } else {
+    ["scroll", "pointerdown", "keydown", "touchstart"].forEach((t) =>
+      listen(t, () => { interacted = true; }, { capture: true, passive: true, once: true }));
+  }
   // checkout.html n'est pas la page d'inscription : il redirige vers signin.html
   // (sans session) qui compte deja `signup_started`. L'emettre ici comptait deux
   // fois le meme parcours.
@@ -185,6 +217,7 @@
       if (target instanceof HTMLAnchorElement) carryAttributionToAppLink(target);
       const href = target instanceof HTMLAnchorElement ? target.getAttribute("href") || "" : "";
       if (/checkout|signup/i.test(href) || target.matches("[data-funnel-cta]")) {
+        interacted = true;
         send("cta_clique");
       }
     });
