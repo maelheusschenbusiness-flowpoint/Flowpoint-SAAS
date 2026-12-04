@@ -172,8 +172,12 @@ async function livrer(l: Ligne, timeoutMs?: number): Promise<{ outcome: EmitOutc
  * inscrit, exactement comme avant.
  */
 export async function queueConversionEvent(event: ConversionEvent): Promise<QueueOutcome> {
-  if (!conversionConfiguree()) return "not-configured";
   if (!jalonValide(event)) return "invalid-input";
+  // Sans URL ni secret, le jalon etait jete AVANT toute inscription : en
+  // production, c'est exactement ce qui laisse le moteur a `never_called` sans
+  // aucune trace. Il est desormais inscrit et attend la configuration ; le
+  // worker le livrera des qu'elle sera posee. Aucune tentative reseau ici.
+  const configure = conversionConfiguree();
   let ligne: Ligne | undefined;
   try {
     await assurerTable();
@@ -186,9 +190,14 @@ export async function queueConversionEvent(event: ConversionEvent): Promise<Queu
     ligne = r.rows[0];
     if (!ligne) return "duplicate";
   } catch (err) {
+    if (!configure) return "not-configured";
     logger.warn({ err: (err as Error)?.name, stage: event.stage },
       "[AI Lab] conversion outbox unavailable — direct emission (non-fatal)");
     return emitConversionEvent(event);
+  }
+  if (!configure) {
+    signalerNonConfigure();
+    return "queued";
   }
   try {
     // La ligne vient d'etre creee par cet appel : personne d'autre ne la tient.
@@ -265,12 +274,27 @@ export async function processConversionOutboxOnce(limit = LOT): Promise<number> 
   return livres;
 }
 
+let nonConfigureSignale = false;
+/**
+ * Une seule ligne d'erreur par processus, sans valeur : la mesure est debranchee
+ * et les jalons s'accumulent en file. C'est le signal qui manquait pour
+ * diagnostiquer `never_called` cote moteur.
+ */
+export function signalerNonConfigure(): void {
+  if (nonConfigureSignale) return;
+  nonConfigureSignale = true;
+  logger.error({ urlSet: !!String(process.env["AI_LAB_CONVERSION_URL"] ?? "").trim(),
+    secretLongEnough: String(process.env["CONVERSION_EVENT_SECRET"] ?? "").length >= 32 },
+    "[AI Lab] conversion emission NOT configured — milestones are queued, none delivered");
+}
+
 let workerDemarre = false;
 let passeEnCours = false;
 /** Le worker periodique, demarre une fois au lancement du serveur. */
 export function startConversionOutboxWorker(intervalMs = 60_000): void {
   if (workerDemarre) return;
   workerDemarre = true;
+  if (!conversionConfiguree()) signalerNonConfigure();
   const t = setInterval(() => {
     if (passeEnCours) return;
     passeEnCours = true;

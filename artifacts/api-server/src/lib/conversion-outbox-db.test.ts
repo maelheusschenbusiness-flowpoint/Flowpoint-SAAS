@@ -28,6 +28,7 @@ let dbOk = false;
 /** Ce que repond le faux AI Lab : un statut, ou une panne reseau. */
 let reponse: number | "panne" = 202;
 let appels: Record<string, unknown>[] = [];
+let entetes: Record<string, string>[] = [];
 
 beforeAll(async () => {
   try { await pool.query("SELECT 1"); dbOk = true; } catch { dbOk = false; }
@@ -35,11 +36,13 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   appels = [];
+  entetes = [];
   reponse = 202;
   process.env["AI_LAB_CONVERSION_URL"] = "https://ai-lab.internal/events/conversion";
   process.env["CONVERSION_EVENT_SECRET"] = SECRET;
   vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
     appels.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+    entetes.push(init.headers as Record<string, string>);
     if (reponse === "panne") throw Object.assign(new Error("timeout"), { name: "TimeoutError" });
     return new Response(JSON.stringify({ recorded: reponse === 202, duplicate: false }), { status: reponse });
   });
@@ -222,13 +225,23 @@ describe("un jalon n'est perdu ni par un service endormi, ni par un redemarrage"
     expect(envoyes.sort()).toEqual([...ids].sort());
   });
 
-  it("sans configuration, rien n'est inscrit ni envoye", async (ctx) => {
+  it("sans configuration, le jalon est inscrit (pas jete), puis livre signe des la configuration posee", async (ctx) => {
     if (!dbOk) return ctx.skip();
     delete process.env["CONVERSION_EVENT_SECRET"];
     const j = jalon();
-    expect(await queueConversionEvent(j)).toBe("not-configured");
-    expect(await ligne(j.eventId)).toBeUndefined();
+    expect(await queueConversionEvent(j)).toBe("queued");
+    expect(await ligne(j.eventId)).toMatchObject({ status: "pending", fp_lid: FP_LID });
     expect(appels).toHaveLength(0);
+    expect(await processConversionOutboxOnce()).toBe(0);
+    expect(logger.error).toHaveBeenCalled();
+    // La configuration arrive : la meme ligne part, signee, et le fp_lid est efface.
+    process.env["CONVERSION_EVENT_SECRET"] = SECRET;
+    await echeance(j.eventId);
+    await processConversionOutboxOnce();
+    expect(appels.map((a) => a["event_id"])).toContain(j.eventId);
+    const sig = entetes[0]?.["X-Flowpoint-Signature"] ?? "";
+    expect(sig).toMatch(/^t=\d+,v1=[0-9a-f]{64}$/);
+    expect(await ligne(j.eventId)).toMatchObject({ status: "delivered", fp_lid: null });
   });
 });
 
