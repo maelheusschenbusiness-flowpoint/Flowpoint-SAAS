@@ -25,7 +25,7 @@ describe("syncGSCData : donnees pages pour le Radar", () => {
   it("synchronise les pages sur 56 jours", () => {
     const src = read("./gsc-service.ts");
     expect(src).toContain("56 * 86400 * 1000");
-    expect(src).toMatch(/startDate: pageStartDate/);
+    expect(src).toMatch(/fetchSearchAnalyticsRows\(token, siteUrl, pageStartDate, endDate, "page"\)/);
     expect(src).toContain("INSERT INTO gsc_page_data");
   });
 });
