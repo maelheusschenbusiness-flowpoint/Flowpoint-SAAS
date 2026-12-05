@@ -85,6 +85,13 @@ export default defineConfig({
       "src/routes/addon-ai-workspace-launch-removed.test.ts",
       // Droits acquis : keywordDomination Ultra conserve pour les organisations anterieures a la matrice
       "src/lib/addon-grandfathering.test.ts",
+      // Groupe C SEO : Keyword Domination, Advanced SEO Lab, Backlink Intelligence (parametres obligatoires, quota rembourse, 503 sans donnee)
+      "src/services/keyword-domination.test.ts",
+      "src/routes/advanced-seo-lab.test.ts",
+      "src/routes/seo-required-params.test.ts",
+      "src/services/dataforseo-backlinks.test.ts",
+      "src/services/backlink-intel.test.ts",
+      "src/services/keyword-engine-sync.test.ts",
       // Affichage « Inclus ✓ » du droit acquis keywordDomination (annonce serveur + deux copies de dashboard.js)
       "src/tests/addon-grandfathered-included-ui.test.ts",
       // Lot 1 add-ons : garde prix LIVE (add-on invisible et non achetable sans variable de prix)
