@@ -187,6 +187,8 @@ export async function syncGSCData(orgId: string): Promise<number> {
 
   const endDate   = new Date().toISOString().slice(0, 10);
   const startDate = new Date(Date.now() - 28 * 86400 * 1000).toISOString().slice(0, 10);
+  // Les pages sont synchronisees sur 56 jours : SEO Content Decay Radar compare deux fenetres de 28 jours.
+  const pageStartDate = new Date(Date.now() - 56 * 86400 * 1000).toISOString().slice(0, 10);
 
   try {
     const res = await fetch(
@@ -223,9 +225,9 @@ export async function syncGSCData(orgId: string): Promise<number> {
         method:  "POST",
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
         body: JSON.stringify({
-          startDate, endDate,
+          startDate: pageStartDate, endDate,
           dimensions: ["page", "date"],
-          rowLimit:   1000,
+          rowLimit:   25000,
           startRow:   0,
         }),
         signal: AbortSignal.timeout(25_000),

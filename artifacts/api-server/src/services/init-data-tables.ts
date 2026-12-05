@@ -2211,6 +2211,28 @@ export async function initDataTables(): Promise<void> {
     await run(client, `CREATE INDEX IF NOT EXISTS gsc_keyword_data_org_idx ON gsc_keyword_data(org_id)`);
     await applyTenantRls("gsc_keyword_data");
 
+    // ── gsc_page_data : absente de la production (meme cause que gsc_keyword_data : le
+    // bloc v3 y est deja enregistre comme applique). Ecrite par gsc-service.ts syncGSCData,
+    // lue par SEO Content Decay Radar, Agency Portfolio Priorities et les mots-cles/pages.
+    // Additif et idempotent ; schema identique a celui du bloc v3.
+    await run(client, `
+      CREATE TABLE IF NOT EXISTS gsc_page_data (
+        id          TEXT        PRIMARY KEY DEFAULT gen_random_uuid()::text,
+        org_id      TEXT        NOT NULL DEFAULT 'default',
+        page        TEXT        NOT NULL DEFAULT '',
+        date        TEXT        NOT NULL DEFAULT '',
+        impressions INTEGER     NOT NULL DEFAULT 0,
+        clicks      INTEGER     NOT NULL DEFAULT 0,
+        ctr         REAL        NOT NULL DEFAULT 0,
+        position    REAL        NOT NULL DEFAULT 0,
+        created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+    await run(client, `CREATE UNIQUE INDEX IF NOT EXISTS gsc_page_data_org_page_date_idx ON gsc_page_data(org_id, page, date)`);
+    await run(client, `CREATE INDEX IF NOT EXISTS gsc_page_data_org_idx ON gsc_page_data(org_id)`);
+    await applyTenantRls("gsc_page_data");
+
     // ── Local Domination Maps : local_opportunities et local_visibility_scores ──
     // Lues par GET /api/local-maps/opportunities et /visibility-scores
     // (SELECT * ... WHERE org_id=$1 ORDER BY score DESC / created_at DESC) et listees dans

@@ -95,6 +95,8 @@ export default defineConfig({
       "src/lib/addon-market-intelligence-test-price.test.ts",
       // gsc_keyword_data creee hors du bloc v3 (absente de la production)
       "src/services/gsc-keyword-data-schema-db.test.ts",
+      // gsc_page_data creee hors du bloc v3 (absente de la production) + synchro 56 jours
+      "src/services/gsc-page-data-schema.test.ts",
       // Local Domination Maps : local_opportunities / local_visibility_scores (absentes)
       "src/services/local-maps-tables-db.test.ts",
       // Behavioral AI / AI CRO / Revenue Leak : tables, ingestion par jeton de site, analyses
