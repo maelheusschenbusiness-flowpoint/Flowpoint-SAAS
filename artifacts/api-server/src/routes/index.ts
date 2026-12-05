@@ -67,6 +67,9 @@ import seoChangeImpactRouter from "./seo-change-impact.js";
 // [lot1:conversionOpportunityEngine:import]
 import conversionOpportunityEngineRouter from "./conversion-opportunity-engine.js";
 
+// [portage:seoContentDecayRadar:import]
+import seoContentDecayRadarRouter from "./seo-content-decay-radar.js";
+
 import securityRouter from "./security.js";
 import { qaFixturesRouter, publicQaRouter, isQaFixturesEnabled } from "./qa-fixtures.js";
 import analyticsRouter from "./analytics.js";
@@ -272,5 +275,8 @@ router.use(seoChangeImpactRouter);
 
 // [lot1:conversionOpportunityEngine]
 router.use(conversionOpportunityEngineRouter);
+
+// [portage:seoContentDecayRadar]
+router.use(seoContentDecayRadarRouter);
 
 export default router;

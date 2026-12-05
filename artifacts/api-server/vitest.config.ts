@@ -142,6 +142,12 @@ export default defineConfig({
       "src/routes/conversion-opportunity-engine.test.ts",
       "src/services/conversion-opportunity-engine.test.ts",
       "src/lib/addon-conversion-opportunity-engine-gate.test.ts",
+
+      // [portage:seoContentDecayRadar]
+      "src/routes/seo-content-decay-radar.test.ts",
+      "src/services/content-decay.test.ts",
+      "src/services/content-decay-strategy.test.ts",
+      "src/lib/addon-seo-content-decay-radar-gate.test.ts",
       "src/services/billing-quote.test.ts",
       "src/services/billing-schedule.test.ts",
       "src/routes/white-label.test.ts",

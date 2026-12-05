@@ -869,6 +869,13 @@ PRICE_GATED_ADDONS["conversionOpportunityEngine"] = {
   testPriceEnvVars: ["STRIPE_TEST_PRICE_ID_ADDON_CONVERSION_OPPORTUNITY"],
 };
 
+// [portage:seoContentDecayRadar] cle distincte de aiContentStrategist (qui reste « AI Content Strategist », 34 EUR, coming_soon).
+PRICE_GATED_ADDONS["seoContentDecayRadar"] = {
+  definition: { name: "SEO Content Decay Radar", category: "SEO", description: "Repère les baisses de clics, de position et les CTR faibles par rapport aux pages GSC comparables.", priceEur: 12, oneTime: false, quantity: false },
+  priceEnvVar: "STRIPE_PRICE_ID_SEO_CONTENT_DECAY_RADAR",
+  testPriceEnvVars: ["STRIPE_TEST_PRICE_ID_ADDON_SEO_CONTENT_DECAY_RADAR"],
+};
+
 function isStripeTestModeActive(): boolean {
   if (process.env["STRIPE_TEST_MODE"] !== "true") return false;
   const key = process.env["STRIPE_TEST_KEY"] || process.env["STRIPE_TEST_SECRET_KEY"] || "";

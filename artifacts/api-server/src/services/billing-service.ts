@@ -113,6 +113,9 @@ const _ADDON_PRESENTATION: Record<string, { icon: string; unit: string }> = {
 
   // [lot1:conversionOpportunityEngine]
   conversionOpportunityEngine: { icon: "📈", unit: "opportunités conversion" },
+
+  // [portage:seoContentDecayRadar]
+  seoContentDecayRadar: { icon: "📉", unit: "Content Decay" },
 };
 
 export const ADDON_CATALOG = Object.entries(_ADDON_PRESENTATION).flatMap(([id, pres]) => {
