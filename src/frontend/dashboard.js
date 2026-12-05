@@ -7987,6 +7987,25 @@ function setupEditCalEventPanel(ev) {
 
 /* ── REPORTS ── */
 function renderReports() {
+  if (!window.fpViewExecutiveReport) {
+    window.fpViewExecutiveReport = async function(reportId) {
+      try {
+        const report = await apiFetch('/api/reports/' + encodeURIComponent(String(reportId)), { force: true });
+        if (!report || report.error) throw new Error(report?.error || fpT('Impossible de charger ce rapport.'));
+        const rawNotes = report.meeting_notes_json ?? report.meetingNotesJson;
+        const notes = Array.isArray(rawNotes) ? rawNotes : JSON.parse(typeof rawNotes === 'string' ? rawNotes : '[]');
+        if (!Array.isArray(notes) || notes.length === 0) throw new Error(fpT('Ce rapport ne contient pas de contenu consultable.'));
+        const reportName = String(report.name || fpT('Synthèse exécutive'));
+        const noteHtml = notes.map(note => '<section style="padding:12px 0;border-bottom:1px solid var(--fp-border)"><h3 style="font-size:14px;font-weight:700;color:var(--fp-text);margin:0 0 8px">' + escHtml(String(note.title || reportName)) + '</h3><div style="font-size:12px;line-height:1.6;color:var(--fp-text-muted);white-space:pre-wrap">' + escHtml(String(note.notes || '')) + '</div></section>').join('');
+        const id = String(report.id || reportId);
+        const download = '<button class="fp-btn fp-btn-primary fp-btn-sm" data-report-id="' + escHtml(id) + '" data-report-name="' + escHtml(reportName) + '" onclick="window._fpReportsAPI.downloadPdf(this.dataset.reportId,this.dataset.reportName)">' + fpT('Télécharger le PDF') + '</button>';
+        openFloatPanel(fpT('Consulter le rapport'), '<div style="padding:8px 2px"><h2 style="font-size:16px;font-weight:800;color:var(--fp-text);margin:0 0 10px">' + escHtml(reportName) + '</h2>' + noteHtml + '<div style="display:flex;justify-content:flex-end;margin-top:14px">' + download + '</div></div>');
+      } catch (error) {
+        showToast('error', error instanceof Error ? error.message : fpT('Impossible de charger ce rapport.'));
+      }
+    };
+  }
+
   if (STATE.loading) {
     return renderPageSkeleton({ stats: 0, rows: 4, rowH: 72, cards: 0 });
   }
@@ -7999,47 +8018,41 @@ function renderReports() {
   const circ52  = 2 * Math.PI * 52;
 
   // ── Shared data ────────────────────────────────────────────
-  const reportScores = PREVIEW_MODE ? [
-    { label: 'BI Score',            val: 74, color: '#2563EB', icon: '🧠' },
-    { label: 'Automation Score',    val: 61, color: '#06b6d4', icon: '⚙️' },
-    { label: 'Client Reporting',    val: 82, color: '#22c55e', icon: '👔' },
-    { label: 'Engagement Score',    val: 58, color: '#f59e0b', icon: '📊' },
-    { label: 'SEO Reporting',       val: 71, color: '#8b5cf6', icon: '🔍' },
-    { label: 'Performance Score',   val: 88, color: '#22c55e', icon: '⚡' },
-    { label: 'Vitesse Publication', val: 79, color: '#f97316', icon: '🚀' },
-    { label: 'Score Fidélisation',  val: 66, color: '#ec4899', icon: '💎' },
-  ] : [];
+  // Persisted organization reports only.
+  const _stRepts = Array.isArray(STATE.reports) ? STATE.reports : [];
 
-  // allReports: real STATE data or PREVIEW_MODE demo
-  const _stRepts = (STATE.reports||[]);
-  const _DEMO_AR = PREVIEW_MODE ? [
-    { id:'r1', name:'Rapport SEO Executive — '+CUR_MONTH, date:"Aujourd'hui", type:'PDF', pages:14, shared:true,  size:'2.8 MB', client:'Global',  score:'+7 pts',  color:'#2563EB' },
-    { id:'r2', name:'Monitoring SLA — '+PREV_MONTH,        date:'01/'+PREV_MONTH, type:'PDF', pages:6, shared:false, size:'0.9 MB', client:'Interne', score:'99.1%',   color:'#22c55e' },
-    { id:'r3', name:'Rapport concurrent — '+CUR_MONTH,     date:'29/04/2026', type:'PDF', pages:10, shared:false, size:'2.1 MB', client:'Interne', score:'Critique', color:'#ef4444' },
-    { id:'r4', name:'Export données CSV — Audits',     date:'28/04/2026', type:'CSV', pages:1,  shared:false, size:'34 KB',  client:'Interne', score:'—',   color:'#64748b' },
-  ] : [];
-  const allReports = _stRepts.length > 0
-    ? _stRepts.map(r=>({ id:r.id||r._id||'r'+Math.random(), name:r.name||r.title||'Rapport', date:r.date||r.createdAt?new Date(r.date||r.createdAt).toLocaleDateString(getLocale()):'—', type:r.type||r.format||'PDF', pages:r.pages??null, shared:r.shared||r.isShared||false, size:r.size||null, client:r.client||r.clientName||'Interne', color:r.color||'#2563EB' }))
-    : _DEMO_AR;
+  const allReports = _stRepts.filter(r => r && (r.id || r._id))
+    .map(r=>({ id:r.id||r._id, template_key:r.template_key||r.templateKey||null, name:r.name||r.title||'Rapport', date:r.date||r.createdAt?new Date(r.date||r.createdAt).toLocaleDateString(getLocale()):'—', type:r.type||r.format||'PDF', pages:r.pages??null, shared:r.shared||r.isShared||false, size:r.size||null, client:r.client||r.clientName||'Interne', color:r.color||'#2563EB' }));
 
   const _scheduledRaw = STATE.scheduledReports || STATE.reportSchedules || null;
-  const scheduled = _scheduledRaw && Array.isArray(_scheduledRaw) && _scheduledRaw.length > 0
-    ? _scheduledRaw.map(r => ({ name: r.name||r.title||'Rapport', freq: r.frequency||r.freq||'Manuel', dest: r.email||r.destination||'—', next: r.nextDate||r.next||'—', active: r.active||r.enabled||false }))
-    : (PREVIEW_MODE ? [
-        { name: 'Rapport SEO mensuel',         freq: 'Mensuel · 1er', dest: 'client@exemple.fr',  next: '01/06', active: true  },
-        { name: 'Rapport Executive interne',   freq: 'Hebdo · Lundi', dest: 'equipe@agence.fr',   next: '13/05', active: true  },
-        { name: 'Export CSV données',           freq: 'Quotidien · 8h',dest: 'Webhook CRM',        next: 'Demain', active: false },
-      ] : []);
+  const scheduled = Array.isArray(_scheduledRaw)
+    ? _scheduledRaw.map(r => ({ name: r.name||r.title||'Rapport', freq: r.frequency||r.freq||'Manuel', dest: r.email||r.destination||'—', next: r.nextDate||r.next||'—', active: !!(r.active||r.enabled) }))
+    : [];
 
   // ─── AI Block (rapport page context) ───────────────────────
-  const _rpAiBlock = aiBlock(
+    const _rpAiBlock = aiBlock(
     allReports.length > 0
       ? (() => {
           const _shared = allReports.filter(r=>r.shared).length;
           const _latest = allReports[0];
-          return `<strong>${allReports.length} rapport${allReports.length>1?'s':''}</strong> générés — ${_shared} partagé${_shared>1?'s':''}. Dernier : <strong>${_latest.name}</strong> (${_latest.date}). ${scheduled.filter(s=>s.active).length > 0 ? scheduled.filter(s=>s.active).length+' envoi(s) automatique(s) actif(s).' : 'Configurez des rapports automatiques pour vos clients.'}`;
+          const _activeSchedules = scheduled.filter(s => s.active).length;
+          const plural = allReports.length === 1 ? '' : 's';
+          const sharedPlural = _shared === 1 ? '' : 's';
+          const schedulePlural = _activeSchedules === 1 ? '' : 's';
+          const scheduleSummary = _activeSchedules > 0
+            ? fpT('{count} envoi{plural} automatique{plural} actif{plural}.', { count: _activeSchedules, plural: schedulePlural })
+            : fpT('Configurez des rapports automatiques pour vos clients.');
+          return fpT('<strong>{count} rapport{plural} généré{plural}</strong> — {shared} rapport{sharedPlural} partagé{sharedPlural}. Dernier : <strong>{name}</strong> ({date}). {scheduleSummary}', {
+            count: allReports.length,
+            plural,
+            shared: _shared,
+            sharedPlural,
+            name: escHtml(_latest.name),
+            date: escHtml(_latest.date),
+            scheduleSummary,
+          });
         })()
-      : "Créez votre premier rapport PDF pour partager vos résultats SEO avec vos clients ou votre équipe.",
+      : fpT("Créez votre premier rapport PDF pour partager vos résultats SEO avec vos clients ou votre équipe."),
     allReports.length > 0 ? ['Rapport Executive', 'Planifier un envoi', 'Nouveau rapport'] : ['Créer un rapport', 'Voir les templates']
   );
 
@@ -8083,13 +8096,66 @@ function renderReports() {
       if (STATE.gbp && Number(STATE.gbp.completionScore) < 90) r.push({ icon:'📍', title:'Optimiser Google Business Profile', body:'Votre fiche GBP n\'est pas complète à 100%. Complétez photos, horaires et description, puis mesurez l’évolution de la visibilité locale.', gain:'À mesurer', color:'#22c55e' });
       return r;
     })();
-    const recs = _recs_live.length > 0 ? _recs_live : (PREVIEW_MODE ? [
-      { icon: '🎯', title: 'Priorité absolue : conversion mobile',  body: 'Le taux de conversion mobile est 2.8x inférieur au desktop. Simplifier le formulaire de contact pourrait générer +12 clients/mois.',         gain: '+12 clients/mois', color: '#ef4444' },
-      { icon: '📍', title: 'Accélérer le Local SEO Maps',            body: 'Renforcez la fiche GBP et les avis, puis comparez la visibilité locale mesurée avant et après optimisation.',    gain: 'À mesurer', color: '#22c55e' },
-      { icon: '🔗', title: 'Reconquérir le trafic référent',         body: 'Les référents ont baissé de -4% avec un taux de rebond de 58%. Revoir les partenariats et créer du contenu co-marque ciblé.',                  gain: '+400 sessions/mois', color: '#f59e0b' },
-    ] : []);
+    const recs = _recs_live;
     const _execAvg = _execCurAvg;
+    const _hasAiExecutive = !!(STATE.me && STATE.me.addons && STATE.me.addons.aiExecutiveReport);
+    window.FP_EXECUTIVE_REPORT_API = window.FP_EXECUTIVE_REPORT_API || {
+      generating: false,
+      async generate() {
+        if (this.generating) return;
+        const subjectInput = document.getElementById('fp-ai-exec-subject');
+        const subject = String(subjectInput?.value || '').trim();
+        if (subject.length > 120) { showToast('error', fpT('Le sujet ne peut pas dépasser 120 caractères.')); return; }
+        this.generating = true;
+        const button = document.getElementById('fp-ai-exec-generate');
+        if (button) button.disabled = true;
+        if (subjectInput) subjectInput.disabled = true;
+        showToast('info', fpT('Génération de la synthèse exécutive…'));
+        try {
+          const result = await apiFetch('/api/reports/ai-executive-summary', { method: 'POST', body: JSON.stringify({ subject }) });
+          if (!result || result.ok === false || !result.reportId) throw new Error(result?.error || fpT('La synthèse n’a pas pu être générée.'));
+          if (subjectInput) subjectInput.value = '';
+          let reportsRefreshed = false;
+          try {
+            const reports = await apiFetch('/api/reports', { force: true });
+            if (!Array.isArray(reports)) throw new Error('Invalid reports response');
+            STATE.reports = reports;
+            reportsRefreshed = reports.some(report => String(report.id) === String(result.reportId));
+          } catch (refreshError) {
+            console.warn('[FP] Executive report saved; report list refresh failed', refreshError);
+          }
+          const currentReports = Array.isArray(STATE.reports) ? STATE.reports : [];
+          if (!currentReports.some(report => String(report.id) === String(result.reportId))) {
+            currentReports.unshift({ id: result.reportId, name: result.name || 'Synthèse exécutive IA', type: 'PDF', template_key: 'executive', date: new Date().toISOString() });
+          }
+          STATE.reports = currentReports;
+          if (window._fpReportsState && typeof window._fpReportsState === 'object') {
+            window._fpReportsState = { ...window._fpReportsState, loading: false, loaded: true, reports: currentReports, error: null };
+          }
+          showToast(reportsRefreshed ? 'success' : 'info', fpT(reportsRefreshed ? 'Synthèse créée dans vos rapports.' : 'Rapport créé; la liste sera actualisée ultérieurement.'));
+          render(STATE.currentSection);
+        } catch (error) {
+          showToast('error', error instanceof Error ? error.message : fpT('La synthèse n’a pas pu être générée.'));
+        } finally {
+          this.generating = false;
+          const currentButton = document.getElementById('fp-ai-exec-generate');
+          if (currentButton) currentButton.disabled = false;
+          const currentInput = document.getElementById('fp-ai-exec-subject');
+          if (currentInput) currentInput.disabled = false;
+        }
+      },
+    };
     return `
+      <div class="fp-card fp-mb-16" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+        <div style="flex:1;min-width:220px">
+          <div style="font-size:13px;font-weight:700;color:var(--fp-text)">${fpT('Synthèse exécutive IA')}</div>
+          <div style="font-size:11px;color:var(--fp-text-muted);margin-top:3px">${fpT('Une génération à partir des audits et monitors réellement enregistrés. Les mesures restent calculées depuis les données vérifiées.')}</div>
+        </div>
+        ${_hasAiExecutive ? `<div style="flex:1 1 280px;min-width:220px;max-width:460px"><label for="fp-ai-exec-subject" style="display:block;font-size:11px;font-weight:600;color:var(--fp-text-muted);margin-bottom:5px">${fpT('Sujet du rapport (facultatif)')}</label><input id="fp-ai-exec-subject" type="text" maxlength="120" autocomplete="off" aria-label="Sujet du rapport (facultatif)" placeholder="${fpT('Ex. : acquisition organique')}" style="width:100%;padding:8px 10px;border:1px solid var(--fp-border);border-radius:8px;background:var(--fp-inner-card);color:var(--fp-text);font:inherit;font-size:12px"></div>` : ''}
+        ${_hasAiExecutive
+          ? `<button id="fp-ai-exec-generate" class="fp-btn fp-btn-primary fp-btn-sm" onclick="window.FP_EXECUTIVE_REPORT_API.generate()">${fpT('Générer la synthèse')}</button>`
+          : `<button class="fp-btn fp-btn-ghost fp-btn-sm" disabled title="${fpT('Add-on non disponible à l’achat')}">${fpT('Bientôt disponible')}</button>`}
+      </div>
       ${isPro
         ? aiBlock(_execAvg !== null
             ? fpT("Votre score SEO moyen est <strong>{score}/100</strong>. Consultez les rapports de chaque site pour les priorités d'optimisation.", { score: _execAvg })
@@ -8101,10 +8167,10 @@ function renderReports() {
       }
 
       <div class="fp-stat-row fp-mb-20">
-        ${statCard('Score business global', displayStat(_execAvg !== null ? _execAvg + '/100' : null, '72/100'), _execAvg !== null ? 'score moyen portfolio' : PREVIEW_MODE ? '+14 pts en 4 mois' : 'Aucune donnée', _execAvg !== null ? (_execAvg >= 70 ? 'up' : 'down') : 'neutral')}
-        ${statCard('Score SEO', displayStat(_execAvg !== null ? _execAvg + '/100' : null, '74/100'), _execAvg !== null ? 'score moyen portfolio' : PREVIEW_MODE ? '+12 pts en 4 mois' : 'Aucune donnée', _execAvg !== null ? (_execAvg >= 70 ? 'up' : 'down') : 'neutral')}
-        ${statCard('Score conversion', displayStat(null, '48/100'), PREVIEW_MODE ? '+10 pts — encore critique' : 'Connectez une source de données', 'neutral')}
-        ${statCard('Score performance', displayStat(_execUp !== null ? _execUp + '/100' : null, '88/100'), _execUp !== null ? (_execUp >= 99 ? 'Excellent — SLA tenu' : 'Surveillance active') : PREVIEW_MODE ? 'Excellent — SLA tenu' : 'Aucun monitor', _execUp !== null ? (_execUp >= 99 ? 'up' : 'neutral') : 'neutral')}
+        ${statCard(fpT('Score business global'), displayStat(null), fpT('Aucune donnée'), 'neutral')}
+        ${statCard(fpT('Score SEO'), displayStat(_execAvg !== null ? _execAvg + '/100' : null), fpT(_execAvg !== null ? 'score moyen portfolio' : 'Aucune donnée'), _execAvg !== null ? (_execAvg >= 70 ? 'up' : 'down') : 'neutral')}
+        ${statCard(fpT('Score conversion'), displayStat(null), fpT('Connectez une source de données'), 'neutral')}
+        ${statCard(fpT('Score performance'), displayStat(_execUp !== null ? _execUp + '/100' : null), fpT(_execUp !== null ? (_execUp >= 99 ? 'Excellent — SLA tenu' : 'Surveillance active') : 'Aucun monitor'), _execUp !== null ? (_execUp >= 99 ? 'up' : 'neutral') : 'neutral')}
       </div>
 
       <!-- 4-MONTH PERFORMANCE CHART — measured audit history only -->
@@ -8146,6 +8212,7 @@ function renderReports() {
       <!-- STRATEGIC RECOMMENDATIONS -->
       <div class="fp-card">
         <div class="fp-card-title" style="margin-bottom:14px">🎯 ${fpT('Recommandations stratégiques IA')}</div>
+        ${recs.length === 0 ? `<div style="font-size:12px;color:var(--fp-text-muted)">${fpT('Aucune recommandation : elles apparaissent à partir des audits et monitors mesurés.')}</div>` : ''}
         <div style="display:flex;flex-direction:column;gap:10px">
           ${recs.map(r => `
             <div style="display:flex;align-items:flex-start;gap:12px;padding:14px 16px;border-radius:10px;border-left:3px solid ${r.color};background:${r.color}07">
@@ -10199,7 +10266,7 @@ function renderBilling() {
       // ── Reporting ──
       { key:'whiteLabel', cat:'Reporting',  name:'White-Label Exports', icon:'🎨', color:'#eab308', active:me.addons?.whiteLabel, tag:'Pro inclus', roi:'Rapports à votre marque', desc:'Rapports PDF 100% white-label. Logo, couleurs, et domaine personnalisés.', features:['Logo et couleurs de votre agence','Suppression de la marque FlowPoint','URL de rapport personnalisée','Templates PDF premium inclus','Livraison automatique aux clients'] },
       { key:'agencyPacks', cat:'Reporting',  name:'Agency Reporting Packs', icon:'📦', color:'#eab308', active:!!(me.addons?.agencyPacks), tag:'Agence',          roi:'12 templates pro inclus',    desc:'Bibliothèque de 12 templates agence premium. Rapports Executive, KPI, et Local SEO.', features:['12 templates premium (Executive, Local, SEO…)','Personnalisation par client','Envoi automatique PDF mensuel','Rapports multi-sites consolidés','Tableau de bord client dédié'] },
-      { key:'aiExecutiveReport', cat:'Reporting',  name:'AI Executive Reporting', icon:'📊', color:'#eab308', active:!!(me.addons?.aiExecutiveReport), tag:'IA Auto',         roi:'Rapports auto hebdo/mensuel',    desc:'Résumés IA automatiques envoyés à vos clients. Format executive, multi-canal.', features:['Résumés IA en langage naturel','Envoi automatique email hebdo/mensuel','Format adapté aux décideurs non-tech','Intégration Slack pour résumés','Comparatif vs période précédente automatique'] },
+      { key:'aiExecutiveReport', cat:'Reporting',  name:'AI Executive Reporting', icon:'📊', color:'#eab308', active:!!(me.addons?.aiExecutiveReport), tag:'IA Auto',         roi:'Synthèse exécutive à la demande',    desc:'Génère à la demande une synthèse IA fondée sur les audits, monitors et données GA4/Search Console réellement connectés, puis la sauvegarde dans Rapports (consultation et PDF). Sans email, Slack ni planning automatique.', features:['Synthèse IA à partir des seules données mesurées','Sujet libre (angle du rapport), 120 caractères maximum','Sauvegarde persistante dans Rapports + PDF','Mesures non disponibles affichées comme telles','Quota de rapports et de crédits IA appliqué'] },
       // [lot2:agencyPortfolioPriorities]
       { key:'agencyPortfolioPriorities', gated:true, openFn:'fpOpenAgencyPortfolioPriorities', cat:'Reporting', name:'Agency Portfolio Priorities', icon:'🗂️', color:'#eab308', active:!!(me.addons?.agencyPortfolioPriorities), tag:'Agence', roi:'Priorisation mesurée des sites clients', desc:'Classez les sites clients selon les audits SEO et les clics organiques GSC réellement mesurés.', features:['Scores et problèmes critiques issus des audits','Clics GSC mesurés sur 30 jours','Pondération de priorité configurable par domaine','Aucune donnée de trafic inventée'] },
 
@@ -62731,6 +62798,8 @@ function renderLocalSEOGBP() {
       </div>
     </div>
 
+    ${(STATE.me?.addons?.aiGbpPosting && window._fpRenderGBPPostsPanel) ? window._fpRenderGBPPostsPanel() : ''}
+
     <!-- REVIEW INTELLIGENCE + AI POST GENERATOR -->
     <div class="fp-grid-2 fp-mb-20">
 
@@ -62819,14 +62888,14 @@ function renderLocalSEOGBP() {
           </div>
         </div>`}
         <!-- DRAFT POST COMPOSER — bientôt disponible (publication directe GBP à venir) -->
-        <div style="margin-bottom:14px;padding:12px 14px;background:rgba(139,92,246,0.06);border:1px solid rgba(139,92,246,0.18);border-radius:10px;display:flex;align-items:center;gap:10px;opacity:0.8">
+        ${STATE.me?.addons?.aiGbpPosting ? '' : `<div style="margin-bottom:14px;padding:12px 14px;background:rgba(139,92,246,0.06);border:1px solid rgba(139,92,246,0.18);border-radius:10px;display:flex;align-items:center;gap:10px;opacity:0.8">
           <span style="font-size:20px">✏️</span>
           <div style="flex:1">
             <div style="font-size:12px;font-weight:700;color:var(--fp-text);margin-bottom:2px">Publication de posts GBP</div>
             <div style="font-size:11px;color:var(--fp-text-muted)">Génération IA et publication directe sur Google — bientôt disponible.</div>
           </div>
           <span style="font-size:10px;font-weight:700;padding:3px 9px;background:rgba(139,92,246,0.15);border:1px solid rgba(139,92,246,0.3);border-radius:12px;color:#8b5cf6;flex-shrink:0">Bientôt</span>
-        </div>
+        </div>`}
         <!-- Q&A MONITORING -->
         <div class="fp-card-title" style="font-size:12px;margin-bottom:10px">❓ Questions & réponses (Q&A)</div>
         <div style="display:flex;flex-direction:column;gap:6px">
@@ -71487,12 +71556,27 @@ window.FP_REVIEW_INTEL_API = {
 // ═══════════════════════════════════════════════════════════════════════════════
 window.FP_GBP_POSTS_API = {
   async load() {
+    window._fpGbpPostsError = null;
     try {
-      const data = await apiFetch('/api/gbp-posts').catch(()=>null);
-      if (!data) return;
+      const data = await apiFetch('/api/gbp-posts');
+      if (!data || data.ok === false) {
+        const error = new Error(data?.error || fpT('Posts GBP indisponibles'));
+        error.status = Number(data?.status) || (data?.code === 'ADDON_REQUIRED' ? 403 : 0);
+        error.code = data?.code || '';
+        throw error;
+      }
       window.FP_DATA = window.FP_DATA || {};
       window.FP_DATA.gbpPosts = { ...data, loadedAt: Date.now() };
-    } catch(e) { console.warn('[FP_GBP_POSTS_API]', e); }
+      return data;
+    } catch(e) {
+      window._fpGbpPostsError = {
+        status: Number(e?.status) || 0,
+        code: String(e?.code || ''),
+        message: e?.message || fpT('Posts GBP indisponibles'),
+      };
+      console.warn('[FP_GBP_POSTS_API]', e);
+      return null;
+    }
   },
   async createPost(data) {
     return await apiFetch('/api/gbp-posts', { method:'POST', body: JSON.stringify(data) });
@@ -71505,6 +71589,9 @@ window.FP_GBP_POSTS_API = {
   },
   async delete(postId) {
     return await apiFetch(`/api/gbp-posts/${postId}`, { method:'DELETE' });
+  },
+  async cancelSchedule(postId) {
+    return await apiFetch(`/api/gbp-posts/${encodeURIComponent(postId)}`, { method:'PATCH', body: JSON.stringify({ status:'draft' }) });
   },
 };
 
@@ -72181,6 +72268,354 @@ window._fpSubmitAddClient = async function() {
 
 
 // ═══════════════════════════════════════════════════════════════════════════════
+// AI GBP Posting : panneau calendrier / historique / studio (donnees persistees uniquement)
+function _fpGBPPostRoleCapabilities() {
+  const role = String(STATE.me?.role || 'viewer').toLowerCase();
+  return {
+    canWrite: ['owner', 'admin', 'member'].includes(role),
+    canAdmin: ['owner', 'admin'].includes(role),
+  };
+}
+
+window._fpRenderGBPPostsPanel = function() {
+  const { canWrite, canAdmin } = _fpGBPPostRoleCapabilities();
+  const data = window.FP_DATA?.gbpPosts;
+  if (!data && !window._fpGbpPostsLoading && !window._fpGbpPostsLoaded && window.FP_GBP_POSTS_API) {
+    window._fpGbpPostsLoading = true;
+    window.FP_GBP_POSTS_API.load().finally(() => {
+      window._fpGbpPostsLoading = false;
+      window._fpGbpPostsLoaded = true;
+      if (STATE.currentSection === 'local-seo') render();
+    });
+  }
+  const posts = Array.isArray(data?.posts) ? data.posts : [];
+  const month = new Date();
+  month.setDate(1);
+  month.setMonth(month.getMonth() + (Number(window._fpGbpCalendarOffset) || 0));
+  const monthLabel = month.toLocaleDateString(getLocale(), { month: 'long', year: 'numeric' });
+  const firstOffset = (month.getDay() + 6) % 7;
+  const daysInMonth = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate();
+  const scheduled = posts.filter(post => post.status === 'scheduled' && post.scheduled_at);
+  const calendarCells = Array.from({ length: Math.ceil((firstOffset + daysInMonth) / 7) * 7 }, (_, index) => {
+    const day = index - firstOffset + 1;
+    if (day < 1 || day > daysInMonth) return `<div aria-hidden="true" style="min-height:64px;border:1px solid var(--fp-border);border-radius:6px;opacity:.35"></div>`;
+    const dayPosts = scheduled.filter(post => {
+      const date = new Date(post.scheduled_at);
+      return date.getFullYear() === month.getFullYear() && date.getMonth() === month.getMonth() && date.getDate() === day;
+    });
+    return `<div style="min-height:64px;padding:5px;border:1px solid var(--fp-border);border-radius:6px;overflow:hidden">
+      <div style="font-size:10px;color:var(--fp-text-muted)">${day}</div>
+      ${dayPosts.slice(0, 2).map(post => `<div title="${escHtml(post.location_name || 'Fiche Google')}" style="font-size:9px;line-height:1.2;margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fp-accent)">${escHtml(post.location_name || 'Fiche')} · ${escHtml(post.post_type || 'standard')}</div>`).join('')}
+      ${dayPosts.length > 2 ? `<div style="font-size:9px;color:var(--fp-text-muted)">+${dayPosts.length - 2}</div>` : ''}
+    </div>`;
+  }).join('');
+  const statusFilter = window._fpGbpPostStatus || 'all';
+  const filteredPosts = posts.filter(post => statusFilter === 'all' || post.status === statusFilter);
+  return `<section class="fp-card fp-mb-20" aria-labelledby="fp-gbp-posts-title">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px">
+      <div class="fp-card-title" id="fp-gbp-posts-title" style="margin:0">Posts Google Business Profile</div>
+      <div style="display:flex;gap:8px">
+        <button class="fp-btn fp-btn-ghost fp-btn-sm" onclick="window._fpReloadGBPPosts()">Actualiser</button>
+        ${canWrite ? `<button class="fp-btn fp-btn-primary fp-btn-sm" onclick="window._fpOpenGBPPostComposer()">Créer un post</button>` : ''}
+      </div>
+    </div>
+    <div role="note" style="font-size:11px;color:var(--fp-text-muted);margin-bottom:10px">${fpT('Les brouillons et la programmation sont enregistrés dans Flowpoint. La publication sur Google exige une fiche connectée et l’accès API Google Business Profile : sans cela, elle échoue avec un message explicite et le post reste en brouillon ou en échec, jamais marqué publié.')}</div>
+    ${!data ? `<div role="status" aria-live="polite" style="font-size:12px;color:var(--fp-text-muted)">
+      ${window._fpGbpPostsLoaded
+        ? `<p>${fpT((window._fpGbpPostsError?.status === 403 || window._fpGbpPostsError?.status === 402) ? 'Accès aux posts GBP refusé. Vérifiez votre forfait ou vos droits.' : 'Posts GBP indisponibles pour le moment.')}</p>
+           <button class="fp-btn fp-btn-ghost fp-btn-sm" onclick="window._fpReloadGBPPosts()">${fpT('Réessayer')}</button>`
+        : fpT('Chargement des posts…')}
+    </div>` :
+      `<div style="display:flex;gap:8px;margin-bottom:12px">
+        <button class="fp-btn ${window._fpGbpPostsView !== 'history' ? 'fp-btn-primary' : 'fp-btn-ghost'} fp-btn-sm" onclick="window._fpSetGbpPostsView('calendar')">Calendrier</button>
+        <button class="fp-btn ${window._fpGbpPostsView === 'history' ? 'fp-btn-primary' : 'fp-btn-ghost'} fp-btn-sm" onclick="window._fpSetGbpPostsView('history')">Historique et brouillons</button>
+      </div>
+      ${window._fpGbpPostsView !== 'history' ? `<div>
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
+          <button class="fp-btn fp-btn-ghost fp-btn-sm" aria-label="Mois précédent" onclick="window._fpChangeGbpCalendar(-1)">‹</button>
+          <strong style="font-size:12px;text-transform:capitalize">${escHtml(monthLabel)}</strong>
+          <button class="fp-btn fp-btn-ghost fp-btn-sm" aria-label="Mois suivant" onclick="window._fpChangeGbpCalendar(1)">›</button>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;margin-bottom:4px">${['Lun','Mar','Mer','Jeu','Ven','Sam','Dim'].map(day => `<div style="text-align:center;font-size:9px;color:var(--fp-text-muted)">${day}</div>`).join('')}</div>
+        <div style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px">${calendarCells}</div>
+        ${scheduled.length ? '' : `<div style="font-size:11px;color:var(--fp-text-muted);margin-top:8px">Aucun post programmé ce mois-ci.</div>`}
+      </div>` : `<div>
+        <label style="font-size:11px;color:var(--fp-text-muted)">Filtrer par statut
+          <select class="fp-input" style="max-width:180px;margin-left:6px" onchange="window._fpSetGbpPostStatus(this.value)">
+            ${[['all','Tous'],['draft','Brouillons'],['scheduled','Programmés'],['publishing','Publication en cours'],['published','Publiés'],['failed','Échec']].map(([value,label]) => `<option value="${value}" ${statusFilter === value ? 'selected' : ''}>${label}</option>`).join('')}
+          </select>
+        </label>
+        ${filteredPosts.length ? `<div style="display:flex;flex-direction:column;gap:8px;margin-top:10px">${filteredPosts.map(post => `
+        <article style="padding:11px 12px;border:1px solid var(--fp-border);border-radius:9px;display:flex;gap:10px;align-items:flex-start">
+          <div style="flex:1;min-width:0">
+            <div style="font-size:12px;color:var(--fp-text);line-height:1.5">${escHtml(post.content || '')}</div>
+            <div style="font-size:10px;color:var(--fp-text-muted);margin-top:5px">${escHtml(post.location_name || 'Établissement')} · ${escHtml(post.post_type || 'standard')} · ${escHtml(post.status || 'draft')}${post.scheduled_at ? ` · ${escHtml(new Date(post.scheduled_at).toLocaleString(getLocale()))}` : ''}</div>
+            ${post.status === 'failed' && post.last_error_message ? `<div role="alert" style="font-size:11px;color:var(--fp-danger);margin-top:5px">${escHtml(post.last_error_message)}</div>` : ''}
+            ${post.published_at && post.google_post_id ? `<div style="font-size:10px;color:var(--fp-text-muted);margin-top:5px">Confirmation Google : ${escHtml(new Date(post.published_at).toLocaleString(getLocale()))} · ${escHtml(post.google_post_id)}</div>` : ''}
+          </div>
+          ${canWrite && ['draft','scheduled','failed'].includes(post.status) && String(post.post_type || 'standard').toLowerCase() !== 'product' ? `<button class="fp-btn fp-btn-primary fp-btn-sm" data-post-id="${escHtml(post.id)}" onclick="window._fpPublishGBPPost(this.dataset.postId)">Publier</button>` : ''}
+          ${canWrite && post.status === 'scheduled' ? `<button class="fp-btn fp-btn-ghost fp-btn-sm" data-post-id="${escHtml(post.id)}" onclick="window._fpCancelGBPPostSchedule(this.dataset.postId)">Annuler la programmation</button>` : ''}
+          ${String(post.post_type || '').toLowerCase() === 'product' ? `<span title="Format non pris en charge par l’API Google connectée" style="font-size:10px;color:var(--fp-text-muted)">Brouillon seulement</span>` : ''}
+          ${canAdmin && post.status !== 'publishing' ? `<button class="fp-btn fp-btn-ghost fp-btn-sm" data-post-id="${escHtml(post.id)}" onclick="window._fpDeleteGBPPost(this.dataset.postId)" aria-label="Supprimer ce post">Supprimer</button>` : ''}
+        </article>`).join('')}</div>` : `<div style="font-size:12px;color:var(--fp-text-muted);margin-top:10px">Aucun post pour ce filtre.</div>`}
+      </div>`}`}
+  </section>`;
+};
+
+window._fpSetGbpPostsView = function(view) { window._fpGbpPostsView = view === 'history' ? 'history' : 'calendar'; render(); };
+window._fpSetGbpPostStatus = function(status) { window._fpGbpPostStatus = status || 'all'; render(); };
+window._fpChangeGbpCalendar = function(delta) { window._fpGbpCalendarOffset = (Number(window._fpGbpCalendarOffset) || 0) + Number(delta || 0); render(); };
+
+
+window._fpReloadGBPPosts = async function() {
+  window._fpGbpPostsLoaded = false;
+  await window.FP_GBP_POSTS_API?.load();
+  window._fpGbpPostsLoaded = true;
+  render();
+};
+
+window._fpOpenGBPPostComposer = function() {
+  if (!_fpGBPPostRoleCapabilities().canWrite) { showToast('error', fpT('Accès refusé')); return; }
+  const locations = Array.isArray(STATE.gbp?.locations) ? STATE.gbp.locations : [];
+  const language = String(localStorage.getItem('fp:language') || 'fr').toLowerCase();
+  const options = locations.map(loc => {
+    let raw = loc.raw_data || {};
+    if (typeof raw === 'string') { try { raw = JSON.parse(raw); } catch (_) { raw = {}; } }
+    const value = raw.name || loc.resourceName || loc.location_id || loc.id || '';
+    const name = loc.name || raw.title || value;
+    return value ? `<option value="${escHtml(value)}" data-location-name="${escHtml(name)}">${escHtml(name)}</option>` : '';
+  }).join('');
+  openFloatPanel('Studio de publications GBP', `<div style="padding:16px;display:flex;flex-direction:column;gap:10px">
+    <label style="font-size:11px;color:var(--fp-text-muted)">Établissement Google<select id="fp-gbp-location" class="fp-input" style="margin-top:5px" ${locations.length ? '' : 'disabled'}>${options}</select></label>
+    ${locations.length ? '' : `<div style="font-size:11px;color:var(--fp-warning)">Connectez et synchronisez Google Business Profile avant de créer un post.</div>`}
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+      <label style="font-size:11px;color:var(--fp-text-muted)">Format<select id="fp-gbp-post-type" class="fp-input" style="margin-top:5px"><option value="standard">Actualité</option><option value="event">Événement</option><option value="offer">Offre</option><option value="product">Produit — brouillon seulement</option></select></label>
+      <label style="font-size:11px;color:var(--fp-text-muted)">Langue<select id="fp-gbp-language" class="fp-input" style="margin-top:5px">
+        ${[['fr','Français'],['en','English'],['nl','Nederlands'],['de','Deutsch'],['es','Español'],['it','Italiano'],['pt','Português']].map(([code,label]) => `<option value="${code}" ${language === code ? 'selected' : ''}>${label}</option>`).join('')}
+      </select></label>
+    </div>
+    <div id="fp-gbp-event-fields" hidden style="grid-template-columns:1fr 1fr;gap:8px">
+      <label style="grid-column:1/-1;font-size:11px;color:var(--fp-text-muted)">Titre de l’événement<input id="fp-gbp-event-title" class="fp-input" maxlength="120" style="margin-top:5px"/></label>
+      <label style="font-size:11px;color:var(--fp-text-muted)">Début — heure locale de la fiche<input id="fp-gbp-event-start" class="fp-input" type="datetime-local" style="margin-top:5px"/></label>
+      <label style="font-size:11px;color:var(--fp-text-muted)">Fin<input id="fp-gbp-event-end" class="fp-input" type="datetime-local" style="margin-top:5px"/></label>
+    </div>
+    <div id="fp-gbp-offer-fields" hidden style="flex-direction:column;gap:8px">
+      <label style="font-size:11px;color:var(--fp-text-muted)">Code promotionnel<input id="fp-gbp-offer-code" class="fp-input" maxlength="80" style="margin-top:5px"/></label>
+      <label style="font-size:11px;color:var(--fp-text-muted)">Conditions<textarea id="fp-gbp-offer-terms" class="fp-input" rows="2" maxlength="500" style="margin-top:5px"></textarea></label>
+    </div>
+    <label style="font-size:11px;color:var(--fp-text-muted)">Secteur<input id="fp-gbp-industry" class="fp-input" maxlength="100" placeholder="Ex. restaurant, plomberie…" style="margin-top:5px"/></label>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+      <label style="font-size:11px;color:var(--fp-text-muted)">Ton<select id="fp-gbp-tone" class="fp-input" style="margin-top:5px"><option value="professional">Professionnel</option><option value="friendly">Chaleureux</option><option value="expert">Expert</option><option value="promotional">Promotionnel</option></select></label>
+      <label style="font-size:11px;color:var(--fp-text-muted)">Objectif<select id="fp-gbp-objective" class="fp-input" style="margin-top:5px"><option value="engagement">Engagement local</option><option value="visits">Visites en magasin</option><option value="calls">Appels</option><option value="booking">Réservations</option></select></label>
+    </div>
+    <label style="font-size:11px;color:var(--fp-text-muted)">Mots-clés<input id="fp-gbp-keywords" class="fp-input" maxlength="480" placeholder="Séparés par des virgules" style="margin-top:5px"/></label>
+    <label style="font-size:11px;color:var(--fp-text-muted)">Longueur cible (100–1500 caractères)<input id="fp-gbp-max-characters" class="fp-input" type="number" min="100" max="1500" value="500" style="margin-top:5px"/></label>
+    <label style="font-size:11px;color:var(--fp-text-muted)">Bouton d’action<select id="fp-gbp-cta-type" class="fp-input" style="margin-top:5px"><option value="NONE">Aucun</option><option value="LEARN_MORE">En savoir plus</option><option value="BOOK">Réserver</option><option value="ORDER">Commander</option><option value="SIGN_UP">S’inscrire</option><option value="SHOP">Voir les produits</option><option value="CALL">Appeler</option></select></label>
+    <label style="font-size:11px;color:var(--fp-text-muted)">Lien d’action ou de l’offre<input id="fp-gbp-cta-url" class="fp-input" type="url" placeholder="https://…" style="margin-top:5px"/></label>
+    <label style="font-size:11px;color:var(--fp-text-muted)">Images publiques HTTPS (une URL par ligne)<textarea id="fp-gbp-media-urls" class="fp-input" rows="2" maxlength="2000" placeholder="https://exemple.fr/photo.jpg"></textarea></label>
+    <label style="font-size:11px;color:var(--fp-text-muted)">Contenu<textarea id="fp-gbp-content" class="fp-input" rows="5" maxlength="1500" placeholder="Générez une proposition, relisez-la puis modifiez-la ici…"></textarea></label>
+    <div id="fp-gbp-char-count" aria-live="polite" style="font-size:10px;color:var(--fp-text-muted);text-align:right">0 / 500</div>
+    <div id="fp-gbp-post-preview" aria-label="Aperçu du post" style="border:1px solid var(--fp-border);border-radius:10px;padding:12px;background:var(--fp-surface-2)">
+      <div style="font-size:10px;color:var(--fp-text-muted);margin-bottom:6px">APERÇU — GOOGLE BUSINESS PROFILE</div>
+      <div data-preview-content style="font-size:12px;line-height:1.5"></div>
+      <div data-preview-media style="display:flex;gap:6px;overflow:auto;margin-top:8px"></div>
+      <div data-preview-cta style="font-size:11px;color:var(--fp-accent);margin-top:8px"></div>
+    </div>
+    <label style="font-size:11px;color:var(--fp-text-muted)">Planifier (facultatif)<input id="fp-gbp-schedule" class="fp-input" type="datetime-local" style="margin-top:5px"/></label>
+    <label id="fp-gbp-approval-row" hidden style="gap:8px;align-items:flex-start;font-size:11px;color:var(--fp-text-muted)"><input id="fp-gbp-manual-approval" type="checkbox"/> J’ai relu et validé ce contenu pour publication à la date choisie.</label>
+    <div id="fp-gbp-format-warning" hidden role="status" style="font-size:10px;color:var(--fp-warning)">Le format Produit sera conservé en brouillon : l’API Google ne permet pas sa publication.</div>
+    <div role="note" style="font-size:10px;color:var(--fp-text-muted)">La génération prépare un brouillon. Vérifiez le texte, les médias et la fiche avant d’enregistrer ou de programmer.</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button class="fp-btn fp-btn-ghost fp-btn-sm" onclick="window._fpGenerateGBPPost()">Générer avec l’IA</button>
+      <button class="fp-btn fp-btn-primary fp-btn-sm" onclick="window._fpSaveGBPPost()">Enregistrer le brouillon / planifier</button>
+    </div>
+  </div>`);
+  const textarea = document.getElementById('fp-gbp-content');
+  const counter = document.getElementById('fp-gbp-char-count');
+  const maxCharacters = document.getElementById('fp-gbp-max-characters');
+  const postType = document.getElementById('fp-gbp-post-type');
+  const schedule = document.getElementById('fp-gbp-schedule');
+  const formatWarning = document.getElementById('fp-gbp-format-warning');
+  const eventFields = document.getElementById('fp-gbp-event-fields');
+  const offerFields = document.getElementById('fp-gbp-offer-fields');
+  const approvalRow = document.getElementById('fp-gbp-approval-row');
+  const approvalInput = document.getElementById('fp-gbp-manual-approval');
+  const mediaInput = document.getElementById('fp-gbp-media-urls');
+  const ctaTypeInput = document.getElementById('fp-gbp-cta-type');
+  const ctaUrlInput = document.getElementById('fp-gbp-cta-url');
+  const updateCount = () => { if (textarea && counter) counter.textContent = `${textarea.value.length} / ${Math.max(100, Math.min(1500, Number(maxCharacters?.value) || 500))}`; };
+  const updateFormat = () => {
+    const draftOnly = postType?.value === 'product';
+    if (schedule) { schedule.disabled = draftOnly; if (draftOnly) schedule.value = ''; }
+    if (approvalInput) approvalInput.checked = false;
+    if (formatWarning) formatWarning.hidden = !draftOnly;
+    if (eventFields) { eventFields.hidden = postType?.value !== 'event'; eventFields.style.display = postType?.value === 'event' ? 'grid' : 'none'; }
+    if (offerFields) { offerFields.hidden = postType?.value !== 'offer'; offerFields.style.display = postType?.value === 'offer' ? 'flex' : 'none'; }
+    if (approvalRow) { approvalRow.hidden = !schedule?.value || draftOnly; approvalRow.style.display = approvalRow.hidden ? 'none' : 'flex'; }
+  };
+  const updatePreview = () => {
+    const preview = document.getElementById('fp-gbp-post-preview');
+    if (!preview) return;
+    const contentNode = preview.querySelector('[data-preview-content]');
+    if (contentNode) contentNode.textContent = textarea?.value || 'Votre texte apparaîtra ici après rédaction.';
+    const mediaNode = preview.querySelector('[data-preview-media]');
+    const urls = String(mediaInput?.value || '').split(/[\n,]/).map(value => value.trim()).filter(value => {
+      try { return new URL(value).protocol === 'https:'; } catch { return false; }
+    }).slice(0, 10);
+    if (mediaNode) mediaNode.innerHTML = urls.map(url => `<img src="${escHtml(url)}" alt="Aperçu du média" style="width:70px;height:56px;object-fit:cover;border-radius:6px"/>`).join('');
+    const ctaNode = preview.querySelector('[data-preview-cta]');
+    if (ctaNode) ctaNode.textContent = ctaTypeInput?.value && ctaTypeInput.value !== 'NONE' ? `${ctaTypeInput.selectedOptions?.[0]?.textContent || ''}${ctaUrlInput?.value ? ` · ${ctaUrlInput.value}` : ''}` : '';
+  };
+  if (schedule) schedule.addEventListener('input', () => {
+    if (approvalInput) approvalInput.checked = false;
+    if (approvalRow) { approvalRow.hidden = !schedule.value || postType?.value === 'product'; approvalRow.style.display = approvalRow.hidden ? 'none' : 'flex'; }
+  });
+  [textarea, mediaInput, ctaTypeInput, ctaUrlInput, ...['fp-gbp-event-title','fp-gbp-event-start','fp-gbp-event-end','fp-gbp-offer-code','fp-gbp-offer-terms'].map(id => document.getElementById(id))]
+    .forEach(input => ['input','change'].forEach(eventName => input?.addEventListener(eventName, () => { if (approvalInput) approvalInput.checked = false; })));
+  [textarea, mediaInput, ctaTypeInput, ctaUrlInput].forEach(input => input?.addEventListener('input', updatePreview));
+  ctaTypeInput?.addEventListener('change', updatePreview);
+  if (textarea && counter) textarea.addEventListener('input', updateCount);
+  if (maxCharacters) maxCharacters.addEventListener('input', updateCount);
+  if (postType) { postType.addEventListener('change', updateFormat); updateFormat(); }
+  updatePreview();
+};
+
+window._fpGenerateGBPPost = async function() {
+  if (!_fpGBPPostRoleCapabilities().canWrite) { showToast('error', fpT('Accès refusé')); return; }
+  const locationId = document.getElementById('fp-gbp-location')?.value;
+  if (!locationId) { showToast('error', 'Sélectionnez un établissement Google connecté.'); return; }
+  try {
+    const location = document.getElementById('fp-gbp-location');
+    const keywords = String(document.getElementById('fp-gbp-keywords')?.value || '').split(',').map(value => value.trim()).filter(Boolean).slice(0, 8);
+    const result = await window.FP_GBP_POSTS_API.generateAI({
+      locationId,
+      locationName: location?.selectedOptions?.[0]?.dataset.locationName,
+      postType: document.getElementById('fp-gbp-post-type')?.value || 'standard',
+      language: document.getElementById('fp-gbp-language')?.value || 'fr',
+      industry: document.getElementById('fp-gbp-industry')?.value?.trim(),
+      tone: document.getElementById('fp-gbp-tone')?.value || 'professional',
+      objective: document.getElementById('fp-gbp-objective')?.value || 'engagement',
+      keywords,
+      maxCharacters: Number(document.getElementById('fp-gbp-max-characters')?.value) || 500,
+    });
+    const content = result?.content || result?.post?.content || result?.generated?.content || '';
+    if (!content) throw new Error(result?.error || 'Aucun contenu généré.');
+    const textarea = document.getElementById('fp-gbp-content');
+    if (textarea) {
+      textarea.value = content;
+      const limit = Number(document.getElementById('fp-gbp-max-characters')?.value) || 500;
+      document.getElementById('fp-gbp-char-count').textContent = `${content.length} / ${Math.max(100, Math.min(1500, limit))}`;
+    }
+    const previewContent = document.querySelector('#fp-gbp-post-preview [data-preview-content]');
+    if (previewContent) previewContent.textContent = content;
+  } catch (error) {
+    if (Number(error?.status) === 403 || error?.code === 'ADDON_REQUIRED') {
+      showToast('warning', fpT('AI GBP Posting nécessite un accès actif à cette option. Vérifiez votre forfait ou vos droits.'));
+    } else {
+      showToast('error', String(error?.message || error));
+    }
+  }
+};
+
+window._fpSaveGBPPost = async function() {
+  if (!_fpGBPPostRoleCapabilities().canWrite) { showToast('error', fpT('Accès refusé')); return; }
+  const location = document.getElementById('fp-gbp-location');
+  const content = document.getElementById('fp-gbp-content')?.value?.trim();
+  const scheduledValue = document.getElementById('fp-gbp-schedule')?.value;
+  const postType = document.getElementById('fp-gbp-post-type')?.value || 'standard';
+  const manualApproval = document.getElementById('fp-gbp-manual-approval')?.checked === true;
+  const eventTitle = document.getElementById('fp-gbp-event-title')?.value?.trim();
+  const eventStartLocal = document.getElementById('fp-gbp-event-start')?.value || '';
+  const eventEndLocal = document.getElementById('fp-gbp-event-end')?.value || '';
+  const ctaType = document.getElementById('fp-gbp-cta-type')?.value || 'NONE';
+  const ctaUrl = document.getElementById('fp-gbp-cta-url')?.value?.trim() || '';
+  if (!location?.value || !content) { showToast('error', 'Choisissez un établissement et ajoutez le contenu du post.'); return; }
+  if (scheduledValue && !manualApproval) { showToast('error', 'Validez manuellement le contenu avant de le programmer.'); return; }
+  if (postType === 'event' && (!eventTitle || !eventStartLocal || !eventEndLocal || new Date(eventEndLocal) <= new Date(eventStartLocal))) {
+    showToast('error', 'Renseignez le titre et une plage horaire valide pour l’événement.'); return;
+  }
+  if (ctaType !== 'NONE' && ctaType !== 'CALL' && !/^https:\/\//i.test(ctaUrl)) {
+    showToast('error', 'Ajoutez une URL HTTPS valide pour ce bouton d’action.'); return;
+  }
+  try {
+    const scheduledAt = scheduledValue ? new Date(scheduledValue).toISOString() : undefined;
+    const keywords = String(document.getElementById('fp-gbp-keywords')?.value || '').split(',').map(value => value.trim()).filter(Boolean).slice(0, 8);
+    const mediaUrls = String(document.getElementById('fp-gbp-media-urls')?.value || '').split(/[\n,]/).map(value => value.trim()).filter(Boolean).slice(0, 10);
+    const generationOptions = {
+      language: document.getElementById('fp-gbp-language')?.value || 'fr',
+      tone: document.getElementById('fp-gbp-tone')?.value || 'professional',
+      objective: document.getElementById('fp-gbp-objective')?.value || 'engagement',
+      industry: document.getElementById('fp-gbp-industry')?.value?.trim() || '',
+      keywords,
+      maxCharacters: Number(document.getElementById('fp-gbp-max-characters')?.value) || 500,
+      eventStartLocal,
+      eventEndLocal,
+      eventTimezone: Intl.DateTimeFormat().resolvedOptions().timeZone || '',
+    };
+    const result = await window.FP_GBP_POSTS_API.createPost({
+      locationId: location.value,
+      locationName: location.selectedOptions?.[0]?.dataset.locationName,
+      postType,
+      content,
+      scheduledAt,
+      manualApproval,
+      ctaType,
+      ctaUrl,
+      mediaUrls,
+      eventTitle,
+      eventStart: eventStartLocal ? new Date(eventStartLocal).toISOString() : undefined,
+      eventEnd: eventEndLocal ? new Date(eventEndLocal).toISOString() : undefined,
+      offerCode: document.getElementById('fp-gbp-offer-code')?.value?.trim(),
+      offerTerms: document.getElementById('fp-gbp-offer-terms')?.value?.trim(),
+      seoKeywords: keywords,
+      generationOptions,
+    });
+    if (result?.ok === false || result?.error) throw new Error(result.error || 'Impossible d’enregistrer le post.');
+    closeFloatPanel();
+    await window._fpReloadGBPPosts();
+    showToast('success', scheduledAt ? 'Post planifié.' : 'Brouillon enregistré.');
+  } catch (error) { showToast('error', String(error?.message || error)); }
+};
+
+window._fpPublishGBPPost = async function(postId) {
+  if (!_fpGBPPostRoleCapabilities().canWrite) { showToast('error', fpT('Accès refusé')); return; }
+  window._fpGbpPublishing = window._fpGbpPublishing || new Set();
+  if (window._fpGbpPublishing.has(postId)) return;
+  if (!window.confirm('Publier maintenant ce post sur la fiche Google Business Profile ? Cette action sera visible publiquement.')) return;
+  window._fpGbpPublishing.add(postId);
+  try {
+    const result = await window.FP_GBP_POSTS_API.publish(postId);
+    if (result?.ok === false || result?.error) throw new Error(result.error || 'La publication a échoué.');
+    if (!result?.post?.googlePostId || !result?.post?.publishedAt) throw new Error('Aucune confirmation Google reçue. Vérifiez la fiche avant de réessayer.');
+    showToast('success', 'Publication Google terminée.');
+  } catch (error) { showToast('error', String(error?.message || error)); }
+  finally {
+    window._fpGbpPublishing.delete(postId);
+    await window._fpReloadGBPPosts();
+  }
+};
+
+window._fpCancelGBPPostSchedule = async function(postId) {
+  if (!_fpGBPPostRoleCapabilities().canWrite) { showToast('error', fpT('Accès refusé')); return; }
+  try {
+    const result = await window.FP_GBP_POSTS_API.cancelSchedule(postId);
+    if (result?.ok !== true) throw new Error(result?.error || 'Impossible d’annuler la programmation.');
+    showToast('success', 'Programmation annulée. Le post est conservé en brouillon.');
+  } catch (error) { showToast('error', String(error?.message || error)); }
+  finally { await window._fpReloadGBPPosts(); }
+};
+
+window._fpDeleteGBPPost = async function(postId) {
+  if (!_fpGBPPostRoleCapabilities().canAdmin) { showToast('error', fpT('Accès refusé')); return; }
+  try {
+    const result = await window.FP_GBP_POSTS_API.delete(postId);
+    if (result?.ok === false || result?.error) throw new Error(result.error || 'Impossible de supprimer le post.');
+    await window._fpReloadGBPPosts();
+  } catch (error) { showToast('error', String(error?.message || error)); }
+};
+
+// FP LOCAL MAPS API
+
 // FP LOCAL MAPS API
 // ═══════════════════════════════════════════════════════════════════════════════
 window.FP_LOCAL_MAPS_API = {
@@ -73734,6 +74169,7 @@ function renderGA4Reports() {
                 <td style="text-align:center;color:var(--fp-text-muted);font-size:11px">${rPages != null ? rPages : '—'}</td>
                 <td style="text-align:center">
                   <div style="display:inline-flex;gap:4px">
+                    ${rId && (r.template_key === 'executive' || r.templateKey === 'executive') ? `<button class="fp-btn fp-btn-ghost fp-btn-sm" style="font-size:10px" data-report-view="${escHtml(String(rId))}" onclick="window.fpViewExecutiveReport(this.dataset.reportView)">Consulter</button>` : ''}
                     ${rId ? `<button class="fp-btn fp-btn-ghost fp-btn-sm" style="font-size:10px" onclick="window._fpReportsAPI.downloadPdf('${escHtml(rId)}','${escHtml(rName.replace(/'/g,"'"))}')">⬇ PDF</button>` : ''}
                     ${rId && !rShared ? `<button class="fp-btn fp-btn-ghost fp-btn-sm" style="font-size:10px" onclick="window._fpReportsAPI.share('${escHtml(rId)}')">🔗 Partager</button>` : ''}
                     ${rId ? `<button class="fp-btn fp-btn-ghost fp-btn-sm" style="font-size:10px;color:#ef4444" onclick="window._fpReportsAPI.delete('${escHtml(rId)}','${escHtml(rName.replace(/'/g,"'"))}')">Suppr.</button>` : ''}
