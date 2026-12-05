@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { getGA4ConversionPages } from "../services/ga4-service.js";
+import { getGA4ConversionPages, getGA4ConnectionStatus } from "../services/ga4-service.js";
 import {
   DEFAULT_CONVERSION_OPPORTUNITY_SETTINGS,
   findConversionOpportunities,
@@ -25,9 +25,17 @@ router.get("/conversion-opportunity-engine", async (req, res) => {
     );
     const settings = normalizeConversionOpportunitySettings(settingsResult.rows[0]?.settings ?? DEFAULT_CONVERSION_OPPORTUNITY_SETTINGS);
     const report = await getGA4ConversionPages(orgId, "28daysAgo", "yesterday");
+    // Aucune ligne GA4 : on dit pourquoi (non connecté / connecté sans donnée) au lieu d'un « aucune page » trompeur.
+    let ga4Connected = true;
+    if (report.rows.length === 0) {
+      ga4Connected = (await getGA4ConnectionStatus(orgId).catch(() => ({ connected: false }))).connected;
+    }
+    const state = report.rows.length === 0 ? (ga4Connected ? "no_data" : "ga4_not_connected") : "ready";
     return res.json({
       ok: true,
       settings,
+      state,
+      ga4Connected,
       opportunities: findConversionOpportunities(report.rows, settings),
       source: "ga4",
       period: { startDate: "28daysAgo", endDate: "yesterday" },

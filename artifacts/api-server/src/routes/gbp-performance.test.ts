@@ -35,6 +35,7 @@ vi.mock("../services/gbp-performance-api.js", () => ({
 }));
 vi.mock("../services/ga4-service.js", () => ({
   getGA4ConversionPages: vi.fn().mockResolvedValue({ rows: [] }),
+  getGA4ConnectionStatus: vi.fn().mockResolvedValue({ connected: true, discovering: false }),
 }));
 
 import gbpPerformanceRouter from "./gbp-performance.js";

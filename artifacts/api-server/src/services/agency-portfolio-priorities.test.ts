@@ -24,8 +24,8 @@ describe("Agency Portfolio Priorities", () => {
       site({ siteId: "critical", domain: "critical.test", criticalIssues: 2 }),
     ]);
     expect(result.map(item => item.siteId)).toEqual(["critical", "drop", "stable"]);
-    expect(result[0].reasons).toContain("2 technical issues flagged by the latest audit");
-    expect(result[1].reasons).toContain("SEO score fell by 7 points");
+    expect(result[0].reasons).toContain("2 problèmes signalés par le dernier audit");
+    expect(result[1].reasons).toContain("Le score SEO a baissé de 7 points");
   });
 
   it("uses user priority weight only after measured urgency signals", () => {

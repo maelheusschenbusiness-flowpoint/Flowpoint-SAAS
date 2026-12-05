@@ -288,3 +288,28 @@ describe("getForecastData — stored forecasts", () => {
     });
   });
 });
+
+describe("getForecastData — site par defaut", () => {
+  beforeEach(() => { mockQuery.mockReset(); mockRelease.mockReset(); mockConnect.mockClear(); });
+
+  it("sans siteUrl, lit les previsions du site Search Console actif (jamais « default »)", async () => {
+    const poolQuery = vi.fn(async () => ({ rows: [{ site_url: "https://shop.example.test/" }] }));
+    const db = await import("@workspace/db");
+    (db.pool as unknown as { query: unknown }).query = poolQuery;
+    mockQuery.mockResolvedValue({ rows: [] });
+    await getForecastData({ orgId: "org-1" });
+    expect(poolQuery).toHaveBeenCalledWith(expect.stringContaining("gsc_sites"), ["org-1"]);
+    const selectCall = mockQuery.mock.calls.find((c) => String(c[0]).includes("seo_forecasts"));
+    expect(selectCall?.[1]).toEqual(["org-1", "https://shop.example.test/"]);
+  });
+
+  it("sans site actif, le repli reste « default » (aucune prevision inventee)", async () => {
+    const db = await import("@workspace/db");
+    (db.pool as unknown as { query: unknown }).query = vi.fn(async () => ({ rows: [] }));
+    mockQuery.mockResolvedValue({ rows: [] });
+    const out = await getForecastData({ orgId: "org-1" });
+    expect(out.available).toBe(false);
+    const selectCall = mockQuery.mock.calls.find((c) => String(c[0]).includes("seo_forecasts"));
+    expect(selectCall?.[1]).toEqual(["org-1", "default"]);
+  });
+});

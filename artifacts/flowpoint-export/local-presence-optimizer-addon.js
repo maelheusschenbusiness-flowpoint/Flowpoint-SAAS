@@ -3,6 +3,14 @@
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
   })[char]);
   const t = value => typeof window.fpT === "function" ? window.fpT(value) : value;
+  const failText = (error, fallback) => {
+    const status = Number(error?.status) || 0;
+    if (status === 402) return t("Cet add-on n’est pas actif pour votre organisation.");
+    if (status === 403) return t("Vous n’avez pas accès à ces données.");
+    if (status === 401) return t("Session expirée. Reconnectez-vous.");
+    if (status >= 500 || !error?.message) return t(fallback);
+    return String(error.message);
+  };
 
   window.FP_ADDON_RENDERERS = window.FP_ADDON_RENDERERS || {};
   window.FP_ADDON_RENDERERS.localPresenceOptimizer = async function renderLocalPresenceOptimizer(root, force = false) {
@@ -31,11 +39,12 @@
           if (saved) { saved.setAttribute("role", "status"); saved.textContent = t("Critères de présence enregistrés."); }
           window.showToast?.("success", t("Critères de présence enregistrés."));
         } catch (error) {
-          if (message) { message.setAttribute("role", "alert"); message.textContent = String(error?.message || t("Enregistrement impossible.")); }
+          if (message) { message.setAttribute("role", "alert"); message.textContent = failText(error, "Enregistrement impossible."); }
         }
       });
       root.addEventListener("click", event => {
         if (event.target.closest("[data-lpo-refresh]")) window.FP_ADDON_RENDERERS.localPresenceOptimizer(root, true);
+        if (event.target.closest("[data-lpo-sync]") && window.navigate) window.navigate("local-seo");
       });
     }
     const state = root.querySelector("[data-lpo-state]");
@@ -51,7 +60,7 @@
         `<option value="${esc(location.id)}" ${location.id === (settings.locationId || data.profile?.id) ? "selected" : ""}>${esc(location.name)}</option>`).join("");
       const syncedAt = data.profile?.lastSyncAt ? esc(new Date(data.profile.lastSyncAt).toLocaleString()) : t("Aucune synchronisation");
       state.innerHTML = `<div><button type="button" class="fp-btn fp-btn-secondary fp-btn-sm" data-lpo-refresh>${t("Actualiser")}</button></div>
-        ${!data.connected ? `<p role="status">${t("Aucune fiche GBP synchronisée. Connectez Google Business Profile puis synchronisez vos fiches.")}</p>` : `
+        ${!data.connected ? `<p role="status">${t("Aucune fiche GBP synchronisée. Connectez Google Business Profile puis synchronisez vos fiches.")}</p><button type="button" class="fp-btn fp-btn-primary fp-btn-sm" data-lpo-sync>${t("Ouvrir Local SEO")}</button>` : `
         <p><strong>${Number(data.analysis?.score ?? 0)}%</strong> — ${completed} / ${total} ${t("critères renseignés")}</p>
         <form data-lpo-settings aria-label="${esc(t("Critères de présence"))}">
           <label>${t("Établissement")}
@@ -68,8 +77,8 @@
         <small>${t("Dernière synchronisation :")} ${syncedAt}</small>`;
     } catch (error) {
       state.setAttribute("role", "alert");
-      state.innerHTML = `<p>${esc(String(error?.message || t("Impossible de charger l’analyse des fiches GBP.")))}</p>
-        <button class="fp-btn fp-btn-ghost" type="button" data-lpo-refresh>${t("Réessayer")}</button>`;
+      state.innerHTML = `<p>${esc(failText(error, "Impossible de charger l’analyse des fiches GBP."))}</p>
+        ${Number(error?.status) === 402 ? "" : `<button class="fp-btn fp-btn-ghost" type="button" data-lpo-refresh>${t("Réessayer")}</button>`}`;
     }
   };
 })();

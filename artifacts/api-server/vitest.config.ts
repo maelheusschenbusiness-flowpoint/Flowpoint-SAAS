@@ -101,6 +101,7 @@ export default defineConfig({
       "src/services/market-report-i18n.test.ts",
       // Affichage « Inclus ✓ » du droit acquis keywordDomination (annonce serveur + deux copies de dashboard.js)
       "src/tests/addon-grandfathered-included-ui.test.ts",
+      "src/tests/seo-data-panels.test.ts",
       // Lot 1 add-ons : garde prix LIVE (add-on invisible et non achetable sans variable de prix)
       "src/lib/addon-price-gate.test.ts",
       // Separation stricte des prix Stripe TEST / LIVE : chaque add-on facture et chaque plan
@@ -202,6 +203,8 @@ export default defineConfig({
       "src/services/gsc-search-analytics-pagination.test.ts",
       // AI Forecasting — stored forecast summary (growth sign, stale rows; PR #496)
       "src/services/forecasting-service.test.ts", "src/routes/forecast.test.ts", "src/tests/forecast-addon-panel.test.ts",
+      // Lot V1 : panneaux IA & analytics (droits add-on, site actif, etats honnetes)
+      "src/tests/ai-analytics-panels-v1.test.ts",
       "src/services/ga4-property-discovery.test.ts",
       "src/routes/chat-notifications.test.ts",
       "src/routes/team-chat-reliability.test.ts",
@@ -302,6 +305,9 @@ export default defineConfig({
       "src/services/stripe-factory-securite.test.ts",
       "src/lib/addon-masquage-temporaire.test.ts",
       "src/routes/integrations-connections-guard.test.ts",
+      // Lot V3 : webhooks avances (garde + SSRF), roles systeme, honnetete des panneaux (deux dashboard.js).
+      "src/routes/v3-webhooks-guard.test.ts",
+      "src/services/permissions-roles-system.test.ts",
       // automation_integrations.provider NOT NULL sans defaut : INSERT explicite + DEFAULT additif
       "src/services/integrations-provider-db.test.ts",
       "src/tests/auth-login-verify-stripe-mode.test.ts",
@@ -314,6 +320,8 @@ export default defineConfig({
       "src/services/forecasting-generate-sql.test.ts",
       // Groupe D : CRM Hub, Global Monitoring, SLA Monitoring.
       "src/tests/crm-hub-ui.test.ts",
+      // Lot V4 : garde d'acces des panneaux d'add-ons, cache d'ecriture, etats honnetes (deux copies de dashboard.js).
+      "src/tests/v4-addon-panels-ui.test.ts",
       "src/services/sla-compliance.test.ts",
       "src/services/global-monitoring.test.ts",
       "src/services/global-monitoring-postgres.test.ts",
