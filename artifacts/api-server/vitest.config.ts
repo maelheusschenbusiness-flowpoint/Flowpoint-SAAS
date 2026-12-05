@@ -92,6 +92,7 @@ export default defineConfig({
       "src/services/dataforseo-backlinks.test.ts",
       "src/services/backlink-intel.test.ts",
       "src/services/keyword-engine-sync.test.ts",
+      "src/services/market-report-i18n.test.ts",
       // Affichage « Inclus ✓ » du droit acquis keywordDomination (annonce serveur + deux copies de dashboard.js)
       "src/tests/addon-grandfathered-included-ui.test.ts",
       // Lot 1 add-ons : garde prix LIVE (add-on invisible et non achetable sans variable de prix)

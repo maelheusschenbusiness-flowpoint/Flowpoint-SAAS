@@ -29,6 +29,22 @@ import { logger } from "../lib/logger.js";
 
 const router = Router();
 const backlinkRequestUntil = new Map<string, number>();
+// Cache memoire des derniers resultats REELS (6 h) : le chargement initial du dashboard relit ce cache
+// sans appel fournisseur ni cooldown. Le cooldown 30 s ne concerne que l'actualisation explicite (?refresh=1).
+const BACKLINK_CACHE_TTL_MS = 6 * 3600_000;
+const backlinkCache = new Map<string, { at: number; data: Record<string, unknown> }>();
+const backlinkCacheKey = (orgId: string, domain: string) => `${orgId}:${domain.trim().toLowerCase()}`;
+const backlinkCachedRead = (req: import("express").Request, res: import("express").Response, next: import("express").NextFunction) => {
+  if (String(req.query["refresh"] ?? "") === "1") { next(); return; }
+  const orgId = String((req as unknown as Record<string, unknown>)["orgId"] ?? "default");
+  const domain = typeof req.query["domain"] === "string" ? req.query["domain"] : "";
+  const hit = domain ? backlinkCache.get(backlinkCacheKey(orgId, domain)) : undefined;
+  if (hit && Date.now() - hit.at < BACKLINK_CACHE_TTL_MS) {
+    res.json({ domain: domain.trim(), ...hit.data, cached: true, fetched_at: new Date(hit.at).toISOString() });
+    return;
+  }
+  next();
+};
 const backlinkCooldown = (kind: string) => (req: import("express").Request, res: import("express").Response, next: import("express").NextFunction) => {
   const orgId = String((req as unknown as Record<string, unknown>)["orgId"] ?? "default");
   const now = Date.now();
@@ -263,7 +279,7 @@ router.get("/seo/competitors", withQuota(async (req, res) => {
 
 const backlinkAddonGate = requireAddon("backlinkIntelligence", "Backlink Intelligence");
 
-router.get("/seo/backlinks", backlinkAddonGate, backlinkCooldown("summary"), withQuota(async (req, res) => {
+router.get("/seo/backlinks", backlinkAddonGate, backlinkCachedRead, backlinkCooldown("summary"), withQuota(async (req, res) => {
       const orgId = (req as unknown as Record<string, unknown>)["orgId"] as string ?? "default";
       const { domain } = req.query as Record<string, string | undefined>;
       if (!domain || !domain.trim() || domain.length > 253) {
@@ -279,6 +295,7 @@ router.get("/seo/backlinks", backlinkAddonGate, backlinkCooldown("summary"), wit
           return;
         }
         const data = await getBacklinks(target, orgId);
+        if (data.available) backlinkCache.set(backlinkCacheKey(orgId, target), { at: Date.now(), data: data as unknown as Record<string, unknown> });
         res.json({ domain: target, ...data });
       } catch {
         res.status(503).json({ domain: target, available: false, code: "BACKLINK_DATA_UNAVAILABLE", reason: "provider_error" });
@@ -461,38 +478,14 @@ router.get("/local-seo/status", async (req, res) => {
 });
 
 // ── GET /local-seo/citations ──────────────────────────────────────────────────
-// Returns citation health data — structured from DataForSEO backlinks or fallback
+// Les backlinks DataForSEO ne sont pas des citations locales et ne prouvent pas la
+// coherence NAP : sans fournisseur de citations, etat explicite « indisponible », aucune valeur inventee.
 router.get("/local-seo/citations", async (req, res) => {
   const domain = req.query.domain as string | undefined;
-  const orgId  = (req as unknown as Record<string, unknown>)["orgId"] as string ?? "default";
-  try {
-    if (domain && await isDataForSEOConfigured(orgId)) {
-      const allowed = await checkAndIncrementQuota(orgId, "citations", 1).catch(() => false);
-      if (allowed) {
-        const bl = await getBacklinks(domain, orgId);
-        res.json({
-          domain,
-          totalCitations: bl?.total ?? 0,
-          activeCitations: bl?.dofollow ?? 0,
-          napConsistency: 85,
-          citations: (bl?.items ?? []).slice(0, 20).map((item: Record<string, unknown>) => ({
-            source: item["domain_from"] ?? "unknown",
-            status: "active",
-            hasPhone: true,
-            hasAddress: true,
-            hasWebsite: true,
-          })),
-        });
-        return;
-      }
-    }
-    res.json({
-      domain: domain ?? "",
-      totalCitations: 0, activeCitations: 0, napConsistency: 0, citations: [],
-    });
-  } catch {
-    res.json({ domain: domain ?? "", totalCitations: 0, activeCitations: 0, napConsistency: 0, citations: [] });
-  }
+  res.json({
+    domain: domain ?? "", available: false, reason: "citation_provider_required",
+    totalCitations: null, activeCitations: null, napConsistency: null, citations: [],
+  });
 });
 
 // ── POST /local-seo/rankings ──────────────────────────────────────────────────
