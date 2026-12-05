@@ -14,6 +14,7 @@
   const number = value => Number.isFinite(Number(value)) ? Number(value).toLocaleString() : "—";
   const loadMessage = status => status === 402 ? "Cet add-on n’est pas actif pour votre organisation."
     : status === 403 ? "Vous n’avez pas accès à ces données."
+    : status === 409 ? "Synchronisez les fiches Google avant de charger leurs performances."
     : status === 502 ? "Les performances Google Business Profile sont temporairement indisponibles. Réessayez."
     : "Impossible de charger les performances Google Business Profile.";
 
@@ -51,11 +52,13 @@
           if (saved) { saved.setAttribute("role", "status"); saved.textContent = t("Objectifs GBP enregistrés."); }
           window.showToast?.("success", t("Objectifs GBP enregistrés."));
         } catch (error) {
-          if (message) { message.setAttribute("role", "alert"); message.textContent = String(error?.message || t("Impossible d’enregistrer ces paramètres.")); }
+          if (message) { message.setAttribute("role", "alert"); message.textContent = Number(error?.status) >= 500 || !error?.message ? t("Impossible d’enregistrer ces paramètres.") : String(error.message); }
         }
       });
       root.addEventListener("click", event => {
         if (event.target.closest("[data-gpl-refresh]")) window.FP_ADDON_RENDERERS.gbpPerformanceLeads(root, true);
+        if (event.target.closest("[data-gpl-connect]") && window.navigate) window.navigate("integrations");
+        if (event.target.closest("[data-gpl-sync]") && window.navigate) window.navigate("local-seo");
       });
     }
     const state = root.querySelector("[data-gpl-state]");
@@ -84,6 +87,8 @@
       }).join("") : "";
       state.innerHTML = `<div><button type="button" class="fp-btn fp-btn-secondary fp-btn-sm" data-gpl-refresh>${t("Actualiser")}</button></div>
         ${notice ? `<p role="status">${esc(notice)}</p>` : ""}
+        ${data.connectionRequired ? `<button type="button" class="fp-btn fp-btn-primary fp-btn-sm" data-gpl-connect>${t("Connecter Google Business Profile")}</button>`
+          : !data.configured ? `<button type="button" class="fp-btn fp-btn-primary fp-btn-sm" data-gpl-sync>${t("Ouvrir Local SEO")}</button>` : ""}
         ${data.configured ? `<div class="fp-grid fp-grid-2" role="list" aria-label="${esc(t("Performances GBP mesurées"))}">${kpis}</div>` : ""}
         <form data-gpl-settings class="fp-grid fp-grid-2" aria-label="${esc(t("Objectifs GBP"))}">
           <label>${t("Fiche")}
@@ -105,7 +110,7 @@
     } catch (error) {
       state.setAttribute("role", "alert");
       state.innerHTML = `<p>${esc(t(loadMessage(Number(error?.status) || 0)))}</p>
-        <button class="fp-btn fp-btn-ghost" type="button" data-gpl-refresh>${t("Réessayer")}</button>`;
+        ${Number(error?.status) === 402 ? "" : `<button class="fp-btn fp-btn-ghost" type="button" data-gpl-refresh>${t("Réessayer")}</button>`}`;
     }
   };
 })();

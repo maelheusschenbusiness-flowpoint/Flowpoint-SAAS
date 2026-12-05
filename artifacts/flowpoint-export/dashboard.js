@@ -952,12 +952,23 @@ async function apiAction(method, path, body, options = {}) {
   let lastErr;
   for (let attempt = 0; attempt <= retries; attempt++) {
     try {
-      const result = await apiFetch(path, { method, body: body ? JSON.stringify(body) : undefined });
+      const result = await apiFetch(path, { method, body: body ? JSON.stringify(body) : undefined, force: options.force === true });
+      if (!_idempotent) {
+        // Une ecriture reussie invalide les lectures en cache de la ressource (ex. PUT /api/x/settings -> GET /api/x),
+        // sinon le panneau se re-affiche avec les anciennes valeurs pendant 30 s.
+        try {
+          const _base = String(path).split('?')[0];
+          _fpDeleteApiCachePath(_base);
+          _fpDeleteApiCachePath(_base.replace(/\/[^/]+$/, ''));
+        } catch (_) {}
+      }
       const ms = Math.round(performance.now() - _t0);
       if(window.__DEV__) console.log('[FP_ACTION] method=' + method + ' route=' + path + ' status=ok ms=' + ms + ' attempt=' + attempt);
       return result;
     } catch (e) {
       lastErr = e;
+      // Une reponse 4xx (402 add-on inactif, 403, 404...) est definitive : la rejouer ne fait que retarder l'etat d'erreur.
+      if (e && e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429) break;
       if (attempt < retries) {
         const delay = Math.min(1000 * Math.pow(2, attempt), 5000);
         await new Promise(r => setTimeout(r, delay));
@@ -16039,6 +16050,35 @@ function render() {
   _renderTimer = setTimeout(() => { _renderTimer = null; _doRender(); }, 30);
 }
 let _fpLastRenderedKey = null;
+
+// Garde d'acces des panneaux d'add-ons : un panneau ouvert directement (URL, favori) sans add-on actif affiche un
+// etat verrouille clair au lieu d'appeler l'API (402) et d'afficher un message technique.
+window.fpAddonGate = function(root, key) {
+  const me = (typeof STATE !== 'undefined' && STATE.me) || null;
+  if (!me || !me.addons || me.addons[key]) return true;
+  const def = (typeof STATE !== 'undefined' && STATE.billingCatalog && STATE.billingCatalog.addonsByKey && STATE.billingCatalog.addonsByKey[key]) || null;
+  const plan = String(me.plan || '').toLowerCase();
+  const blocked = !!(def && Array.isArray(def.allowedPlans) && plan && !def.allowedPlans.includes(plan));
+  const name = (def && def.name) || key;
+  const eur = def && Number.isFinite(Number(def.priceMinor)) ? (function(v){ return (v % 1 === 0 ? String(v) : v.toFixed(2).replace('.', ',')) + ' €/mois'; })(Number(def.priceMinor) / 100) : '';
+  const _catLoaded = !!(typeof STATE !== 'undefined' && STATE.billingCatalog);
+  const msg = (!def && _catLoaded)
+    ? fpT("Cet add-on n'est pas encore ouvert à la vente pour votre organisation.")
+    : blocked
+      ? fpT('Cet add-on n’est pas disponible avec votre forfait actuel.')
+      : fpT("Cet add-on n’est pas activé pour votre organisation.");
+  root.innerHTML = '<section class="fp-card" role="status" aria-live="polite">'
+    + '<h2 class="fp-card-title">🔒 ' + escHtml(fpT(name)) + '</h2>'
+    + '<p>' + escHtml(msg) + (eur && !blocked ? ' ' + escHtml(eur) + '.' : '') + '</p>'
+    + ((def || !_catLoaded) && !blocked ? '<button type="button" class="fp-btn fp-btn-primary" style="margin:8px 8px 0 0" data-fp-addon-lock-cta>' + escHtml(fpT('Voir les add-ons')) + '</button>' : '')
+    + '<button type="button" class="fp-btn fp-btn-ghost" style="margin-top:8px" data-fp-addon-lock-back>' + escHtml(fpT("← Retour à l'accueil")) + '</button>'
+    + '</section>';
+  const cta = root.querySelector('[data-fp-addon-lock-cta]');
+  if (cta) cta.addEventListener('click', function() { navigate('billing', 'addons'); });
+  const back = root.querySelector('[data-fp-addon-lock-back]');
+  if (back) back.addEventListener('click', function() { navigate('overview'); });
+  return false;
+};
 // Routes dont le contenu est une racine vide remplie par window.FP_ADDON_RENDERERS (add-ons du lot 1).
 const FP_SELF_RENDERED_ADDON_ROUTES = new Set([
   // [lot1:organicCampaignTracker]
@@ -16248,7 +16288,7 @@ function _doRender() {
       setTimeout(() => {
         const root = document.getElementById('fp-addon-organic-campaign-tracker');
         const renderAddon = window.FP_ADDON_RENDERERS?.organicCampaignTracker;
-        if (root && renderAddon) renderAddon(root);
+        if (root && renderAddon && window.fpAddonGate(root, 'organicCampaignTracker')) renderAddon(root);
       }, 0);
       break;
 
@@ -16258,7 +16298,7 @@ function _doRender() {
       setTimeout(() => {
         const root = document.getElementById('fp-addon-technical-seo-fix-verification');
         const renderAddon = window.FP_ADDON_RENDERERS?.technicalSeoFixVerification;
-        if (root && renderAddon) renderAddon(root);
+        if (root && renderAddon && window.fpAddonGate(root, 'technicalSeoFixVerification')) renderAddon(root);
       }, 0);
       break;
 
@@ -16268,7 +16308,7 @@ function _doRender() {
       setTimeout(() => {
         const root = document.getElementById('fp-addon-seo-change-impact');
         const renderAddon = window.FP_ADDON_RENDERERS?.seoChangeImpact;
-        if (root && renderAddon) renderAddon(root);
+        if (root && renderAddon && window.fpAddonGate(root, 'seoChangeImpact')) renderAddon(root);
       }, 0);
       break;
 
@@ -16278,7 +16318,7 @@ function _doRender() {
       setTimeout(() => {
         const root = document.getElementById('fp-addon-conversion-opportunity-engine');
         const renderAddon = window.FP_ADDON_RENDERERS?.conversionOpportunityEngine;
-        if (root && renderAddon) renderAddon(root);
+        if (root && renderAddon && window.fpAddonGate(root, 'conversionOpportunityEngine')) renderAddon(root);
       }, 0);
       break;
 
@@ -16288,7 +16328,7 @@ function _doRender() {
       setTimeout(() => {
         const root = document.getElementById('fp-addon-agency-portfolio-priorities');
         const renderAddon = window.FP_ADDON_RENDERERS?.agencyPortfolioPriorities;
-        if (root && renderAddon) renderAddon(root);
+        if (root && renderAddon && window.fpAddonGate(root, 'agencyPortfolioPriorities')) renderAddon(root);
       }, 0);
       break;
 
@@ -16298,7 +16338,7 @@ function _doRender() {
       setTimeout(() => {
         const root = document.getElementById('fp-addon-local-landing-opportunities');
         const renderAddon = window.FP_ADDON_RENDERERS?.localLandingOpportunities;
-        if (root && renderAddon) renderAddon(root);
+        if (root && renderAddon && window.fpAddonGate(root, 'localLandingOpportunities')) renderAddon(root);
       }, 0);
       break;
 
@@ -16308,7 +16348,7 @@ function _doRender() {
       setTimeout(() => {
         const root = document.getElementById('fp-addon-local-presence-optimizer');
         const renderAddon = window.FP_ADDON_RENDERERS?.localPresenceOptimizer;
-        if (root && renderAddon) renderAddon(root);
+        if (root && renderAddon && window.fpAddonGate(root, 'localPresenceOptimizer')) renderAddon(root);
       }, 0);
       break;
 
@@ -16318,7 +16358,7 @@ function _doRender() {
       setTimeout(() => {
         const root = document.getElementById('fp-addon-gbp-performance-leads');
         const renderAddon = window.FP_ADDON_RENDERERS?.gbpPerformanceLeads;
-        if (root && renderAddon) renderAddon(root);
+        if (root && renderAddon && window.fpAddonGate(root, 'gbpPerformanceLeads')) renderAddon(root);
       }, 0);
       break;
 
@@ -20240,6 +20280,21 @@ function bindGlobalEvents() {
     "Comparaisons SEO mesurées": "Measured SEO comparisons",
     "Score SEO": "SEO score",
     "Problèmes critiques mesurés": "Measured critical issues",
+    "Aucun audit plus récent pour cette URL": "No more recent audit for this URL",
+    "Cet add-on n'est pas encore ouvert à la vente pour votre organisation.": "This add-on is not yet available for sale for your organization.",
+    "Cet add-on n’est pas disponible avec votre forfait actuel.": "This add-on is not available with your current plan.",
+    "Cet add-on n’est pas activé pour votre organisation.": "This add-on is not enabled for your organization.",
+    "Voir les add-ons": "View add-ons",
+    "Problèmes signalés par l’audit": "Issues flagged by the audit",
+    "problèmes signalés": "issues flagged",
+    "Session expirée. Reconnectez-vous.": "Session expired. Please sign in again.",
+    "Google Analytics 4 n’est pas connecté : aucune donnée de conversion à analyser.": "Google Analytics 4 is not connected: no conversion data to analyze.",
+    "Connecter Google Analytics 4": "Connect Google Analytics 4",
+    "Google Analytics 4 est connecté, mais aucune page n’a été renvoyée sur les 28 derniers jours.": "Google Analytics 4 is connected, but no page was returned for the last 28 days.",
+    "Google Search Console n’est pas connecté : aucune mesure à comparer à vos objectifs.": "Google Search Console is not connected: no measurements to compare with your goals.",
+    "Google Search Console est connecté, mais aucune donnée n’a été synchronisée sur les 28 derniers jours.": "Google Search Console is connected, but no data was synced for the last 28 days.",
+    "Ouvrir Local SEO": "Open Local SEO",
+    "Synchronisez les fiches Google avant de charger leurs performances.": "Sync your Google profiles before loading their performance.",
     "Score de vitesse": "Speed score",
     "Deux audits terminés sont nécessaires pour afficher un impact mesuré.": "Two completed audits are needed to show measured impact.",
     "Paramètres enregistrés.": "Settings saved.",

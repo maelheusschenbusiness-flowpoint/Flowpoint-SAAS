@@ -3,6 +3,14 @@
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
   })[char]);
   const t = value => typeof window.fpT === "function" ? window.fpT(value) : value;
+  const failText = (error, fallback) => {
+    const status = Number(error?.status) || 0;
+    if (status === 402) return t("Cet add-on n’est pas actif pour votre organisation.");
+    if (status === 403) return t("Vous n’avez pas accès à ces données.");
+    if (status === 401) return t("Session expirée. Reconnectez-vous.");
+    if (status >= 500 || !error?.message) return t(fallback);
+    return String(error.message);
+  };
   const split = value => String(value || "").split(",").map(term => term.trim()).filter(Boolean);
 
   window.FP_ADDON_RENDERERS = window.FP_ADDON_RENDERERS || {};
@@ -33,7 +41,7 @@
           if (saved) { saved.setAttribute("role", "status"); saved.textContent = t("Critères locaux enregistrés."); }
           window.showToast?.("success", t("Critères locaux enregistrés."));
         } catch (error) {
-          if (message) { message.setAttribute("role", "alert"); message.textContent = String(error?.message || t("Enregistrement impossible.")); }
+          if (message) { message.setAttribute("role", "alert"); message.textContent = failText(error, "Enregistrement impossible."); }
         }
       });
       root.addEventListener("click", event => {
@@ -76,8 +84,8 @@
       </div>`;
     } catch (error) {
       state.setAttribute("role", "alert");
-      state.innerHTML = `<p>${esc(String(error?.message || t("Impossible de charger les requêtes Search Console.")))}</p>
-        <button class="fp-btn fp-btn-ghost" type="button" data-llo-retry>${t("Réessayer")}</button>`;
+      state.innerHTML = `<p>${esc(failText(error, "Impossible de charger les requêtes Search Console."))}</p>
+        ${Number(error?.status) === 402 ? "" : `<button class="fp-btn fp-btn-ghost" type="button" data-llo-retry>${t("Réessayer")}</button>`}`;
     }
   };
 })();

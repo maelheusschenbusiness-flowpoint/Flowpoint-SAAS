@@ -29,9 +29,9 @@ export function rankAgencyPortfolioPriorities(sites: PortfolioSiteSnapshot[]): P
 
     const scoreChange = site.previousScore === null ? null : site.currentScore - site.previousScore;
     const reasons: string[] = [];
-    if (site.criticalIssues > 0) reasons.push(`${site.criticalIssues} technical issues flagged by the latest audit`);
-    if (scoreChange !== null && scoreChange <= -5) reasons.push(`SEO score fell by ${Math.abs(scoreChange)} points`);
-    if (site.currentScore <= 60) reasons.push(`current SEO score is ${site.currentScore}/100`);
+    if (site.criticalIssues > 0) reasons.push(`${site.criticalIssues} problème${site.criticalIssues > 1 ? "s" : ""} signalé${site.criticalIssues > 1 ? "s" : ""} par le dernier audit`);
+    if (scoreChange !== null && scoreChange <= -5) reasons.push(`Le score SEO a baissé de ${Math.abs(scoreChange)} points`);
+    if (site.currentScore <= 60) reasons.push(`Le score SEO actuel est de ${site.currentScore}/100`);
 
     const priority: PortfolioPriority["priority"] =
       site.criticalIssues > 0 || (scoreChange !== null && scoreChange <= -10)

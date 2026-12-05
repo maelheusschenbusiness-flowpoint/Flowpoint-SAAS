@@ -2,9 +2,10 @@ import express from "express";
 import request from "supertest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { calls, getPages } = vi.hoisted(() => ({
+const { calls, getPages, getStatus } = vi.hoisted(() => ({
   calls: [] as Array<{ orgId: string; sql: string; values: unknown[] }>,
   getPages: vi.fn(),
+  getStatus: vi.fn(),
 }));
 
 vi.mock("../middlewares/planGate.js", () => ({
@@ -13,7 +14,7 @@ vi.mock("../middlewares/planGate.js", () => ({
 vi.mock("../middlewares/requireRole.js", () => ({
   canWrite: (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
-vi.mock("../services/ga4-service.js", () => ({ getGA4ConversionPages: getPages }));
+vi.mock("../services/ga4-service.js", () => ({ getGA4ConversionPages: getPages, getGA4ConnectionStatus: getStatus }));
 
 import router from "./conversion-opportunity-engine.js";
 
@@ -47,6 +48,20 @@ describe("Conversion Opportunity Engine routes", () => {
     expect(response.status).toBe(200);
     expect(response.body.opportunities[0].landingPage).toBe("/contact");
     expect(calls[0]).toMatchObject({ orgId: "org-a", values: ["org-a"] });
+  });
+
+  it("distingue GA4 non connecté et connecté sans donnée d'une simple liste vide", async () => {
+    getPages.mockResolvedValue({ rows: [] });
+    getStatus.mockResolvedValue({ connected: false, discovering: false });
+    const off = await request(appFor("org-a")).get("/conversion-opportunity-engine");
+    expect(off.body).toMatchObject({ state: "ga4_not_connected", ga4Connected: false, opportunities: [] });
+    getStatus.mockResolvedValue({ connected: true, discovering: false });
+    const empty = await request(appFor("org-a")).get("/conversion-opportunity-engine");
+    expect(empty.body).toMatchObject({ state: "no_data", ga4Connected: true });
+    const ready = (getPages.mockResolvedValue({ rows: [
+      { dimensionValues: [{ value: "/contact" }], metricValues: [{ value: "200" }, {}, { value: "2" }, { value: "0" }] },
+    ] }), await request(appFor("org-a")).get("/conversion-opportunity-engine"));
+    expect(ready.body.state).toBe("ready");
   });
 
   it("persists bounded settings under the authenticated organization", async () => {
