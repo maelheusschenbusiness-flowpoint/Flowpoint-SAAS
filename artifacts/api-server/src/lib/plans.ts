@@ -651,7 +651,7 @@ export const PLAN_INCLUDED_ADDONS: Record<string, ReadonlySet<string>> = {
     // BETA + included: status=beta, commercial mode=included. Renders as "🧪 Bêta — Inclus".
     "backlinkIntelligence",
     // Granular RBAC (custom roles, workspace permissions, SSO compat). Live price ID.
-    // Included-only (non vendable, comme advancedWebhooks) ; pas de garde backend dediee.
+    // Included-only (non vendable, comme advancedWebhooks) ; garde serveur requireAddon sur les routes de roles personnalises (routes/permissions.ts).
     "enterprisePermissions",
   ]),
   ultra: new Set<string>([
