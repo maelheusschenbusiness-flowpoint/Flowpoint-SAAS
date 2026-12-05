@@ -6791,10 +6791,15 @@ function renderMonitors() {
     ? Math.round(_upMonsLat.reduce((s, m) => s + m.latency, 0) / _upMonsLat.length)
     : 0;
   // avgUptime uses m.uptime (real DB rolling-30d value), not seededRand-based computeRealUptime.
-  const avgUptime = (
-    monitors.reduce((s, m) => s + (m.uptime != null ? parseFloat(String(m.uptime)) : 100), 0) /
-    Math.max(1, monitors.length)
-  ).toFixed(1);
+  // Seuls les monitors déjà vérifiés (lastCheck) et dotés d'une disponibilité mesurée comptent :
+  // une valeur absente n'est pas « 100 % », et sans aucune mesure la moyenne est inconnue.
+  const _measuredUptimes = monitors
+    .filter(m => m.lastCheck != null && m.uptime != null && Number.isFinite(parseFloat(String(m.uptime))))
+    .map(m => parseFloat(String(m.uptime)));
+  const avgUptime = _measuredUptimes.length
+    ? (_measuredUptimes.reduce((s, v) => s + v, 0) / _measuredUptimes.length).toFixed(1)
+    : null;
+  const avgUptimeTxt = avgUptime == null ? '—' : avgUptime + '%';
 
   const _tlNow = new Date();
   const _tlFmt = (d) => d.toLocaleTimeString(getLocale(), {hour:'2-digit', minute:'2-digit'});
@@ -6807,10 +6812,11 @@ function renderMonitors() {
        : `${fpT('Check OK · Latence :')} ${m.latency == null ? '—' : m.latency + 'ms'}`,
   }));
   const _monAiMsg = (() => {
-    if (nDown > 0) return `🚨 <strong>${nDown} ${fpT('monitor(s) DOWN')}</strong> ${fpT('en ce moment — intervention immédiate requise. Latence moyenne :')} ${avgLatency}ms. ${fpT('Uptime global :')} ${avgUptime}%.`;
+    if (nDown > 0) return `🚨 <strong>${nDown} ${fpT('monitor(s) DOWN')}</strong> ${fpT('en ce moment — intervention immédiate requise. Latence moyenne :')} ${avgLatency}ms. ${fpT('Uptime global :')} ${avgUptimeTxt}.`;
     if (nWarn > 0) return `⚠️ <strong>${nWarn} ${fpT('alerte(s) actives')}</strong>. ${fpT('Latence moyenne :')} ${avgLatency}ms. ${fpT('Vérifiez les performances avant que les incidents n\u2019impactent vos utilisateurs.')}`;
     if (monitors.length === 0) return `${fpT('Aucun monitor configuré.')} <a class="fp-link-btn" onclick="openFloatPanel('Nouveau monitor',renderNewMonitorPanel());setupNewMonitorPanel()">${fpT('Créer votre premier monitor →')}</a> ${fpT('pour surveiller la disponibilité 24/7 et être alerté instantanément.')}`;
-    return `✅ ${fpT('Tous les monitors opérationnels. Uptime global :')} <strong>${avgUptime}%</strong>${fpT(', latence moyenne :')} <strong>${avgLatency}ms</strong>. ${fpT('Infrastructure stable.')}`;
+    if (avgUptime == null) return fpT('Aucune vérification enregistrée pour le moment : disponibilité et latence apparaîtront après les premiers contrôles.');
+    return `✅ ${fpT('Tous les monitors opérationnels. Uptime global :')} <strong>${avgUptimeTxt}</strong>${fpT(', latence moyenne :')} <strong>${avgLatency}ms</strong>. ${fpT('Infrastructure stable.')}`;
   })();
   const deps = (STATE.monitors||[]).slice(0,6).map(m => ({
     name:    (m.name||m.url||'Monitor').replace(/^https?:\/\//,'').slice(0,24),
@@ -6845,7 +6851,7 @@ function renderMonitors() {
     ${aiBlock(
       nDown > 0
         ? `🚨 <strong>${nDown} ${fpT('site(s) DOWN')}</strong> ${fpT('actuellement. Impact estimé :')} <strong>~${nDown * 8}–${nDown * 15}€/min</strong>.${nWarn > 0 ? ' ' + nWarn + ' ' + fpT('site(s) en dégradation.') : ''} ${fpT('Latence moy. :')} <strong>${avgLatency}ms</strong>.`
-        : `${fpT('Tous les sites opérationnels. Uptime moy. :')} <strong>${avgUptime}%</strong> ${fpT('· Latence moy. :')} <strong>${avgLatency}ms</strong>.${nWarn > 0 ? ' <strong>' + nWarn + ' ' + fpT('alerte(s)') + '</strong> ' + fpT('latence à surveiller.') : ' ' + fpT('Performance nominale.')}`,
+        : `${fpT('Tous les sites opérationnels. Uptime moy. :')} <strong>${avgUptimeTxt}</strong> ${fpT('· Latence moy. :')} <strong>${avgLatency}ms</strong>.${nWarn > 0 ? ' <strong>' + nWarn + ' ' + fpT('alerte(s)') + '</strong> ' + fpT('latence à surveiller.') : ' ' + fpT('Performance nominale.')}`,
       nDown > 0
         ? [fpT('Diagnostiquer les pannes'), fpT('Notifier les clients'), fpT('Créer un incident')]
         : [fpT('Rapport uptime complet'), fpT('Optimiser la latence'), fpT('Configurer SLA')]
@@ -6857,7 +6863,7 @@ function renderMonitors() {
           { l: 'En ligne',       v: `${nUp}/${monitors.length}`, c: '#22c55e',                                        sub: nWarn + ' en alerte' },
           { l: 'DOWN',           v: String(nDown),                  c: nDown > 0 ? '#ef4444' : '#22c55e',             sub: nDown > 0 ? 'Action requise' : 'Tout OK' },
           { l: 'Latence moy.',   v: `${avgLatency}ms`,           c: avgLatency > 400 ? '#ef4444' : avgLatency > 200 ? '#f59e0b' : '#22c55e', sub: monitors.length > 0 ? 'latence moyenne actuelle' : '—' },
-          { l: 'Uptime global',  v: `${avgUptime}%`,             c: parseFloat(avgUptime) >= 99 ? '#22c55e' : '#f59e0b', sub: 'SLA 99.0% cible' },
+          { l: 'Uptime global',  v: avgUptimeTxt,             c: avgUptime == null ? '#94a3b8' : parseFloat(avgUptime) >= 99 ? '#22c55e' : '#f59e0b', sub: 'SLA 99.0% cible' },
           { l: 'Incidents/mois', v: String(monitors.filter(m => m.status === 'down').length + monitors.filter(m => m.status === 'warn').length || (monitors.length > 0 ? 0 : 0)), c: monitors.filter(m=>m.status==='down').length > 0 ? '#ef4444' : '#22c55e', sub: monitors.length > 0 ? 'ce mois' : '—' },
         ].map(s => `
           <div class="fp-card fp-card-sm">
@@ -16124,8 +16130,8 @@ function _doRender() {
     case 'overview':       html = renderOverview(); break;
     case 'missions':       html = renderMissions(); break;
     case 'audits':         html = renderAudits(); break;
-    case 'monitors':       html = renderMonitors(); break;
-    case 'reports':        html = renderReports(); break;
+    case 'monitors':       html = renderMonitors() + renderGlobalMonitoringPanel(); break;
+    case 'reports':        html = renderReports() + renderAgencyPacksPanel(); break;
     case 'local-seo':      html = renderLocalSEO(); break;
     case 'team':           html = renderTeam(); break;
     case 'billing':        html = renderBilling(); break;
@@ -19741,6 +19747,79 @@ function bindGlobalEvents() {
   };
   // ── FP_I18N_EN_EXTRA — auto-generated sweep of previously untranslated FR strings (task: 100% dashboard translation) ──
   var FP_I18N_EN_EXTRA = {
+    "Actualiser": "Refresh",
+    "Actualiser les packs": "Refresh packs",
+    "Au": "To",
+    "Aucun monitor Better Stack appartenant à cette organisation.": "No Better Stack monitors belong to this organization.",
+    "Aucun monitor en alerte": "No monitors in alert",
+    "Aucun pack chargé.": "No packs loaded.",
+    "Aucune cible SLA définie pour ce monitor.": "No SLA target is set for this monitor.",
+    "Aucune région de contrôle configurée dans Better Stack.": "No check regions are configured in Better Stack.",
+    "Aucune vérification enregistrée pour le moment : disponibilité et latence apparaîtront après les premiers contrôles.": "No check has been recorded yet: availability and latency will appear after the first checks.",
+    "Audit à inclure dans les rapports": "Audit to include in reports",
+    "Better Stack n’a pas renvoyé de mesures SLA exploitables pour cette période.": "Better Stack returned no usable SLA measurements for this period.",
+    "Better Stack n’est pas configuré pour ce serveur.": "Better Stack is not configured for this server.",
+    "Cette fonction nécessite l’add-on actif sur votre organisation.": "This feature requires the active add-on on your organization.",
+    "Chargement des monitors Better Stack…": "Loading Better Stack monitors…",
+    "Chargement…": "Loading…",
+    "Charger le rapport": "Load report",
+    "Charger les monitors…": "Loading monitors…",
+    "Charger les packs": "Load packs",
+    "Chargez les régions configurées pour ce workspace.": "Load the regions configured for this workspace.",
+    "Choisissez une période valide, du plus ancien au plus récent.": "Choose a valid time period, from oldest to newest.",
+    "Cible SLA non respectée : {availability} pour une cible de {target} (écart {margin} pt).": "SLA target missed: {availability} against a target of {target} (gap {margin} pt).",
+    "Cible SLA respectée : {availability} pour une cible de {target} (marge {margin} pt).": "SLA target met: {availability} against a target of {target} (margin {margin} pt).",
+    "Cible de disponibilité (%)": "Availability target (%)",
+    "Créer le pack complet (3 rapports)": "Create complete pack (3 reports)",
+    "Créer le rapport": "Create report",
+    "Disponibilité": "Availability",
+    "Disponibilité et incidents mesurés par Better Stack pour un monitor de cette organisation.": "Availability and incidents measured by Better Stack for a monitor in this organization.",
+    "Données insuffisantes pour évaluer la cible SLA sur cette période.": "Not enough data to assess the SLA target for this period.",
+    "Du": "From",
+    "Durée moyenne d’incident": "Average incident duration",
+    "Enregistrer la cible": "Save target",
+    "Export impossible pour le moment.": "Export is not possible right now.",
+    "Export impossible.": "Export failed.",
+    "Exporter en CSV": "Export as CSV",
+    "Fuseau horaire": "Time zone",
+    "Impossible de charger le rapport SLA Better Stack.": "Could not load the Better Stack SLA report.",
+    "Impossible de charger les packs. Vérifiez l’accès à l’add-on.": "Could not load packs. Check add-on access.",
+    "Impossible de charger les régions. Vérifiez Better Stack et l’accès à l’add-on.": "Could not load regions. Check Better Stack and access to the add-on.",
+    "Impossible de créer le rapport": "Unable to create report",
+    "Impossible de supprimer la cible.": "Could not delete the target.",
+    "Impossible d’enregistrer la cible.": "Could not save the target.",
+    "Incident le plus long": "Longest incident",
+    "Incidents": "Incidents",
+    "La cible doit être un pourcentage entre 90 et 99,999.": "The target must be a percentage between 90 and 99.999.",
+    "La conformité SLA est momentanément indisponible.": "SLA compliance is temporarily unavailable.",
+    "Lancez d’abord un audit pour générer les rapports.": "Run an audit first to generate the reports.",
+    "Le pack complet n’a pas pu être créé": "The full pack could not be created",
+    "Le quota de rapports est atteint : le pack complet nécessite trois rapports disponibles.": "The report quota is reached: the complete pack needs three available reports.",
+    "Le service de monitoring est momentanément indisponible. Réessayez dans quelques instants.": "The monitoring service is temporarily unavailable. Please try again shortly.",
+    "L’audit sélectionné doit être terminé.": "The selected audit must be completed.",
+    "Mesures Better Stack du {from} au {to}.": "Better Stack measurements from {from} to {to}.",
+    "Modèles réutilisables pour les rapports clients": "Reusable templates for client reports",
+    "Monitor Better Stack pour le rapport SLA": "Better Stack monitor for the SLA report",
+    "Monitor introuvable pour cette organisation.": "Monitor not found for this organization.",
+    "Nom du client pour le pack complet": "Client name for the complete pack",
+    "Pack créé : 3 rapports vérifiés pour {client}": "Pack created: 3 verified reports for {client}",
+    "Packs de rapports d’agence": "Agency reporting packs",
+    "Reprendre": "Resume",
+    "Régions de contrôle configurées dans Better Stack": "Check regions configured in Better Stack",
+    "SLA Better Stack": "Better Stack SLA",
+    "Saisissez le nom du client": "Enter client name",
+    "Score {score}": "Score {score}",
+    "Site": "Site",
+    "Supprimer la cible": "Delete target",
+    "Sélectionnez un audit": "Select an audit",
+    "Sélectionnez un monitor et une période pour charger les mesures.": "Select a monitor and time period to load measurements.",
+    "Temps d’indisponibilité": "Downtime",
+    "Votre rôle ne permet pas d’accéder à cette fonction.": "Your role does not allow access to this feature.",
+    "score indisponible": "score unavailable",
+    "{count} monitor(s)": "{count} monitor(s)",
+    "{count} monitor(s) en alerte": "{count} monitor(s) in alert",
+    "{count} statuts inconnus": "{count} unknown statuses",
+    "{regions} régions · {monitors} monitors": "{regions} regions · {monitors} monitors",
     "Cette intégration CRM n’est pas encore disponible.": "This CRM integration is not available yet.",
     "La liste des CRM disponibles est momentanément indisponible.": "The list of available CRMs is temporarily unavailable.",
     "Indisponible pour le moment": "Unavailable for now",
@@ -21861,6 +21940,92 @@ function bindGlobalEvents() {
   var FP_I18N = {
     en: FP_I18N_EN,
     es: {
+    "Actualiser les packs": "Actualizar los packs",
+    "Au": "Al",
+    "Aucun monitor Better Stack appartenant à cette organisation.": "Ningún monitor de Better Stack pertenece a esta organización.",
+    "Aucun monitor en alerte": "Ningún monitor en alerta",
+    "Aucun pack chargé.": "Ningún pack cargado.",
+    "Aucune cible SLA définie pour ce monitor.": "No hay ningún objetivo SLA definido para este monitor.",
+    "Aucune région de contrôle configurée dans Better Stack.": "No hay ninguna región de control configurada en Better Stack.",
+    "Aucune vérification enregistrée pour le moment : disponibilité et latence apparaîtront après les premiers contrôles.": "Todavía no se ha registrado ninguna verificación: la disponibilidad y la latencia aparecerán tras los primeros controles.",
+    "Audit à inclure dans les rapports": "Auditoría que se incluirá en los informes",
+    "Better Stack n’a pas renvoyé de mesures SLA exploitables pour cette période.": "Better Stack no devolvió mediciones SLA utilizables para este período.",
+    "Better Stack n’est pas configuré pour ce serveur.": "Better Stack no está configurado en este servidor.",
+    "Cette fonction nécessite l’add-on actif sur votre organisation.": "Esta función requiere el add-on activo en tu organización.",
+    "Chargement des monitors Better Stack…": "Cargando los monitores de Better Stack…",
+    "Charger le rapport": "Cargar el informe",
+    "Charger les monitors…": "Cargar los monitores…",
+    "Charger les packs": "Cargar los packs",
+    "Chargez les régions configurées pour ce workspace.": "Carga las regiones configuradas para este espacio de trabajo.",
+    "Choisissez une période valide, du plus ancien au plus récent.": "Elige un período válido, del más antiguo al más reciente.",
+    "Cible SLA non respectée : {availability} pour une cible de {target} (écart {margin} pt).": "Objetivo SLA incumplido: {availability} frente a un objetivo de {target} (diferencia {margin} pt).",
+    "Cible SLA respectée : {availability} pour une cible de {target} (marge {margin} pt).": "Objetivo SLA cumplido: {availability} frente a un objetivo de {target} (margen {margin} pt).",
+    "Cible de disponibilité (%)": "Objetivo de disponibilidad (%)",
+    "Consolider les sites et créer un portail": "Consolidar los sitios y crear un portal",
+    "Créer le pack complet (3 rapports)": "Crear el pack completo (3 informes)",
+    "Créer le rapport": "Crear el informe",
+    "Disponibilité": "Disponibilidad",
+    "Disponibilité et incidents mesurés par Better Stack pour un monitor de cette organisation.": "Disponibilidad e incidentes medidos por Better Stack para un monitor de esta organización.",
+    "Données insuffisantes pour évaluer la cible SLA sur cette période.": "Datos insuficientes para evaluar el objetivo SLA en este período.",
+    "Du": "Del",
+    "Durée moyenne d’incident": "Duración media de los incidentes",
+    "Email client": "Correo del cliente",
+    "Enregistrer la cible": "Guardar el objetivo",
+    "Export impossible pour le moment.": "La exportación no es posible por el momento.",
+    "Export impossible.": "Exportación imposible.",
+    "Exporter en CSV": "Exportar a CSV",
+    "Expression cron": "Expresión cron",
+    "Génération et livraison planifiées": "Generación y entrega programadas",
+    "Impossible de charger le rapport SLA Better Stack.": "No se pudo cargar el informe SLA de Better Stack.",
+    "Impossible de charger les packs. Vérifiez l’accès à l’add-on.": "No se pudieron cargar los packs. Comprueba el acceso al add-on.",
+    "Impossible de charger les régions. Vérifiez Better Stack et l’accès à l’add-on.": "No se pudieron cargar las regiones. Comprueba Better Stack y el acceso al add-on.",
+    "Impossible de créer le rapport": "No se pudo crear el informe",
+    "Impossible de créer le rapport et le portail": "No se pudo crear el informe y el portal",
+    "Impossible de modifier la planification": "No se pudo modificar la programación",
+    "Impossible de planifier la livraison": "No se pudo programar la entrega",
+    "Impossible de révoquer le portail": "No se pudo revocar el portal",
+    "Impossible de supprimer la cible.": "No se pudo eliminar el objetivo.",
+    "Impossible d’enregistrer la cible.": "No se pudo guardar el objetivo.",
+    "Incident le plus long": "Incidente más largo",
+    "Jamais exécuté": "Nunca ejecutado",
+    "La cible doit être un pourcentage entre 90 et 99,999.": "El objetivo debe ser un porcentaje entre 90 y 99,999.",
+    "La conformité SLA est momentanément indisponible.": "El cumplimiento del SLA no está disponible momentáneamente.",
+    "La livraison planifiée est désactivée par la configuration du serveur.": "La entrega programada está desactivada por la configuración del servidor.",
+    "Lancez d’abord un audit pour générer les rapports.": "Lanza primero una auditoría para generar los informes.",
+    "Le pack complet n’a pas pu être créé": "No se pudo crear el pack completo",
+    "Le quota de rapports est atteint : le pack complet nécessite trois rapports disponibles.": "Se alcanzó la cuota de informes: el pack completo necesita tres informes disponibles.",
+    "Le service de monitoring est momentanément indisponible. Réessayez dans quelques instants.": "El servicio de monitorización no está disponible momentáneamente. Inténtalo de nuevo en unos instantes.",
+    "L’audit sélectionné doit être terminé.": "La auditoría seleccionada debe estar terminada.",
+    "Mesures Better Stack du {from} au {to}.": "Mediciones de Better Stack del {from} al {to}.",
+    "Modèles réutilisables pour les rapports clients": "Plantillas reutilizables para los informes de clientes",
+    "Monitor Better Stack pour le rapport SLA": "Monitor de Better Stack para el informe SLA",
+    "Monitor introuvable pour cette organisation.": "Monitor no encontrado para esta organización.",
+    "Nom du client pour le pack complet": "Nombre del cliente para el pack completo",
+    "Pack créé : 3 rapports vérifiés pour {client}": "Pack creado: 3 informes verificados para {client}",
+    "Packs de rapports d’agence": "Packs de informes de agencia",
+    "Planifier la génération et l’envoi": "Programar la generación y el envío",
+    "Rapport multi-sites": "Informe multisitio",
+    "Rapport multi-sites créé. Portail client : {url}": "Informe multisitio creado. Portal del cliente: {url}",
+    "Reprendre": "Reanudar",
+    "Régions de contrôle configurées dans Better Stack": "Regiones de control configuradas en Better Stack",
+    "Révoquer le portail": "Revocar el portal",
+    "Révoqué": "Revocado",
+    "SLA Better Stack": "SLA de Better Stack",
+    "Saisissez le nom du client": "Introduce el nombre del cliente",
+    "Score {score}": "Puntuación {score}",
+    "Site": "Sitio",
+    "Supprimer la cible": "Eliminar el objetivo",
+    "Suspendre": "Suspender",
+    "Sélectionnez les audits terminés à inclure; seules ces mesures seront consolidées.": "Selecciona las auditorías terminadas que quieras incluir; solo se consolidarán esas mediciones.",
+    "Sélectionnez un audit": "Selecciona una auditoría",
+    "Sélectionnez un monitor et une période pour charger les mesures.": "Selecciona un monitor y un período para cargar las mediciones.",
+    "Temps d’indisponibilité": "Tiempo de inactividad",
+    "Votre rôle ne permet pas d’accéder à cette fonction.": "Tu rol no permite acceder a esta función.",
+    "score indisponible": "puntuación no disponible",
+    "{count} monitor(s)": "{count} monitor(es)",
+    "{count} monitor(s) en alerte": "{count} monitor(es) en alerta",
+    "{count} statuts inconnus": "{count} estados desconocidos",
+    "{regions} régions · {monitors} monitors": "{regions} regiones · {monitors} monitores",
     "Cette intégration CRM n’est pas encore disponible.": "Esta integración de CRM aún no está disponible.",
     "La liste des CRM disponibles est momentanément indisponible.": "La lista de CRM disponibles no está disponible temporalmente.",
     "Indisponible pour le moment": "No disponible por ahora",
@@ -62316,10 +62481,44 @@ function renderClientMode() {
 // NEW SUB-PAGE RENDERS
 // ─────────────────────────────────────────────────────────────────
 
+function renderBetterStackSlaPanel() {
+  const today = new Date().toISOString().slice(0, 10);
+  const from = new Date(Date.now() - 29 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  return `
+    <section class="fp-card fp-mb-16" aria-labelledby="fp-bs-sla-title">
+      <div class="fp-card-header">
+        <div>
+          <h2 id="fp-bs-sla-title">${fpT('SLA Better Stack')}</h2>
+          <p class="fp-text-muted">${fpT('Disponibilité et incidents mesurés par Better Stack pour un monitor de cette organisation.')}</p>
+        </div>
+        <button class="fp-btn fp-btn-ghost fp-btn-sm" onclick="window.FP_V1_ADDON_PANELS.loadSla()">${fpT('Charger le rapport')}</button>
+      </div>
+      <div style="display:flex;gap:8px;align-items:end;flex-wrap:wrap;margin:12px 0">
+        <label style="display:grid;gap:4px;font-size:11px;color:var(--fp-text-muted)">
+          Monitor
+          <select id="fp-bs-sla-monitor" class="fp-select" aria-label="${fpT('Monitor Better Stack pour le rapport SLA')}">
+            <option value="">${fpT('Charger les monitors…')}</option>
+          </select>
+        </label>
+        <label style="display:grid;gap:4px;font-size:11px;color:var(--fp-text-muted)">
+          ${fpT('Du')}
+          <input id="fp-bs-sla-from" class="fp-input" type="date" value="${from}" max="${today}"/>
+        </label>
+        <label style="display:grid;gap:4px;font-size:11px;color:var(--fp-text-muted)">
+          ${fpT('Au')}
+          <input id="fp-bs-sla-to" class="fp-input" type="date" value="${today}" max="${today}"/>
+        </label>
+      </div>
+      <div id="fp-bs-sla-status" class="fp-text-muted" role="status" aria-live="polite">${fpT('Sélectionnez un monitor et une période pour charger les mesures.')}</div>
+      <div id="fp-bs-sla-result" style="margin-top:12px"></div>
+    </section>`;
+}
+
 function renderMonitorsSLA() {
   const plan = STATE.me?.plan || 'Pro';
   const isPro = plan === 'Pro' || plan === 'Agency' || plan === 'Ultra';
   const isUltra = plan === 'Agency' || plan === 'Ultra';
+  const hasAdvancedSla = !!STATE.me?.addons?.slaMonitoring;
   const monitors = STATE.monitors;
   // slaData uses m.uptime (real DB rolling-30d value from monitor_checks).
   // "Measured" = monitor has run at least one check, signaled by m.lastCheck != null.
@@ -62372,6 +62571,8 @@ function renderMonitorsSLA() {
         ${btn('Page statut', 'fp-btn fp-btn-primary fp-btn-sm', 'globe', `onclick="const u=(STATE.settings&&STATE.settings.statusPageUrl)||window.location.href;navigator.clipboard&&navigator.clipboard.writeText(u).then(()=>showToast('success','Lien copié : '+u)).catch(()=>showToast('info','URL : '+u));"  `)}
       </div>
     </div>
+
+    ${hasAdvancedSla ? renderBetterStackSlaPanel() : ''}
 
     ${aiBlock(
       globalUptime == null
@@ -70802,7 +71003,14 @@ window.FP_BETTERSTACK_API = {
     try { return await apiFetch('/api/betterstack/stats').catch(() => null); } catch(e) { return null; }
   },
   async loadMonitors() {
-    try { const r = await apiFetch('/api/betterstack/monitors').catch(() => null); return r?.data || []; } catch(e) { return []; }
+    const r = await apiFetch('/api/betterstack/monitors');
+    return Array.isArray(r?.data) ? r.data : [];
+  },
+  async loadGlobalOverview() {
+    return apiFetch('/api/betterstack/global-overview');
+  },
+  async loadConfig() {
+    return apiFetch('/api/betterstack/config');
   },
   async loadIncidents(params) {
     try {
@@ -70842,17 +71050,495 @@ window.FP_BETTERSTACK_API = {
     try { return await apiFetch('/api/betterstack/status-pages', { method: 'POST', body: JSON.stringify(payload) }); } catch(e) { return null; }
   },
   async getMonitorSLA(bsId, from, to) {
-    try {
-      const q = new URLSearchParams();
-      if (from) q.set('from', from);
-      if (to) q.set('to', to);
-      return await apiFetch(`/api/betterstack/monitors/${bsId}/sla?${q}`).catch(() => null);
-    } catch(e) { return null; }
+    const q = new URLSearchParams();
+    if (from) q.set('from', from);
+    if (to) q.set('to', to);
+    return apiFetch(`/api/betterstack/monitors/${encodeURIComponent(bsId)}/sla?${q}`);
   },
   async getResponseTimes(bsId, period = '24h') {
     try { return await apiFetch(`/api/betterstack/monitors/${bsId}/response-times?period=${period}`).catch(() => null); } catch(e) { return null; }
   },
 };
+
+function renderGlobalMonitoringPanel() {
+  if (!STATE.me?.addons?.globalMonitoring) return '';
+  return `<section class="fp-card" style="margin-top:18px">
+    <div class="fp-card-header"><div><h2>Global Monitoring</h2><p class="fp-text-muted">${fpT('Régions de contrôle configurées dans Better Stack')}</p></div>
+      <button class="fp-btn fp-btn-ghost fp-btn-sm" onclick="window.FP_V1_ADDON_PANELS.loadGlobal()">${fpT('Actualiser')}</button>
+    </div>
+    <div id="fp-global-monitoring-result" class="fp-text-muted">${fpT('Chargez les régions configurées pour ce workspace.')}</div>
+  </section>`;
+}
+
+function renderAgencyPacksPanel() {
+  if (!STATE.me?.addons?.agencyPacks) return '';
+  const panelState = window._fpAgencyPacksState || {};
+  const audits = Array.isArray(panelState.audits) ? panelState.audits : [];
+  // Un pack ne repose que sur des mesures : les audits en cours ou en échec ne sont pas proposés.
+  const completedAudits = audits.filter(audit => audit && audit.status === 'completed');
+  const packs = Array.isArray(panelState.packs) ? panelState.packs : [];
+  const selectedAuditId = String(panelState.selectedAuditId || '');
+  const selectedAuditIds = Array.isArray(panelState.selectedAuditIds) ? panelState.selectedAuditIds : [];
+  const controls = panelState.loaded ? `
+    <div style="display:flex;gap:8px;align-items:center;margin-bottom:12px;flex-wrap:wrap">
+      <input type="text" maxlength="160" aria-label="${fpT('Nom du client')}"
+        placeholder="${fpT('Nom du client pour le pack complet')}"
+        value="${escHtml(panelState.clientName || '')}"
+        oninput="window.FP_V1_ADDON_PANELS.updateAgencyPackDraft('clientName',this.value)">
+      <select required aria-label="${fpT('Audit à inclure dans les rapports')}"
+        onchange="window.FP_V1_ADDON_PANELS.updateAgencyPackDraft('selectedAuditId',this.value)">
+        <option value="" disabled ${selectedAuditId ? '' : 'selected'}>${fpT('Sélectionnez un audit')}</option>
+        ${completedAudits.map(audit => {
+          const id = String(audit.id || '');
+          const measuredScore = audit.score === null || audit.score === undefined || audit.score === ''
+            ? fpT('score indisponible')
+            : fpT('Score {score}', { score: audit.score });
+          const measuredDate = audit.created_at ? new Date(audit.created_at).toLocaleDateString(getLocale()) : '';
+          const label = [audit.url || fpT('Site'), measuredScore, measuredDate].filter(Boolean).join(' · ');
+          return `<option value="${escHtml(id)}" ${id === selectedAuditId ? 'selected' : ''}>${escHtml(label)}</option>`;
+        }).join('')}
+      </select>
+      <button type="button" class="fp-btn fp-btn-primary fp-btn-sm"
+        onclick="window.FP_V1_ADDON_PANELS.createAgencyPack()"
+        ${!completedAudits.length || panelState.submitting ? 'disabled' : ''}>${fpT('Créer le pack complet (3 rapports)')}</button>
+    </div>
+    ${!completedAudits.length ? `<p class="fp-text-muted">${fpT('Lancez d’abord un audit pour générer les rapports.')}</p>` : ''}
+    ${packs.map((pack, index) => `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--fp-border)">
+        <span>${escHtml(`${pack.name || ''} — ${pack.description || ''}`)}</span>
+        <button type="button" class="fp-btn fp-btn-primary fp-btn-sm"
+          data-fp-agency-pack-index="${index}"
+          onclick="window.FP_V1_ADDON_PANELS.createAgencySinglePack(this.dataset.fpAgencyPackIndex)"
+          ${!completedAudits.length || panelState.submitting ? 'disabled' : ''}>${fpT('Créer le rapport')}</button>
+      </div>`).join('')}
+    <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--fp-border)">
+      <h3>${fpT('Rapport multi-sites')}</h3>
+      <p class="fp-text-muted">${fpT('Sélectionnez les audits terminés à inclure; seules ces mesures seront consolidées.')}</p>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px">
+        ${audits.filter(audit => audit.status === 'completed').map(audit => `
+          <label><input type="checkbox" ${selectedAuditIds.includes(String(audit.id)) ? 'checked' : ''}
+            onchange="window.FP_V1_ADDON_PANELS.toggleAgencySite(this.value,this.checked)" value="${escHtml(audit.id)}">
+            ${escHtml(audit.url || audit.id)} · ${escHtml(audit.score ?? '—')}</label>`).join('')}
+      </div>
+      <button type="button" class="fp-btn fp-btn-primary fp-btn-sm" onclick="window.FP_V1_ADDON_PANELS.consolidateAgencySites()"
+        ${selectedAuditIds.length < 2 || panelState.submitting ? 'disabled' : ''}>${fpT('Consolider les sites et créer un portail')}</button>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
+        <input type="email" maxlength="254" aria-label="${fpT('Email client')}" placeholder="${fpT('Email client')}"
+          value="${escHtml(panelState.recipientEmail || '')}" oninput="window.FP_V1_ADDON_PANELS.updateAgencyPackDraft('recipientEmail',this.value)">
+        <input type="text" maxlength="100" aria-label="${fpT('Expression cron')}" placeholder="0 9 * * 1"
+          value="${escHtml(panelState.cron || '0 9 * * 1')}" oninput="window.FP_V1_ADDON_PANELS.updateAgencyPackDraft('cron',this.value)">
+        <input type="text" maxlength="80" aria-label="${fpT('Fuseau horaire')}" placeholder="Europe/Paris"
+          value="${escHtml(panelState.timezone || 'Europe/Paris')}" oninput="window.FP_V1_ADDON_PANELS.updateAgencyPackDraft('timezone',this.value)">
+        <button type="button" class="fp-btn fp-btn-ghost fp-btn-sm" onclick="window.FP_V1_ADDON_PANELS.createAgencySchedule()"
+          ${selectedAuditIds.length < 2 || panelState.submitting || !panelState.schedulerEnabled ? 'disabled' : ''}>${fpT('Planifier la génération et l’envoi')}</button>
+      </div>
+      ${panelState.schedulerEnabled ? '' : `<p class="fp-text-muted">${fpT('La livraison planifiée est désactivée par la configuration du serveur.')}</p>`}
+      ${(panelState.portals || []).map(portal => `<div style="display:flex;gap:10px;align-items:center;margin-top:8px">
+        <span>${escHtml(portal.client_name)} · ${escHtml(portal.expires_at)}</span>
+        ${portal.revoked_at ? `<span>${fpT('Révoqué')}</span>` : `<button class="fp-btn fp-btn-ghost fp-btn-sm" onclick="window.FP_V1_ADDON_PANELS.revokeAgencyPortal('${escHtml(portal.id)}')">${fpT('Révoquer le portail')}</button>`}
+      </div>`).join('')}
+      ${(panelState.schedules || []).map(schedule => `<div style="display:flex;gap:10px;align-items:center;margin-top:8px">
+        <span>${escHtml(schedule.client_name)} · ${escHtml(schedule.recipient_email)} · ${escHtml(schedule.cron_expression)} (${escHtml(schedule.timezone)}) · ${escHtml(schedule.last_status || fpT('Jamais exécuté'))}</span>
+        <button class="fp-btn fp-btn-ghost fp-btn-sm" onclick="window.FP_V1_ADDON_PANELS.toggleAgencySchedule('${escHtml(schedule.id)}',${!schedule.enabled})">${schedule.enabled ? fpT('Suspendre') : fpT('Reprendre')}</button>
+      </div>`).join('')}
+    </div>
+  ` : `<div class="fp-text-muted">${escHtml(panelState.error || (panelState.loading ? fpT('Chargement…') : fpT('Aucun pack chargé.')))}</div>`;
+  return `<section class="fp-card" style="margin-top:18px">
+    <div class="fp-card-header"><div><h2>${fpT('Packs de rapports d’agence')}</h2><p class="fp-text-muted">${fpT('Modèles réutilisables pour les rapports clients')}</p></div>
+      <button class="fp-btn fp-btn-ghost fp-btn-sm" onclick="window.FP_V1_ADDON_PANELS.loadAgencyPacks()"
+        ${panelState.loading ? 'disabled' : ''}>${panelState.loaded ? fpT('Actualiser les packs') : fpT('Charger les packs')}</button>
+    </div>
+    <div id="fp-agency-packs-result">${controls}</div>
+  </section>`;
+}
+
+window._fpAgencyPacksState = window._fpAgencyPacksState || {
+  loading: false,
+  loaded: false,
+  submitting: false,
+  packs: [],
+  audits: [],
+  clientName: '',
+  selectedAuditId: '',
+  selectedAuditIds: [],
+  recipientEmail: '',
+  cron: '0 9 * * 1',
+  timezone: 'Europe/Paris',
+  portals: [],
+  schedules: [],
+  schedulerEnabled: false,
+  error: '',
+};
+
+window.FP_V1_ADDON_PANELS = {
+  async loadSla() {
+    const status = document.getElementById('fp-bs-sla-status');
+    const target = document.getElementById('fp-bs-sla-result');
+    const select = document.getElementById('fp-bs-sla-monitor');
+    const fromInput = document.getElementById('fp-bs-sla-from');
+    const toInput = document.getElementById('fp-bs-sla-to');
+    if (!status || !target || !select || !fromInput || !toInput) return;
+    status.textContent = fpT('Chargement des monitors Better Stack…');
+    target.replaceChildren();
+    try {
+      const config = await window.FP_BETTERSTACK_API.loadConfig();
+      if (config?.configured !== true) throw new Error(fpT('Better Stack n’est pas configuré pour ce serveur.'));
+      const monitors = await window.FP_BETTERSTACK_API.loadMonitors();
+      const previous = select.value;
+      select.replaceChildren();
+      for (const monitor of monitors) {
+        const id = String(monitor?.id || '');
+        const name = String(monitor?.attributes?.name || monitor?.attributes?.url || id);
+        if (!id) continue;
+        const option = document.createElement('option');
+        option.value = id;
+        option.textContent = name;
+        select.appendChild(option);
+      }
+      if (!select.options.length) {
+        status.textContent = fpT('Aucun monitor Better Stack appartenant à cette organisation.');
+        return;
+      }
+      if (monitors.some(monitor => String(monitor?.id || '') === previous)) select.value = previous;
+
+      const from = fromInput.value;
+      const to = toInput.value;
+      const today = new Date().toISOString().slice(0, 10);
+      const validDate = value => {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+        const parsed = new Date(`${value}T00:00:00.000Z`);
+        return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+      };
+      if (!validDate(from) || !validDate(to) || from > to || to > today) {
+        throw new Error(fpT('Choisissez une période valide, du plus ancien au plus récent.'));
+      }
+      const report = await window.FP_BETTERSTACK_API.getMonitorSLA(select.value, from, to);
+      const metrics = report?.data?.attributes;
+      // Number(null) et Number('') valent 0 : une disponibilité ABSENTE ne doit jamais s'afficher « 0 % ».
+      const rawAvailability = metrics ? metrics.availability : undefined;
+      const availability = (rawAvailability === null || rawAvailability === undefined || rawAvailability === '') ? NaN : Number(rawAvailability);
+      if (!metrics || !Number.isFinite(availability) || availability < 0 || availability > 100) {
+        throw new Error(fpT('Better Stack n’a pas renvoyé de mesures SLA exploitables pour cette période.'));
+      }
+      const formatDuration = value => {
+        const seconds = Number(value);
+        if (!Number.isFinite(seconds) || seconds < 0) return '—';
+        const total = Math.round(seconds);
+        const hours = Math.floor(total / 3600);
+        const minutes = Math.floor((total % 3600) / 60);
+        const remaining = total % 60;
+        return [hours ? `${hours} h` : '', minutes ? `${minutes} min` : '', (!hours && !minutes) ? `${remaining} s` : '']
+          .filter(Boolean).join(' ');
+      };
+      const cards = [
+        [fpT('Disponibilité'), `${availability.toFixed(4)} %`],
+        [fpT('Temps d’indisponibilité'), formatDuration(metrics.total_downtime)],
+        [fpT('Incidents'), typeof metrics.number_of_incidents === 'number' && Number.isFinite(metrics.number_of_incidents) && metrics.number_of_incidents >= 0 ? String(metrics.number_of_incidents) : '—'],
+        [fpT('Incident le plus long'), formatDuration(metrics.longest_incident)],
+        [fpT('Durée moyenne d’incident'), formatDuration(metrics.average_incident)],
+      ];
+      const grid = document.createElement('div');
+      grid.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px';
+      for (const [label, value] of cards) {
+        const card = document.createElement('div');
+        card.className = 'fp-card fp-card-sm';
+        const heading = document.createElement('div');
+        heading.style.cssText = 'font-size:10px;color:var(--fp-text-faint);margin-bottom:6px';
+        heading.textContent = label;
+        const measured = document.createElement('strong');
+        measured.style.cssText = 'font-size:17px;color:var(--fp-text)';
+        measured.textContent = value;
+        card.append(heading, measured);
+        grid.appendChild(card);
+      }
+      target.appendChild(grid);
+      window.FP_V1_ADDON_PANELS.renderSlaCompliance(target, report?.compliance, select.value, from, to);
+      status.textContent = fpT('Mesures Better Stack du {from} au {to}.', {from, to});
+    } catch (err) {
+      status.textContent = err?.message || fpT('Impossible de charger le rapport SLA Better Stack.');
+      // Erreur HTTP : message localisé et distinct (add-on, rôle, non configuré, indisponible).
+      if (err?.status) status.textContent = window.FP_V1_ADDON_PANELS.monitoringErrorText(err, status.textContent);
+    }
+  },
+  /** Message distinct : add-on requis / rôle / introuvable / non configuré / indisponible. */
+  monitoringErrorText(err, fallback) {
+    const status = Number(err?.status);
+    const message = String(err?.message || '');
+    if (err?.code === 'ADDON_REQUIRED' || status === 402) return fpT('Cette fonction nécessite l’add-on actif sur votre organisation.');
+    if (status === 403) return fpT('Votre rôle ne permet pas d’accéder à cette fonction.');
+    if (status === 404) return fpT('Monitor introuvable pour cette organisation.');
+    if (status === 503 && /not configured/i.test(message)) return fpT('Better Stack n’est pas configuré pour ce serveur.');
+    if (status === 502 || status === 503 || status === 504) return fpT('Le service de monitoring est momentanément indisponible. Réessayez dans quelques instants.');
+    return fallback;
+  },
+  renderSlaCompliance(container, compliance, monitorId, from, to) {
+    const box = document.createElement('div');
+    box.id = 'fp-bs-sla-compliance';
+    box.style.cssText = 'margin-top:14px;display:grid;gap:8px';
+    const verdict = document.createElement('p');
+    verdict.setAttribute('role', 'status');
+    const status = compliance && compliance.status;
+    const pct = value => Number(value).toFixed(3) + ' %';
+    if (status === 'met') verdict.textContent = fpT('Cible SLA respectée : {availability} pour une cible de {target} (marge {margin} pt).', { availability: pct(compliance.availabilityPct), target: pct(compliance.targetPct), margin: Number(compliance.marginPct).toFixed(3) });
+    else if (status === 'breached') verdict.textContent = fpT('Cible SLA non respectée : {availability} pour une cible de {target} (écart {margin} pt).', { availability: pct(compliance.availabilityPct), target: pct(compliance.targetPct), margin: Number(compliance.marginPct).toFixed(3) });
+    else if (status === 'insufficient_data') verdict.textContent = fpT('Données insuffisantes pour évaluer la cible SLA sur cette période.');
+    else if (status === 'no_target') verdict.textContent = fpT('Aucune cible SLA définie pour ce monitor.');
+    else verdict.textContent = fpT('La conformité SLA est momentanément indisponible.');
+    if (status === 'breached') verdict.style.color = 'var(--fp-danger, #dc2626)';
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;gap:8px;align-items:end;flex-wrap:wrap';
+    const label = document.createElement('label');
+    label.style.cssText = 'display:grid;gap:4px;font-size:11px;color:var(--fp-text-muted)';
+    label.append(document.createTextNode(fpT('Cible de disponibilité (%)')));
+    const input = document.createElement('input');
+    input.id = 'fp-bs-sla-target';
+    input.className = 'fp-input';
+    input.type = 'number'; input.min = '90'; input.max = '99.999'; input.step = '0.001';
+    if (compliance && compliance.targetPct != null) input.value = String(compliance.targetPct);
+    label.appendChild(input);
+    const mkBtn = (text, handler) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'fp-btn fp-btn-ghost fp-btn-sm'; b.textContent = text;
+      b.addEventListener('click', handler);
+      return b;
+    };
+    const msg = document.createElement('span');
+    msg.className = 'fp-text-muted'; msg.setAttribute('role', 'status');
+    const reload = () => window.FP_V1_ADDON_PANELS.loadSla();
+    row.append(label,
+      mkBtn(fpT('Enregistrer la cible'), async () => {
+        try { await window.FP_V1_ADDON_PANELS.saveSlaTarget(monitorId, input.value); await reload(); }
+        catch (err) { msg.textContent = err?.message || fpT('Impossible d’enregistrer la cible.'); }
+      }),
+      mkBtn(fpT('Supprimer la cible'), async () => {
+        try { await window.FP_V1_ADDON_PANELS.clearSlaTarget(monitorId); await reload(); }
+        catch (err) { msg.textContent = err?.message || fpT('Impossible de supprimer la cible.'); }
+      }),
+      mkBtn(fpT('Exporter en CSV'), async () => {
+        try { await window.FP_V1_ADDON_PANELS.exportSla(monitorId, from, to); msg.textContent = ''; }
+        catch (err) { msg.textContent = err?.message || fpT('Export impossible.'); }
+      }),
+      msg);
+    box.append(verdict, row);
+    container.appendChild(box);
+  },
+  async saveSlaTarget(monitorId, value) {
+    const targetPct = Number(String(value).replace(',', '.'));
+    if (!Number.isFinite(targetPct) || targetPct < 90 || targetPct > 99.999) {
+      throw new Error(fpT('La cible doit être un pourcentage entre 90 et 99,999.'));
+    }
+    return apiFetch(`/api/betterstack/monitors/${encodeURIComponent(monitorId)}/sla-target`, { method: 'PUT', body: JSON.stringify({ targetPct }) });
+  },
+  async clearSlaTarget(monitorId) {
+    return apiFetch(`/api/betterstack/monitors/${encodeURIComponent(monitorId)}/sla-target`, { method: 'DELETE' });
+  },
+  async exportSla(monitorId, from, to) {
+    const headers = {};
+    try { const tok = sessionStorage.getItem('fp_session_token'); if (tok) headers['Authorization'] = 'Bearer ' + tok; } catch (_) {}
+    const q = new URLSearchParams({ from, to });
+    const response = await fetch(`/api/betterstack/monitors/${encodeURIComponent(monitorId)}/sla/export.csv?${q}`, { credentials: 'include', headers });
+    if (!response.ok) throw new Error(fpT('Export impossible pour le moment.'));
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url; link.download = 'sla-report.csv';
+    document.body.appendChild(link); link.click(); link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  },
+  async loadGlobal() {
+    const target = document.getElementById('fp-global-monitoring-result');
+    if (!target) return;
+    target.textContent = fpT('Chargement…');
+    try {
+      const summary = await window.FP_BETTERSTACK_API.loadGlobalOverview();
+      target.replaceChildren();
+      if (!summary?.regions?.length) {
+        target.textContent = fpT('Aucune région de contrôle configurée dans Better Stack.');
+        return;
+      }
+      const heading = document.createElement('p');
+      heading.textContent = fpT('{regions} régions · {monitors} monitors', {regions:summary.configuredRegionCount, monitors:summary.configuredMonitorCount});
+      target.appendChild(heading);
+      for (const region of summary.regions) {
+        const row = document.createElement('p');
+        const health = region.health || {};
+        const alerts = (health.down || 0) + (health.degraded || 0);
+        const statusText = alerts > 0 ? fpT('{count} monitor(s) en alerte', {count:alerts}) : (health.unknown || 0) > 0 ? fpT('{count} statuts inconnus', {count:health.unknown}) : fpT('Aucun monitor en alerte');
+        row.textContent = region.region + ': ' + fpT('{count} monitor(s)', {count:region.monitorCount}) + ' — ' + statusText + ' — ' + region.monitors.map(m => m.monitorName + ' (' + m.status + ')').join(', ');
+        target.appendChild(row);
+      }
+      const note = document.createElement('small');
+      note.textContent = summary.note || '';
+      target.appendChild(note);
+    } catch (err) {
+      target.textContent = window.FP_V1_ADDON_PANELS.monitoringErrorText(err, fpT('Impossible de charger les régions. Vérifiez Better Stack et l’accès à l’add-on.'));
+    }
+  },
+  async loadAgencyPacks() {
+    const panelState = window._fpAgencyPacksState;
+    if (panelState.loading) return;
+    panelState.loading = true;
+    panelState.error = '';
+    render();
+    try {
+      const result = await apiFetch('/api/reports/agency-packs');
+      panelState.audits = Array.isArray(result?.audits) ? result.audits : [];
+      panelState.packs = Array.isArray(result?.packs) ? result.packs : [];
+      const [portalResult, scheduleResult] = await Promise.all([
+        apiFetch('/api/reports/agency-packs/portals'),
+        apiFetch('/api/reports/agency-packs/schedules'),
+      ]);
+      panelState.portals = Array.isArray(portalResult) ? portalResult : [];
+      panelState.schedules = Array.isArray(scheduleResult?.schedules) ? scheduleResult.schedules : [];
+      panelState.schedulerEnabled = scheduleResult?.schedulerEnabled === true;
+      const _completedAudits = panelState.audits.filter(audit => audit && audit.status === 'completed');
+      if (!_completedAudits.some(audit => String(audit.id || '') === panelState.selectedAuditId)) {
+        panelState.selectedAuditId = String(_completedAudits[0]?.id || '');
+      }
+      panelState.loaded = true;
+    } catch (err) {
+      panelState.error = err?.status
+        ? window.FP_V1_ADDON_PANELS.monitoringErrorText(err, fpT('Impossible de charger les packs. Vérifiez l’accès à l’add-on.'))
+        : fpT('Impossible de charger les packs. Vérifiez l’accès à l’add-on.');
+      if (!panelState.loaded) panelState.loaded = false;
+    } finally {
+      panelState.loading = false;
+      render();
+    }
+  },
+  updateAgencyPackDraft(field, value) {
+    if (!['clientName', 'selectedAuditId', 'recipientEmail', 'cron', 'timezone'].includes(field)) return;
+    window._fpAgencyPacksState[field] = String(value || '');
+  },
+  toggleAgencySite(auditId, selected) {
+    const state = window._fpAgencyPacksState;
+    const ids = new Set(state.selectedAuditIds || []);
+    if (selected) ids.add(String(auditId)); else ids.delete(String(auditId));
+    state.selectedAuditIds = [...ids];
+    render();
+  },
+  async consolidateAgencySites() {
+    const state = window._fpAgencyPacksState;
+    if (state.submitting) return;
+    state.submitting = true;
+    render();
+    try {
+      const consolidated = await apiFetch('/api/reports/agency-packs/consolidate', {
+        method: 'POST',
+        body: JSON.stringify({ clientName: state.clientName, auditIds: state.selectedAuditIds }),
+      });
+      const portal = await apiFetch('/api/reports/agency-packs/portals', {
+        method: 'POST',
+        body: JSON.stringify({ clientName: state.clientName, reportIds: [consolidated.id] }),
+      });
+      showToast('success', fpT('Rapport multi-sites créé. Portail client : {url}', {url: portal.url}));
+      state.portals = await apiFetch('/api/reports/agency-packs/portals', { force: true });
+      await window._fpReportsAPI.load({ force: true });
+    } catch (error) {
+      showToast('error', error?.message || fpT('Impossible de créer le rapport et le portail'));
+    } finally { state.submitting = false; render(); }
+  },
+  async createAgencySchedule() {
+    const state = window._fpAgencyPacksState;
+    if (state.submitting) return;
+    state.submitting = true;
+    render();
+    try {
+      await apiFetch('/api/reports/agency-packs/schedules', {
+        method: 'POST',
+        body: JSON.stringify({
+          clientName: state.clientName, recipientEmail: state.recipientEmail,
+          auditIds: state.selectedAuditIds, cron: state.cron, timezone: state.timezone,
+        }),
+      });
+      const scheduleResult = await apiFetch('/api/reports/agency-packs/schedules', { force: true });
+      state.schedules = Array.isArray(scheduleResult?.schedules) ? scheduleResult.schedules : [];
+      state.schedulerEnabled = scheduleResult?.schedulerEnabled === true;
+      showToast('success', fpT('Génération et livraison planifiées'));
+    } catch (error) {
+      showToast('error', error?.message || fpT('Impossible de planifier la livraison'));
+    } finally { state.submitting = false; render(); }
+  },
+  async revokeAgencyPortal(id) {
+    try {
+      await apiFetch(`/api/reports/agency-packs/portals/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      window._fpAgencyPacksState.portals = await apiFetch('/api/reports/agency-packs/portals', { force: true });
+      render();
+    } catch (error) { showToast('error', error?.message || fpT('Impossible de révoquer le portail')); }
+  },
+  async toggleAgencySchedule(id, enabled) {
+    try {
+      await apiFetch(`/api/reports/agency-packs/schedules/${encodeURIComponent(id)}`, {
+        method: 'PATCH', body: JSON.stringify({ enabled }),
+      });
+      const scheduleResult = await apiFetch('/api/reports/agency-packs/schedules', { force: true });
+      window._fpAgencyPacksState.schedules = Array.isArray(scheduleResult?.schedules) ? scheduleResult.schedules : [];
+      window._fpAgencyPacksState.schedulerEnabled = scheduleResult?.schedulerEnabled === true;
+      render();
+    } catch (error) { showToast('error', error?.message || fpT('Impossible de modifier la planification')); }
+  },
+  async createAgencyPack() {
+    const panelState = window._fpAgencyPacksState;
+    const clientName = String(panelState.clientName || '').trim();
+    const auditId = String(panelState.selectedAuditId || '');
+    if (clientName.length < 2) { showToast('error', fpT('Saisissez le nom du client')); return; }
+    if (!auditId || !panelState.audits.some(audit => audit && audit.status === 'completed' && String(audit.id || '') === auditId)) {
+      showToast('error', fpT('Sélectionnez un audit'));
+      return;
+    }
+    if (panelState.submitting) return;
+    panelState.submitting = true;
+    render();
+    try {
+      const bundle = await apiFetch('/api/reports/agency-packs/generate', {
+        method: 'POST',
+        body: JSON.stringify({ clientName, auditId }),
+      });
+      if (bundle?.verifiedCount !== 3) throw new Error('Pack incomplet');
+      const createdIds = Array.isArray(bundle.reports)
+        ? bundle.reports.map(report => String(report.id || '')).filter(Boolean)
+        : [];
+      if (createdIds.length !== 3) throw new Error('Les trois rapports persistés ne sont pas confirmés');
+      await window._fpReportsAPI.load({ force: true });
+      const visibleIds = new Set((window._fpReportsState?.reports || []).map(report => String(report.id)));
+      if (createdIds.some(id => !visibleIds.has(id))) throw new Error('Les rapports créés ne sont pas visibles après rechargement');
+      showToast('success', fpT('Pack créé : 3 rapports vérifiés pour {client}', { client: escHtml(clientName) }));
+    } catch (error) {
+      showToast('error', error?.status === 402
+        ? fpT('Le quota de rapports est atteint : le pack complet nécessite trois rapports disponibles.')
+        : error?.status === 422
+          ? fpT('L’audit sélectionné doit être terminé.')
+          : fpT('Le pack complet n’a pas pu être créé'));
+    } finally {
+      panelState.submitting = false;
+      render();
+    }
+  },
+  async createAgencySinglePack(index) {
+    const panelState = window._fpAgencyPacksState;
+    const pack = panelState.packs[Number(index)];
+    const auditId = String(panelState.selectedAuditId || '');
+    if (!pack || !auditId) { showToast('error', fpT('Sélectionnez un audit')); return; }
+    if (panelState.submitting) return;
+    panelState.submitting = true;
+    render();
+    try {
+      const created = await window._fpReportsAPI.create({
+        name: pack.name,
+        templateKey: pack.templateKey,
+        format: 'PDF',
+        auditId,
+      });
+      if (!created?.id) throw new Error('Rapport non confirmé');
+    } catch {
+      showToast('error', fpT('Impossible de créer le rapport'));
+    } finally {
+      panelState.submitting = false;
+      render();
+    }
+  },
+};
+
 
 
 // ═══════════════════════════════════════════════════════════════════════════════

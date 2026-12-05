@@ -465,6 +465,9 @@ async function main() {
   const server = app.listen(PORT, () => {
     logger.info(`FlowPoint API listening on port ${PORT} (${env.NODE_ENV})`);
     startMonitorCron();
+    import("./services/agency-report-scheduler.js")
+      .then(({ startAgencyReportScheduler }) => startAgencyReportScheduler())
+      .catch(err => logger.warn({ err }, "[agency-report-scheduler] not started"));
 
     // GBP Posting : publication des posts programmes echus (appel Google reel, jamais simule).
     import("./services/gbp-posting-service.js")
