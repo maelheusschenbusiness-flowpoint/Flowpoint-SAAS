@@ -101,6 +101,7 @@ export default defineConfig({
       "src/services/market-report-i18n.test.ts",
       // Affichage « Inclus ✓ » du droit acquis keywordDomination (annonce serveur + deux copies de dashboard.js)
       "src/tests/addon-grandfathered-included-ui.test.ts",
+      "src/tests/seo-data-panels.test.ts",
       // Lot 1 add-ons : garde prix LIVE (add-on invisible et non achetable sans variable de prix)
       "src/lib/addon-price-gate.test.ts",
       // Separation stricte des prix Stripe TEST / LIVE : chaque add-on facture et chaque plan

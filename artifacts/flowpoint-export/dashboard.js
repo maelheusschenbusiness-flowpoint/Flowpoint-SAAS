@@ -2351,9 +2351,6 @@ async function loadData(options = {}) {
     apiFetch('/api/review-intelligence').then(r => {
       if (r && typeof r === 'object') { if (!window.FP_DATA) window.FP_DATA = {}; window.FP_DATA.reviewIntelligence = r; }
     }).catch(() => {}),
-    apiFetch('/api/market-intelligence').then(r => {
-      if (r && typeof r === 'object') { if (!window.FP_DATA) window.FP_DATA = {}; window.FP_DATA.marketIntelligence = r; }
-    }).catch(() => {}),
     apiFetch('/api/team/files').then(r => {
       if (Array.isArray(r)) STATE.teamFiles = r;
       else if (r && Array.isArray(r.files)) STATE.teamFiles = r.files;
@@ -10232,9 +10229,9 @@ function renderBilling() {
       { key:'globalMonitoring', cat:'Monitoring', name:'Global Monitoring', icon:'🌍', color:'#f59e0b', active:!!(me.addons?.globalMonitoring), tag:'Ultra',      roi:'Monitoring 15 régions',    desc:'Surveillez depuis 15 régions mondiales. Latence, CDN, et géo-disponibilité.', features:['15 régions de monitoring (EU, US, APAC…)','Latence par région en temps réel','Détection CDN et cache edge','Alertes géo-localisées','Rapport géo-disponibilité PDF'] },
       { key:'slaMonitoring', cat:'Monitoring', name:'SLA Monitoring Avancé', icon:'🛡️', color:'#f59e0b', active:!!(me.addons?.slaMonitoring), tag:'Pro',             roi:'SLA 99.9% garanti',    desc:'Rapports SLA automatiques, incidents, et analytics disponibilité avancés.', features:['SLA tracking automatique par client','Rapport incidents horodaté','Score disponibilité mensuel','Alertes seuils SLA personnalisables','Export PDF pour vos clients'] },
       // ── SEO ──
-      { key:'advancedSeoLab', cat:'SEO',        name:'Advanced SEO Lab', icon:'🔬', color:'#2563EB', active:!!(me.addons?.advancedSeoLab), tag:'Pro inclus',      roi:'+40% couverture sémantique',    desc:'Lab SEO IA complet : analyse sémantique, gap analysis, et topical authority.', features:['Analyse sémantique IA par page','Gap analysis vs top 10 SERP','Score topical authority automatique','Suggestions de silos thématiques','Rapport couverture sémantique mensuel'] },
-      { key:'keywordDomination', cat:'SEO',        name:'Keyword Domination Engine', icon:'🚀', color:'#2563EB', active:!!(me.addons?.keywordDomination), tag:'Ultra',           roi:'10× volume keywords trackés', desc:'Trackez 10 000+ mots-clés. IA de clustering, SERP features, et cannibalization.', features:['10 000 mots-clés trackés (vs 500 standard)','Clustering sémantique automatique','Détection cannibalisation IA','SERP Features tracker (PAA, featured snippets)','Alertes volatilité algo Google'] },
-      { key:'backlinkIntelligence', cat:'SEO',        name:'Backlink Intelligence', icon:'🔗', color:'#2563EB', active:!!(me.addons?.backlinkIntelligence), tag:'Pro inclus',      roi:'Analyse profil de liens',    desc:'Analysez les backlinks de vos concurrents. Opportunités, toxiques, et outreach IA.', features:['Analyse backlinks concurrents en temps réel','Détection liens toxiques automatique','Opportunités d\'outreach IA','Score DA/DR de chaque domaine référent','Alertes nouveaux liens concurrents'] },
+      { key:'advancedSeoLab', openFn:'fpOpenAdvancedSeoLab', cat:'SEO',        name:'Advanced SEO Lab', icon:'🔬', color:'#2563EB', active:!!(me.addons?.advancedSeoLab), tag:'Pro inclus',      roi:'Missions SEO issues de vos mots-clés GSC',    desc:'Génère des missions SEO à partir de vos mots-clés Google Search Console récents, avec difficulté et volume mesurés par DataForSEO.', features:['Mots-clés issus de Google Search Console','Difficulté et volume mesurés par DataForSEO','Plan d\'actions par mot-clé','Création de missions en un clic','Aucune mission sans données réelles'] },
+      { key:'keywordDomination', openFn:'fpOpenKeywordDomination', cat:'SEO',        name:'Keyword Domination Engine', icon:'🚀', color:'#2563EB', active:!!(me.addons?.keywordDomination), tag:'Pro / Ultra',           roi:'Jusqu\'à 10 000 mots-clés suivis', desc:'Suivez jusqu\'à 10 000 mots-clés et priorisez ceux en distance de frappe ou en perte de position.', features:['Jusqu\'à 10 000 mots-clés suivis','Priorisation des mots-clés en positions 4 à 20','Détection des pertes de position','Score de priorité (aide au tri, pas une prévision)','Création de missions en un clic'] },
+      { key:'backlinkIntelligence', openFn:'fpOpenBacklinkIntelligence', cat:'SEO',        name:'Backlink Intelligence', icon:'🔗', color:'#2563EB', active:!!(me.addons?.backlinkIntelligence), tag:'Pro inclus',      roi:'Synthèse du profil de liens',    desc:'Synthèse du profil de liens d\'un domaine (backlinks, domaines référents, rang) fournie par DataForSEO.', features:['Nombre de backlinks et de domaines référents','Rang du domaine','Liens dofollow','Données fournies par DataForSEO','Indisponible sans fournisseur configuré, jamais estimé'] },
       { key:'aiContentStrategist', cat:'SEO',        name:'AI Content Strategist', icon:'✍️', color:'#2563EB', active:!!(me.addons?.aiContentStrategist), tag:'IA',              roi:'+65% efficacité contenu',    desc:'Stratégie de contenu IA. Briefs automatiques, SERP gap, et calendrier éditorial.', features:['Briefs SEO générés automatiquement par IA','Calendrier éditorial IA sur 3 mois','SERP gap par article ciblé','Score de pertinence avant publication','Intégration WordPress / Webflow'] },
       // [lot1:organicCampaignTracker]
       { key:'organicCampaignTracker', gated:true, openFn:'fpOpenOrganicCampaignTracker', cat:'SEO', name:'Organic Campaign Tracker', icon:'🎯', color:'#2563EB', active:!!(me.addons?.organicCampaignTracker), tag:'GSC', roi:'Suivi des objectifs de campagnes organiques', desc:'Suivez les objectifs de clics et de position à partir des données GSC mesurées.', features:['Objectifs configurables par mot-clé','Clics et position moyenne sur 28 jours','Statuts fondés sur les données GSC','Aucune performance estimée'] },
@@ -10278,7 +10275,7 @@ function renderBilling() {
 
       // ── IA ──
       { key:'aiForecasting', cat:'IA',         name:'AI Forecasting Engine', icon:'🔮', color:'#8b5cf6', active:!!(me.addons?.aiForecasting), tag:'Prédictif',       roi:'Prévisions 6 mois', desc:'Modèle prédictif IA. Prévisions de trafic, rankings, et croissance sur 6 mois.', features:['Prévisions trafic 6 mois (précision ±8%)','Prévisions rankings par mot-clé','Modèle ML entraîné sur vos données','Alertes risques de baisse anticipés','Rapport prévisionnel PDF mensuel'] },
-      { key:'marketIntelligence', cat:'IA',         name:'AI Market Intelligence', icon:'🌐', color:'#8b5cf6', active:!!(me.addons?.marketIntelligence), tag:'Intelligence',    roi:'Veille marché automatique',    desc:'Veille concurrentielle IA. Tendances marché, opportunités, et alertes sectorielles.', features:['Veille concurrentielle IA 24/7','Détection de tendances sectorielles','Alertes nouveaux entrants concurrents','Opportunités de marché automatiques','Newsletter IA hebdomadaire secteur'] },
+      { key:'marketIntelligence', openFn:'fpOpenMarketIntelligence', cat:'IA',         name:'AI Market Intelligence', icon:'🌐', color:'#8b5cf6', active:!!(me.addons?.marketIntelligence), tag:'Intelligence',    roi:'Tendances mesurées sur vos données GSC',    desc:'Tendances de recherche mesurées sur vos données Google Search Console, mouvements de concurrents observés et rapports enregistrés.', features:['Tendances calculées depuis Google Search Console','Mouvements des concurrents suivis','Opportunités calculées sur vos données','Rapports enregistrés à la demande','Aucune donnée sans source mesurée'] },
       { key:'aiWorkflows', cat:'IA',         name:'AI Automation Workflows', icon:'⚡', color:'#8b5cf6', active:!!(me.addons?.aiWorkflows), tag:'Automation',      roi:'Économise 6h/semaine',    desc:'Workflows d\'automatisation IA. Audits, rapports, et alertes entièrement automatisés.', features:['Workflows no-code drag-and-drop','Audits automatiques planifiés','Rapports envoyés sans intervention','Alertes conditionnelles avancées','Économie estimée 6h/semaine par agence'] },
       // ── Team ──
       { key:'extraSeats', cat:'Équipe',     name:'+5 Sièges', icon:'👥', color:'#06b6d4', active:me.addons?.extraSeats > 0, tag:'Collaboration', roi:'5 utilisateurs suppl.', desc:'Ajoutez 5 membres d\'équipe avec rôles et permissions granulaires.', features:['5 sièges supplémentaires immédiats','Rôles Admin / Editor / Viewer','Invitations par email en 1 clic','Permissions granulaires par workspace','Historique d\'activité par membre'] },
@@ -10596,7 +10593,7 @@ function renderBilling() {
             ${isInc
               ? a.availability === 'coming_soon'
                 ? `<button class="fp-btn fp-btn-ghost fp-btn-sm" disabled style="opacity:0.6;cursor:not-allowed">⏳ Bientôt disponible</button>`
-                : `<button class="fp-btn fp-btn-ghost fp-btn-sm" disabled style="opacity:0.5;cursor:not-allowed">${fpT('✓ Déjà inclus')}</button>`
+                : (a.openFn ? `<button class="fp-btn fp-btn-primary fp-btn-sm" onclick="closeFloatPanel&&closeFloatPanel();window.${a.openFn}()">${fpT('Ouvrir')}</button> ` : '') + `<button class="fp-btn fp-btn-ghost fp-btn-sm" disabled style="opacity:0.5;cursor:not-allowed">${fpT('✓ Déjà inclus')}</button>`
               : a.active
                 ? (a.openFn ? `<button class="fp-btn fp-btn-primary fp-btn-sm" onclick="closeFloatPanel&&closeFloatPanel();window.${a.openFn}()">${fpT('Ouvrir')}</button> ` : '') + (_FP_QTY_ADDON_KEYS[a.key]
                     // Quantity/cumulative add-on already active → qty selector + "Ajouter" + "Désactiver"
@@ -15667,7 +15664,7 @@ const PAGE_NAMES = {
   'github-integration': 'GitHub', 'code-analysis': 'Code Analysis',
   'deployments': 'Déploiements', 'repository-health': 'Repo Health',
   'search-console': 'Search Console',
-  'crm': 'CRM Hub', 'market-intelligence': 'Market Intelligence', 'permissions': 'Permissions & Accès',
+  'crm': 'CRM Hub', 'market-intelligence': 'Market Intelligence', 'keyword-domination': 'Keyword Domination Engine', 'advanced-seo-lab': 'Advanced SEO Lab', 'backlink-intelligence': 'Backlink Intelligence', 'permissions': 'Permissions & Accès',
 };
 
 const SUB_NAVS = {
@@ -16069,6 +16066,10 @@ const FP_SELF_RENDERED_ADDON_ROUTES = new Set([
   'gbp-performance-leads',
   // [portage:seoContentDecayRadar]
   'seo-content-decay-radar',
+  // [v2:seoDataAddons]
+  'keyword-domination',
+  'advanced-seo-lab',
+  'backlink-intelligence',
 ]);
 function _doRender() {
   const page = $('#fp-page');
@@ -16330,6 +16331,20 @@ function _doRender() {
         if (root && renderAddon) renderAddon(root);
       }, 0);
       break;
+
+    // [v2:seoDataAddons]
+    case 'keyword-domination':
+    case 'advanced-seo-lab':
+    case 'backlink-intelligence': {
+      const _fpV2Key = { 'keyword-domination': 'keywordDomination', 'advanced-seo-lab': 'advancedSeoLab', 'backlink-intelligence': 'backlinkIntelligence' }[STATE.route];
+      html = '<div id="fp-addon-' + STATE.route + '"></div>';
+      setTimeout(() => {
+        const root = document.getElementById('fp-addon-' + STATE.route);
+        const renderAddon = window.FP_ADDON_RENDERERS?.[_fpV2Key];
+        if (root && renderAddon) renderAddon(root);
+      }, 0);
+      break;
+    }
     case 'alerts-center':  html = renderAlertsCenter(); break;
     case 'activity-feed':  html = renderActivityFeed(); break;
     case 'data-explorer':  html = renderDataExplorer(); break;
@@ -67513,6 +67528,11 @@ window.fpOpenGbpPerformanceLeads = function () {
 window.fpOpenSeoContentDecayRadar = function () {
   window.navigate('seo-content-decay-radar');
 };
+// [v2:seoDataAddons]
+window.fpOpenKeywordDomination = function () { window.navigate('keyword-domination'); };
+window.fpOpenAdvancedSeoLab = function () { window.navigate('advanced-seo-lab'); };
+window.fpOpenBacklinkIntelligence = function () { window.navigate('backlink-intelligence'); };
+window.fpOpenMarketIntelligence = function () { window.navigate('market-intelligence'); };
 window.navigateSub = navigateSub;
 window.apiAction   = apiAction;
 
@@ -72668,16 +72688,49 @@ window.FP_CRM_UI = {
 // ═══════════════════════════════════════════════════════════════════════════════
 window.FP_MARKET_INTEL_API = {
   async load() {
+    window.FP_DATA = window.FP_DATA || {};
+    // Add-on non actif pour cette organisation : état « verrouillé » sans appel réseau (évite un 402 inutile).
+    const _addons = STATE.me && STATE.me.addons;
+    if (_addons && typeof _addons === 'object' && !_addons.marketIntelligence) {
+      window.FP_DATA.marketIntel = { status: 'locked', loadedAt: Date.now() };
+      return;
+    }
     try {
-      const data = await apiFetch('/api/market-intelligence').catch(()=>null);
-      if (!data) return;
-      window.FP_DATA = window.FP_DATA || {};
-      window.FP_DATA.marketIntel = { ...data, loadedAt: Date.now() };
-    } catch(e) { console.warn('[FP_MARKET_INTEL_API]', e); }
+      const [data, rep] = await Promise.all([
+        apiFetch('/api/market-intelligence'),
+        apiFetch('/api/market-intelligence/reports').catch(() => null),
+      ]);
+      window.FP_DATA.marketIntel = {
+        ...data,
+        reports: rep && Array.isArray(rep.reports) ? rep.reports : [],
+        status: 'ok',
+        loadedAt: Date.now(),
+      };
+    } catch(e) {
+      console.warn('[FP_MARKET_INTEL_API]', e);
+      const _locked = e && (e.status === 402 || e.status === 403 || e.code === 'ADDON_REQUIRED');
+      window.FP_DATA.marketIntel = { status: _locked ? 'locked' : 'error', message: _locked ? '' : (e && e.message) || '', loadedAt: Date.now() };
+    }
   },
   async generateReport() {
     return await apiFetch('/api/market-intelligence/report/generate', { method:'POST', body: JSON.stringify({}) });
   },
+};
+// Génération d'un rapport : retour utilisateur honnête (succès comme échec), puis rechargement des données.
+window.fpMiGenerateReport = async function(btn) {
+  if (btn) btn.disabled = true;
+  showToast('info', fpT('Génération du rapport…'));
+  try {
+    await window.FP_MARKET_INTEL_API.generateReport();
+    await window.FP_MARKET_INTEL_API.load();
+    window._miTab = 'reports';
+    showToast('success', fpT('Rapport enregistré.'));
+  } catch (e) {
+    showToast('error', (e && e.message) || fpT('Impossible de générer le rapport.'));
+  } finally {
+    if (btn) btn.disabled = false;
+    render();
+  }
 };
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -73023,6 +73076,28 @@ function renderMarketIntelligence() {
   const plan = STATE.me?.plan || 'Pro';
   const isUltra = plan === 'Agency' || plan === 'Ultra';
   const mi = window.FP_DATA?.marketIntel || {};
+  if (mi.status === 'locked' || mi.status === 'error' || !mi.status) {
+    const _miPrice = STATE.billingCatalog && STATE.billingCatalog.addonsByKey && STATE.billingCatalog.addonsByKey.marketIntelligence;
+    const _miEur = _miPrice && Number(_miPrice.priceMinor) > 0 ? ((Number(_miPrice.priceMinor) / 100) % 1 === 0 ? String(Number(_miPrice.priceMinor) / 100) : (Number(_miPrice.priceMinor) / 100).toFixed(2).replace('.', ',')) + ' €/mois' : '';
+    const _head = `<div class="fp-section-header"><div><h1>🧠 Market Intelligence</h1><div class="fp-section-sub">${fpT('Tendances · Opportunités · Mouvements concurrents · Signaux marché')}</div></div></div>`;
+    if (mi.status === 'locked') {
+      return _head + `<div class="fp-card" data-fp-state="locked" style="text-align:center;padding:32px">
+        <div style="font-size:32px;margin-bottom:12px">🔒</div>
+        <div style="font-size:14px;font-weight:700;margin-bottom:6px">${fpT('Add-on AI Market Intelligence non activé')}</div>
+        <div style="font-size:12px;color:var(--fp-text-muted);margin-bottom:16px">${fpT('Activez l’add-on depuis Facturation pour accéder aux tendances, opportunités et rapports de marché.')}${_miEur ? ' ' + escHtml(_miEur) + '.' : ''}</div>
+        <button class="fp-btn fp-btn-primary" onclick="navigate('addons')">${fpT('Voir les add-ons')}</button>
+      </div>`;
+    }
+    if (mi.status === 'error') {
+      return _head + `<div class="fp-card" data-fp-state="error" role="alert" style="text-align:center;padding:32px">
+        <div style="font-size:14px;font-weight:700;margin-bottom:6px">${fpT('Données de marché indisponibles')}</div>
+        <div style="font-size:12px;color:var(--fp-text-muted);margin-bottom:16px">${escHtml(mi.message || fpT('Réessayez dans un instant.'))}</div>
+        <button class="fp-btn fp-btn-primary" onclick="window.FP_MARKET_INTEL_API.load().then(()=>render())">${fpT('Réessayer')}</button>
+      </div>`;
+    }
+    setTimeout(() => { window.FP_MARKET_INTEL_API.load().then(() => render()); }, 0);
+    return _head + `<div class="fp-card" role="status" style="text-align:center;padding:32px;color:var(--fp-text-muted)">${fpT('Chargement des données de marché…')}</div>`;
+  }
   const trends = mi.trends || [];
   const opportunities = mi.opportunities || [];
   const movements = mi.competitor_movements || [];
@@ -73042,26 +73117,26 @@ function renderMarketIntelligence() {
         <div class="fp-section-sub">Tendances · Opportunités · Mouvements concurrents · Signaux marché</div>
       </div>
       <div class="fp-section-actions">
-        <button class="fp-btn fp-btn-ghost fp-btn-sm" onclick="window.FP_MARKET_INTEL_API?.load().then(()=>render(STATE.currentSection))">⟳ Actualiser</button>
-        <button class="fp-btn fp-btn-primary fp-btn-sm" onclick="showToast('info', fpT('Génération rapport IA…'));window.FP_MARKET_INTEL_API?.generateReport().then(r=>{showToast('success', fpT('Rapport généré !'));window.FP_MARKET_INTEL_API.load();render(STATE.currentSection)})">🤖 Générer rapport IA</button>
+        <button class="fp-btn fp-btn-ghost fp-btn-sm" onclick="window.FP_MARKET_INTEL_API?.load().then(()=>render())">⟳ Actualiser</button>
+        <button class="fp-btn fp-btn-primary fp-btn-sm" onclick="window.fpMiGenerateReport(this)">📋 Enregistrer un rapport</button>
       </div>
     </div>
 
     ${aiBlock(
       trends.length>0
         ? `${stats.emergingTrends||0} tendance${(stats.emergingTrends||0)>1?'s':''} émergente${(stats.emergingTrends||0)>1?'s':''} détectée${(stats.emergingTrends||0)>1?'s':''}. Score opportunité moyen : <strong>${stats.avgOpportunityScore||0}/100</strong>. ${opportunities.length>0?`<strong>${opportunities.length} opportunité${opportunities.length>1?'s':''}</strong> à saisir dès maintenant.`:''}`
-        : 'Analyse du marché en cours. Les tendances et opportunités seront détectées automatiquement.',
-      ['Voir les opportunités', 'Analyser les concurrents', 'Générer rapport stratégique']
+        : 'Aucune donnée de marché mesurée pour le moment. Les tendances sont calculées à partir de Google Search Console (deux périodes de 28 jours) et les mouvements à partir des classements concurrents suivis.',
+      ['Voir les opportunités', 'Analyser les concurrents']
     )}
 
     <!-- STAT ROW -->
     <div class="fp-stat-row fp-mb-16">
-      ${statCard('Tendances détectées', String(trends.length), `dont ${stats.emergingTrends||0} émergentes`, 'up')}
-      ${statCard('Score moy. opport.', String(stats.avgOpportunityScore||0)+'/100', 'potentiel de croissance', stats.avgOpportunityScore>70?'up':'neutral')}
-      ${statCard('Opportunités', String(opportunities.length), 'à exploiter maintenant', 'up')}
-      ${statCard('Mouvements concurrents', String(movements.length), 'détectés ce mois', movements.length>0?'down':'up')}
+      ${statCard('Tendances détectées', String(trends.length), `dont ${stats.emergingTrends||0} émergentes`, trends.length>0?'up':'neutral')}
+      ${statCard('Score moy. opport.', opportunities.length>0 ? String(stats.avgOpportunityScore||0)+'/100' : '—', 'potentiel de croissance', stats.avgOpportunityScore>70?'up':'neutral')}
+      ${statCard('Opportunités', String(opportunities.length), 'calculées sur vos données', opportunities.length>0?'up':'neutral')}
+      ${statCard('Mouvements concurrents', String(movements.length), 'détectés ce mois', movements.length>0?'down':'neutral')}
       ${statCard('Signaux marché', String(signals.length), 'actifs', signals.filter(s=>s.severity==='critical').length>0?'down':'neutral')}
-      ${statCard('Rapports IA', String(reports.length), 'générés', 'up')}
+      ${statCard('Rapports enregistrés', String(reports.length), 'dans l’historique', reports.length>0?'up':'neutral')}
     </div>
 
     <!-- TABS -->
@@ -73079,6 +73154,7 @@ function renderMarketIntelligence() {
         <!-- TOP TRENDS -->
         <div class="fp-card">
           <div class="fp-card-title" style="margin-bottom:12px">🔥 Top tendances</div>
+          ${trends.length===0 ? `<div style="text-align:center;padding:16px;color:var(--fp-text-muted);font-size:12px">Aucune tendance mesurée. Connectez Google Search Console et synchronisez au moins deux périodes de 28 jours.</div>` : ''}
           ${trends.slice(0,5).map((t) => `
             <div style="display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid rgba(255,255,255,0.04)">
               ${trendDir(t.trend_direction)}
@@ -73096,6 +73172,7 @@ function renderMarketIntelligence() {
         <!-- TOP OPPORTUNITIES -->
         <div class="fp-card">
           <div class="fp-card-title" style="margin-bottom:12px">💎 Meilleures opportunités</div>
+          ${opportunities.length===0 ? `<div style="text-align:center;padding:16px;color:var(--fp-text-muted);font-size:12px">Aucune opportunité calculée pour le moment.</div>` : ''}
           ${opportunities.slice(0,4).map((o) => `
             <div style="padding:10px 0;border-bottom:1px solid rgba(255,255,255,0.04)">
               <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin-bottom:4px">
@@ -73132,7 +73209,8 @@ function renderMarketIntelligence() {
     ` : activeTab==='trends' ? `
       <div class="fp-card">
         <div class="fp-card-title" style="margin-bottom:14px">📈 Tendances marché</div>
-        <div style="overflow-x:auto">
+        ${trends.length===0 ? `<div style="text-align:center;padding:24px;color:var(--fp-text-muted);font-size:12px">Aucune tendance mesurée pour le moment. Connectez Google Search Console et synchronisez vos données.</div>` : ''}
+        <div style="overflow-x:auto;${trends.length===0?'display:none':''}">
           <table class="fp-data-table">
             <thead><tr><th>Mot-clé</th><th style="text-align:center">Direction</th><th style="text-align:center">Croissance</th><th style="text-align:center">Volume</th><th style="text-align:center">Score</th><th style="text-align:center">Compétition</th><th>Zone</th><th style="text-align:center">Émergent</th></tr></thead>
             <tbody>
@@ -73151,6 +73229,7 @@ function renderMarketIntelligence() {
         </div>
       </div>
     ` : activeTab==='opportunities' ? `
+      ${opportunities.length===0 ? `<div class="fp-card" style="text-align:center;padding:24px;color:var(--fp-text-muted);font-size:12px">Aucune opportunité calculée pour le moment.</div>` : ''}
       <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px">
         ${opportunities.map((o) => `
           <div style="padding:16px;border-radius:12px;border:1px solid rgba(255,255,255,0.07);background:var(--fp-inner-card);border-top:3px solid ${o.score>=80?'var(--fp-success)':o.score>=60?'var(--fp-warning)':'var(--fp-text-faint)'}">
@@ -73165,14 +73244,14 @@ function renderMarketIntelligence() {
               ${o.timeframe?`<span style="font-size:9px;padding:2px 8px;border-radius:8px;background:var(--fp-track);color:var(--fp-text-faint)">${o.timeframe}</span>`:''}
             </div>
             ${o.estimated_traffic?`<div style="font-size:11px;color:var(--fp-success);font-weight:600">📈 +${(o.estimated_traffic).toLocaleString(getLocale())} visites/mois estimées</div>`:''}
-            <button class="fp-btn fp-btn-primary fp-btn-sm" style="width:100%;font-size:10px;margin-top:10px" onclick="_fpMQ(o.title||o.keyword||'Opportunité','Keywords','high',true)">⚡ Créer mission</button>
+            <button class="fp-btn fp-btn-primary fp-btn-sm" style="width:100%;font-size:10px;margin-top:10px" data-title="${escHtml(o.title||o.keyword||'Opportunité')}" onclick="window._fpMQ(this.dataset.title,'Keywords','high',true)">⚡ Créer mission</button>
           </div>
         `).join('')}
       </div>
     ` : activeTab==='competitors' ? `
       <div class="fp-card">
         <div class="fp-card-title" style="margin-bottom:14px">⚔️ Mouvements concurrents</div>
-        ${movements.length===0 ? `<div style="text-align:center;padding:24px;color:var(--fp-text-muted);font-size:12px">Aucun mouvement concurrent détecté. Lancez une analyse pour commencer.</div>` : movements.map((m) => `
+        ${movements.length===0 ? `<div style="text-align:center;padding:24px;color:var(--fp-text-muted);font-size:12px">Aucun mouvement concurrent détecté. Il faut au moins deux relevés de position par concurrent suivi.</div>` : movements.map((m) => `
           <div style="display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid rgba(255,255,255,0.04)">
             <div style="font-size:20px">${m.impact_level==='high'?'🚨':m.impact_level==='medium'?'⚠️':'ℹ️'}</div>
             <div style="flex:1">
@@ -73192,8 +73271,8 @@ function renderMarketIntelligence() {
         <div class="fp-card" style="text-align:center;padding:32px">
           <div style="font-size:32px;margin-bottom:12px">🤖</div>
           <div style="font-size:14px;font-weight:700;color:var(--fp-text);margin-bottom:6px">Aucun rapport généré</div>
-          <div style="font-size:12px;color:var(--fp-text-muted);margin-bottom:16px">Générez votre premier rapport IA de Market Intelligence.</div>
-          <button class="fp-btn fp-btn-primary" onclick="showToast('info', fpT('Génération…'));window.FP_MARKET_INTEL_API?.generateReport().then(r=>{showToast('success', fpT('Rapport prêt !'));window.FP_MARKET_INTEL_API.load();render(STATE.currentSection)})">🤖 Générer rapport IA</button>
+          <div style="font-size:12px;color:var(--fp-text-muted);margin-bottom:16px">Enregistrez un instantané de vos données de marché mesurées.</div>
+          <button class="fp-btn fp-btn-primary" onclick="window.fpMiGenerateReport(this)">📋 Enregistrer un rapport</button>
         </div>
       ` : reports.map((r) => `
         <div class="fp-card fp-mb-12">
