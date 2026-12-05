@@ -9,11 +9,12 @@ import { runInNewContext } from "node:vm";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ orgDb: vi.fn() }));
-// La garde de propriete du site lit `db` (hors RLS) : chaine select/from/where/limit -> aucune ligne.
-vi.mock("drizzle-orm", async (orig) => ({ ...(await orig<typeof import("drizzle-orm")>()), eq: vi.fn(() => ({})) }));
-vi.mock("@workspace/db", () => ({
-  db: { select: () => ({ from: () => ({ where: () => ({ limit: async () => [] }) }) }) }, behaviorSiteTokensTable: {}, behaviorEventsTable: {}, croExperimentsTable: {},
-}));
+vi.mock("@workspace/db", () => {
+  // Ownership guard (site claim) reads via the superuser db: no existing owner here.
+  const chain = { from: () => chain, where: () => chain, limit: async () => [] };
+  return { db: { select: () => chain }, behaviorSiteTokensTable: {}, behaviorEventsTable: {}, croExperimentsTable: {} };
+});
+vi.mock("drizzle-orm", () => ({ eq: () => ({}), and: () => ({}), sql: () => ({}) }));
 vi.mock("../middlewares/planGate.js", () => ({
   requireAddon: () => (_r: unknown, _s: unknown, next: () => void) => next(),
   resolveOrgAddonEntitlement: async () => "granted",

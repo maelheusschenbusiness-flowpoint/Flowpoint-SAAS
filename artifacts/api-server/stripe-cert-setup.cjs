@@ -41,7 +41,7 @@ const ADDONS = [
   { key: 'reviewIntelligence',    price: 1900, qty: false },
   { key: 'localDominationMaps',   price: 2400, qty: false },
   { key: 'aiCro',                 price: 3400, qty: false },
-  { key: 'behavioralAI',          price: 4400, qty: false },
+  { key: 'behavioralAI',          price: 3400, qty: false },
   { key: 'revenueLeak',           price: 2900, qty: false },
   { key: 'abTestingAI',           price: 2400, qty: false },
   { key: 'whiteLabel',            price: 1700, qty: false },

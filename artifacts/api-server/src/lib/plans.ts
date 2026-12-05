@@ -404,7 +404,7 @@ export const ADDON_DEFINITIONS: Record<string, AddonDefinition> = {
   reviewIntelligence:   { name: "Review Intelligence",      category: "Local SEO",    description: "Analyse des avis et réponses IA", priceEur: 19, oneTime: false, quantity: false },
   localDominationMaps:  { name: "Local Domination Maps",    category: "Local SEO",    description: "Cartographie de visibilité locale", priceEur: 24, oneTime: false, quantity: false },
   aiCro:                { name: "AI CRO Strategist",        category: "Conversion",   description: "Recommandations CRO et A/B tests IA", priceEur: 34, oneTime: false, quantity: false },
-  behavioralAI:         { name: "Behavioral AI",            category: "Conversion",   description: "Analyse comportementale et insights IA", priceEur: 44, oneTime: false, quantity: false },
+  behavioralAI:         { name: "Behavioral AI",            category: "Conversion",   description: "Analyse comportementale et insights IA", priceEur: 34, oneTime: false, quantity: false },
   revenueLeak:          { name: "Revenue Leak AI",          category: "Conversion",   description: "Détection des pertes de revenus", priceEur: 29, oneTime: false, quantity: false },
   abTestingAI:          { name: "AB Testing IA",            category: "Conversion",   description: "Expérimentation A/B assistée par IA", priceEur: 24, oneTime: false, quantity: false },
   whiteLabel:           { name: "White-Label Exports",      category: "Reporting",    description: "Exports PDF à votre marque", priceEur: 17, oneTime: false, quantity: false },
@@ -474,10 +474,13 @@ export const COMING_SOON_ADDONS = new Set<string>([
   "reviewIntelligence",
   // localDominationMaps / zapierIntegration : remis en vente (Pro/Ultra, via _PRO_EXCLUSIVE) apres certification.
   // ── No requireAddon gate in any route ─────────────────────────────────────
-  // slaMonitoring: no requireAddon("slaMonitoring",...) found in any route file.
-  // Buying it unlocks nothing. Existing /betterstack/monitors/:id/sla is ungated.
+  // slaMonitoring: les routes SLA Better Stack (/betterstack/monitors/:id/sla, export CSV,
+  // cibles) sont gardees par requireAddon("slaMonitoring"). Reste non achetable : certification
+  // reelle Better Stack QA en attente.
   "slaMonitoring",
-  // globalMonitoring: no routes exist.
+  // globalMonitoring: /betterstack/global-overview est garde par requireAddon et renvoie 503
+  // configured:false sans Better Stack. Resume les regions configurees (agregat par moniteur,
+  // pas de controle regional independant). Reste non achetable (decision proprietaire).
   "globalMonitoring",
   // aiContentStrategist / abTestingAI: no routes exist.
   // backlinkIntelligence: moved to BETA_ADDONS — route /seo/backlinks exists with
@@ -490,10 +493,20 @@ export const COMING_SOON_ADDONS = new Set<string>([
   "aiWorkflows",
 
   // ── Routes exist but not commercially released ─────────────────────────────
-  // [CERT ONLY] crmIntegration retire de COMING_SOON pour la build beta de certification.
+  // HubSpot (OAuth, synchronisation manuelle des contacts, webhooks signes) est
+  // implemente et teste contre une fausse API, mais JAMAIS certifie contre un vrai
+  // HubSpot ; les autres CRM repondent 501. Reste non achetable tant que la
+  // certification fournisseur (docs/CRM-INTEGRATIONS.md) n'est pas faite.
+  "crmIntegration",
+
   // ssoEnterprise: sso.ts line 82 TODO, SAML_ROADMAP_PROVIDERS → 501.
   // Only Google Workspace OIDC works today (plan feature, not this addon).
   "ssoEnterprise",
+
+  // aiGbpPosting : publication via l'API Google Business Profile, dont le quota est a 0 (acces non approuve ;
+  // FlowPoint n'a pas de fiche d'etablissement). Vente fermee tant que l'API n'est pas operationnelle.
+  // Definition, lignes org_addons, droits et abonnements existants CONSERVES ; routes /gbp-posts protegees par requireAddon.
+  "aiGbpPosting",
 
   // customDomain: route exists but feature is not commercially available yet for
   // Standard/Pro. Included in Ultra but still "coming soon" functionally.
@@ -534,8 +547,6 @@ export const COMING_SOON_ADDONS = new Set<string>([
  *                        volontairement hors BETA_ADDONS.
  */
 export const BETA_ADDONS = new Set<string>([
-  // [CERT ONLY — DO NOT MERGE] CRM achetable sur la build beta de certification.
-  "crmIntegration",
   // Beta describes feature maturity, NOT commercial mode.
   // A beta add-on CAN be included in a plan (e.g. Ultra) — it then shows as
   // "🧪 Beta — Inclus dans votre plan" and cannot be re-purchased.
@@ -548,8 +559,6 @@ export const BETA_ADDONS = new Set<string>([
   // Couverture données partielle / DFS non complète
   "aiForecasting",
   "marketIntelligence",
-  // Dépendance OAuth externe
-  "aiGbpPosting",
   // Route /seo/backlinks réelle + requireAddon gate. DFS backlink integration
   // partielle (endpoint live, couverture données limitée). Inclus Pro & Ultra.
   "backlinkIntelligence",
@@ -647,7 +656,7 @@ export const PLAN_INCLUDED_ADDONS: Record<string, ReadonlySet<string>> = {
     // BETA + included: status=beta, commercial mode=included. Renders as "🧪 Bêta — Inclus".
     "backlinkIntelligence",
     // Granular RBAC (custom roles, workspace permissions, SSO compat). Live price ID.
-    // Pro-purchasable already (_PRO_EXCLUSIVE); no Ultra-only backend guard.
+    // Included-only (non vendable, comme advancedWebhooks) ; garde serveur requireAddon sur les routes de roles personnalises (routes/permissions.ts).
     "enterprisePermissions",
   ]),
   ultra: new Set<string>([
@@ -731,15 +740,15 @@ const _STANDARD_PURCHASABLE = new Set<string>([
 const _PRO_EXCLUSIVE = new Set<string>([
   // NOTE: COMING_SOON_ADDONS must never appear here — they are not purchasable.
   // Removed: globalMonitoring, slaMonitoring, aiContentStrategist, abTestingAI,
-  //          crmIntegration, aiExecutiveReport, aiWorkflows (all COMING_SOON)
-  // localDominationMaps / zapierIntegration : remis en vente (Pro/Ultra), hors COMING_SOON.
+  //          crmIntegration, aiExecutiveReport, aiWorkflows, localDominationMaps,
+  //          zapierIntegration (all COMING_SOON)
   "keywordDomination",
-  "aiGbpPosting", "localDominationMaps",
-  "aiCro", "behavioralAI", "revenueLeak",
+  // localDominationMaps / zapierIntegration : remis en vente (Pro/Ultra), hors COMING_SOON.
+  "localDominationMaps",
   "zapierIntegration",
+  "aiCro", "behavioralAI", "revenueLeak",
   "aiForecasting", "marketIntelligence",
-  "enterprisePermissions",
-  "crmIntegration", // [CERT ONLY — DO NOT MERGE]
+  // enterprisePermissions / advancedWebhooks : inclus Pro/Ultra (PLAN_INCLUDED_ADDONS), non vendables.
 ]);
 
 const _ULTRA_EXCLUSIVE = new Set<string>([
@@ -895,6 +904,13 @@ PRICE_GATED_ADDONS["gbpPerformanceLeads"] = {
   definition: { name: "GBP Performance & Leads", category: "Local SEO", description: "Performances GBP réelles, objectifs configurables et alertes de baisse des actions locales.", priceEur: 15, oneTime: false, quantity: false },
   priceEnvVar: "STRIPE_PRICE_ID_GBP_PERFORMANCE_LEADS",
   testPriceEnvVars: ["STRIPE_TEST_PRICE_ID_ADDON_GBP_PERFORMANCE"],
+};
+
+// [portage:seoContentDecayRadar] cle distincte de aiContentStrategist (qui reste « AI Content Strategist », 34 EUR, coming_soon).
+PRICE_GATED_ADDONS["seoContentDecayRadar"] = {
+  definition: { name: "SEO Content Decay Radar", category: "SEO", description: "Repère les baisses de clics, de position et les CTR faibles par rapport aux pages GSC comparables.", priceEur: 12, oneTime: false, quantity: false },
+  priceEnvVar: "STRIPE_PRICE_ID_SEO_CONTENT_DECAY_RADAR",
+  testPriceEnvVars: ["STRIPE_TEST_PRICE_ID_ADDON_SEO_CONTENT_DECAY_RADAR"],
 };
 
 function isStripeTestModeActive(): boolean {

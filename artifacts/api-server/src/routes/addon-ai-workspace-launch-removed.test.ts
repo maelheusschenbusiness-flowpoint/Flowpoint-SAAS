@@ -93,3 +93,48 @@ describe("aiWorkspaceLaunch : retire (410 comme prioritySupport)", () => {
     expect(Object.keys(res.body.orgAddons ?? {})).toContain("monitorsPack10");
   });
 });
+
+describe("aiWorkspaceLaunch : routes residuelles /ai-workspace-launch -> 410 ADDON_REMOVED", () => {
+  async function buildLaunchApp() {
+    const { default: launchRouter } = await import("./ai-workspace-launch.js");
+    const app = express();
+    app.use(express.json());
+    app.use(launchRouter);
+    return app;
+  }
+
+  it.each([
+    ["post", "/ai-workspace-launch"],
+    ["get", "/ai-workspace-launch/sess-1"],
+    ["get", "/ai-workspace-launch"],
+    ["put", "/ai-workspace-launch/sess-1"],
+    ["delete", "/ai-workspace-launch/sess-1"],
+  ])("%s %s -> 410 ADDON_REMOVED, aucun appel Stripe ni base", async (method, path) => {
+    const { pool } = await import("@workspace/db");
+    const queryBefore = (pool.query as ReturnType<typeof vi.fn>).mock.calls.length;
+    const res = await (request(await buildLaunchApp()) as unknown as Record<string, (p: string) => request.Test>)[method](path).send({ siteUrl: "https://example.com" });
+    expect(res.status).toBe(410);
+    expect(res.body.code).toBe("ADDON_REMOVED");
+    expect(stripeSyncCalls).toEqual([]);
+    expect((pool.query as ReturnType<typeof vi.fn>).mock.calls.length).toBe(queryBefore);
+  });
+
+  it("le module de route n'importe plus ni IA, ni base, ni journal d'activite (aucune ecriture possible)", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { fileURLToPath } = await import("node:url");
+    const src = readFileSync(fileURLToPath(new URL("./ai-workspace-launch.ts", import.meta.url)), "utf8");
+    expect(src).not.toMatch(/from "@workspace\/db"|ai-provider|ai-engine|services\/store|INSERT INTO/);
+  });
+});
+
+describe("aiWorkspaceLaunch : assistant du tableau de bord retire (les deux copies)", () => {
+  it.each([
+    ["src/frontend/dashboard.js", "../../../../src/frontend/dashboard.js"],
+    ["artifacts/flowpoint-export/dashboard.js", "../../../flowpoint-export/dashboard.js"],
+  ])("%s : aucun assistant, aucun appel /api/ai-workspace-launch, aucune entree window.*", async (_name, rel) => {
+    const { readFileSync } = await import("node:fs");
+    const { fileURLToPath } = await import("node:url");
+    const js = readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8");
+    expect(js).not.toMatch(/AIWorkspaceLaunch|\/api\/ai-workspace-launch|fp-awl|\bawlGo\b|_awlAnimate|_awlResults/);
+  });
+});

@@ -1,0 +1,13 @@
+{
+  "uid": "flowpoint_crm_webhooks",
+  "type": "webhooks",
+  "config": {
+    "settings": { "targetUrl": "https://flowpoint-test.onrender.com/api/crm/webhook/hubspot", "maxConcurrentRequests": 10 },
+    "subscriptions": {
+      "crmObjects": [
+        { "subscriptionType": "object.creation", "objectType": "contact", "active": true },
+        { "subscriptionType": "object.propertyChange", "objectType": "contact", "propertyName": "email", "active": true }
+      ]
+    }
+  }
+}

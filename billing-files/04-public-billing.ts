@@ -277,7 +277,7 @@ const ADDON_PRICES_EUR_CENTS: Record<string, number> = {
   backlinkIntelligence: 2400,  aiContentStrategist:  3400,
   gbpSlots10:           1900,  aiGbpPosting:         2900,
   reviewIntelligence:   1900,  localDominationMaps:  2400,
-  aiCro:                3400,  behavioralAI:         4400,
+  aiCro:                3400,  behavioralAI:         3400,
   revenueLeak:          2900,  abTestingAI:          2400,
   whiteLabel:           1700,  agencyPacks:          4900,
   aiExecutiveReport:    2400,  aiForecasting:        3900,

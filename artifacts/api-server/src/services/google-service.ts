@@ -562,21 +562,21 @@ export async function publishGBPPost(
     if (/not connected|no refresh token/i.test(msg)) return { ok: false, error: msg, code: "GOOGLE_NOT_CONNECTED" };
     return { ok: false, error: msg, code: "GOOGLE_AUTH_FAILED" };
   }
-  let v4Location: string;
+  // Lot 2 : les emplacements synchronises via Business Information API (« locations/ID ») sont
+  // convertis en nom v4 (« accounts/A/locations/ID ») ; un nom v4 est utilise tel quel.
+  let v4Name: string;
   try {
-    v4Location = await resolveV4LocationName(orgId, locationName);
+    v4Name = await resolveV4LocationName(orgId, locationName);
   } catch (e: any) {
-    // Lieu inconnu (aucune synchronisation GBP) : refus explicite, jamais un faux succes.
-    return { ok: false, error: e?.message ?? "Unknown GBP location", code: "GBP_API_REJECTED" };
+    return { ok: false, error: e?.message, code: "GBP_API_REJECTED" };
   }
   try {
     const res = await fetch(
-      `${GBP_V4_URL}/${v4Location}/localPosts`,
+      `${GBP_V4_URL}/${v4Name}/localPosts`,
       {
         method:  "POST",
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-        // v4 localPosts.create exige topicType ; STANDARD = mise a jour simple.
-        body:    JSON.stringify({ languageCode: "fr", topicType: "STANDARD", ...post }),
+        body:    JSON.stringify(post),
         signal:  AbortSignal.timeout(12_000),
       }
     );

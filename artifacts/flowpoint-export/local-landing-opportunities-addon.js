@@ -38,6 +38,7 @@
       });
       root.addEventListener("click", event => {
         if (event.target.closest("[data-llo-retry]")) window.FP_ADDON_RENDERERS.localLandingOpportunities(root, true);
+        if (event.target.closest("[data-llo-connect]") && window.navigate) window.navigate("integrations");
       });
     }
     const state = root.querySelector("[data-llo-state]");
@@ -67,7 +68,11 @@
         <div>${esc(item.impressions)} ${t("impressions")} · ${esc(item.clicks)} ${t("clics")} · ${t("Position moyenne")} ${esc(item.averagePosition)}</div>
         <div>${esc(t(item.recommendation))}</div>
         <small>${esc(t(item.evidence))}</small>
-      </article>`).join("") : `<p>${t("Aucune requête ne correspond aux critères enregistrés sur les 28 derniers jours. Vérifiez la connexion Search Console ou ajustez les services, zones et seuils.")}</p>`}
+      </article>`).join("") : (data.state === "gsc_not_connected"
+        ? `<p>${t("Google Search Console n’est pas connecté : aucune requête réelle à analyser.")}</p><button type="button" class="fp-btn fp-btn-primary" data-llo-connect>${t("Connecter Google Search Console")}</button>`
+        : data.state === "no_data"
+          ? `<p>${t("Google Search Console est connecté, mais aucune requête n’a encore été synchronisée sur les 28 derniers jours.")}</p>`
+          : `<p>${t("Aucune requête ne correspond aux critères enregistrés sur les 28 derniers jours. Ajustez les services, zones et seuils.")}</p>`)}
       </div>`;
     } catch (error) {
       state.setAttribute("role", "alert");

@@ -112,7 +112,7 @@ Les add-ons s'ajoutent à n'importe quel plan actif. Certains sont déjà **incl
 | Clé | Nom affiché | Prix |
 |-----|-------------|------|
 | `aiCro` | AI CRO Strategist | 34 €/mois |
-| `behavioralAI` | Behavioral AI | 44 €/mois |
+| `behavioralAI` | Behavioral AI | 34 €/mois |
 | `revenueLeak` | Revenue Leak AI | 29 €/mois |
 | `abTestingAI` | AB Testing IA | 24 €/mois |
 

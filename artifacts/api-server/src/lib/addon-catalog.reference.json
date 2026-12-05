@@ -53,6 +53,19 @@
       "op": "remove",
       "key": "aiWorkspaceLaunch",
       "source": "arbitrage du propriétaire 24/11/2026 : retiré définitivement de l'offre commerciale (REMOVED_ADDONS ; clé conservée pour les lignes historiques, aucun produit/prix Stripe supprimé)"
+    },
+    {
+      "op": "status",
+      "keys": [
+        "localDominationMaps",
+        "zapierIntegration"
+      ],
+      "to": "available",
+      "plansAllowed": [
+        "pro",
+        "ultra"
+      ],
+      "source": "REMISE EN VENTE (PR #542, validation du proprietaire en attente du controle des prix LIVE) : Pro + Ultra, pas Standard."
     }
   ],
   "notes": [
@@ -61,7 +74,9 @@
     "type: feature|capacity|ai-credits|retention|seats ; status: available|coming_soon|beta|retired|removed ; plansAllowed = isPlanAllowedAddon (achat), plansIncluded = PLAN_INCLUDED_ADDONS.",
     "inBranch=false : clé validée mais pas encore portée sur Flowpoint (lot 2 / SEO Content Decay Radar). Le test exige qu'elle soit absente du code ; son portage doit passer inBranch à true avec son statut exact.",
     "gating=price-gated : add-on du lot 1 ouvert uniquement quand sa variable de prix Stripe est configurée (applyPriceGatedAddons) ; le test l'ouvre avec des variables factices.",
-    "Droits acquis (grandfathering) : keywordDomination n'est plus inclus dans Ultra (matrice officielle) mais les organisations créées avant GRANDFATHER_CUTOFF_ISO (lib/plans.ts) conservent leur inclusion ; champ grandfatheredIncluded. Ultra = 10 inclusions (six Pro dont retention90d + customDomain, behavioralAI, aiForecasting, retention365d)."
+    "Droits acquis (grandfathering) : keywordDomination n'est plus inclus dans Ultra (matrice officielle) mais les organisations créées avant GRANDFATHER_CUTOFF_ISO (lib/plans.ts) conservent leur inclusion ; champ grandfatheredIncluded. Ultra = 10 inclusions (six Pro dont retention90d + customDomain, behavioralAI, aiForecasting, retention365d).",
+    "REMISE EN VENTE (PR #542) : localDominationMaps et zapierIntegration passent available (Pro + Ultra) ; repartition par plan mise a jour, nombre de cartes inchange (39 garde ouverte / 35 fermee).",
+    "Portage lot 2 (PR #517, BROUILLON) : quatre add-ons garde prix (agencyPortfolioPriorities, gbpPerformanceLeads, localLandingOpportunities, localPresenceOptimizer) declares dans la reference ; invisibles et non achetables tant qu'aucune variable de prix n'est posee (35 cartes garde fermee, 43 garde ouverte)."
   ],
   "addons": [
     {
@@ -216,8 +231,12 @@
       "key": "seoContentDecayRadar",
       "label": "SEO Content Decay Radar",
       "type": "feature",
-      "status": "coming_soon",
-      "plansAllowed": [],
+      "status": "available",
+      "plansAllowed": [
+        "standard",
+        "pro",
+        "ultra"
+      ],
       "plansIncluded": [],
       "price": {
         "amountMinor": 1200,
@@ -225,8 +244,9 @@
         "interval": "month"
       },
       "quantity": false,
-      "inBranch": false,
-      "source": "PR #183 (6b6840e8, 2026-10-18) ; docs/beta2-addon-matrix.md #14 ; addon-v1-testing-boundary.md (module SEO Content Decay Radar des 16) ; message propriétaire 2026-11-21 19:39 (clé distincte) ; commit 690b4d4f (2026-11-21)"
+      "inBranch": true,
+      "gating": "price-gated",
+      "source": "PR #183 (6b6840e8, 2026-10-18) ; docs/beta2-addon-matrix.md #14 ; addon-v1-testing-boundary.md (module SEO Content Decay Radar des 16) ; message propriétaire 2026-11-21 19:39 (clé distincte) ; commit 690b4d4f (2026-11-21) ; portage sur Flowpoint sous garde prix (STRIPE_PRICE_ID_SEO_CONTENT_DECAY_RADAR)"
     },
     {
       "key": "seoChangeImpact",
@@ -267,7 +287,7 @@
       },
       "quantity": false,
       "inBranch": true,
-      "source": ".agents/memory/addon-v1-testing-boundary.md (huit remplaçants approuvés avec prix cibles par le propriétaire) ; docs/beta2-addon-matrix.md #22 ; ajout commit 712185fe (2026-10-24), prix 19 € ; PR #517 (portage lot 2 depuis Test-Replit, garde prix : invisible et non achetable sans variable de prix Stripe) ; integre sur la branche de certification ; .agents/memory/addon-v1-testing-boundary.md (huit remplacants approuves)",
+      "source": ".agents/memory/addon-v1-testing-boundary.md (huit remplaçants approuvés avec prix cibles par le propriétaire) ; docs/beta2-addon-matrix.md #22 ; ajout commit 712185fe (2026-10-24), prix 19 € ; Portage lot 2 (PR #517) : garde prix FERMEE tant qu'aucune variable STRIPE_PRICE_ID_* n'est posee (invisible, non achetable) ; DRAFT.",
       "gating": "price-gated"
     },
     {
@@ -346,7 +366,7 @@
       },
       "quantity": false,
       "inBranch": true,
-      "source": ".agents/memory/addon-v1-testing-boundary.md (huit remplaçants approuvés avec prix cibles par le propriétaire) ; docs/beta2-addon-matrix.md #17 ; ajout PR #269 (4f6517c8, 2026-10-23), prix 15 € ; PR #517 (portage lot 2 depuis Test-Replit, garde prix : invisible et non achetable sans variable de prix Stripe) ; integre sur la branche de certification ; .agents/memory/addon-v1-testing-boundary.md (huit remplacants approuves)",
+      "source": ".agents/memory/addon-v1-testing-boundary.md (huit remplaçants approuvés avec prix cibles par le propriétaire) ; docs/beta2-addon-matrix.md #17 ; ajout PR #269 (4f6517c8, 2026-10-23), prix 15 € ; Portage lot 2 (PR #517) : garde prix FERMEE tant qu'aucune variable STRIPE_PRICE_ID_* n'est posee (invisible, non achetable) ; DRAFT.",
       "gating": "price-gated"
     },
     {
@@ -367,18 +387,15 @@
       },
       "quantity": false,
       "inBranch": true,
-      "source": ".agents/memory/addon-v1-testing-boundary.md (huit remplaçants approuvés avec prix cibles par le propriétaire) ; docs/beta2-addon-matrix.md #19 ; ajout commit 681c77cf (2026-10-23), prix 15 € ; PR #517 (portage lot 2 depuis Test-Replit, garde prix : invisible et non achetable sans variable de prix Stripe) ; integre sur la branche de certification ; .agents/memory/addon-v1-testing-boundary.md (huit remplacants approuves)",
+      "source": ".agents/memory/addon-v1-testing-boundary.md (huit remplaçants approuvés avec prix cibles par le propriétaire) ; docs/beta2-addon-matrix.md #19 ; ajout commit 681c77cf (2026-10-23), prix 15 € ; Portage lot 2 (PR #517) : garde prix FERMEE tant qu'aucune variable STRIPE_PRICE_ID_* n'est posee (invisible, non achetable) ; DRAFT.",
       "gating": "price-gated"
     },
     {
       "key": "aiGbpPosting",
       "label": "AI GBP Posting",
       "type": "feature",
-      "status": "beta",
-      "plansAllowed": [
-        "pro",
-        "ultra"
-      ],
+      "status": "coming_soon",
+      "plansAllowed": [],
       "plansIncluded": [],
       "price": {
         "amountMinor": 2900,
@@ -387,7 +404,7 @@
       },
       "quantity": false,
       "inBranch": true,
-      "source": ".agents/memory/addon-v1-testing-boundary.md (liste définitive des 16 modules à améliorer, fournie par le propriétaire) ; message propriétaire 2026-11-12 14:07 ; docs/beta2-addon-matrix.md #1 ; V1 (40 clés) : commit 4757c0a3 (2026-08-13) ; .agents/memory/billing-addon-included-matrix.md (« FlowPoint V1 has 40 existing add-on keys », matrice confirmée par le propriétaire)"
+      "source": ".agents/memory/addon-v1-testing-boundary.md (liste définitive des 16 modules à améliorer, fournie par le propriétaire) ; message propriétaire 2026-11-12 14:07 ; docs/beta2-addon-matrix.md #1 ; V1 (40 clés) : commit 4757c0a3 (2026-08-13) ; .agents/memory/billing-addon-included-matrix.md (« FlowPoint V1 has 40 existing add-on keys », matrice confirmée par le propriétaire) ; RETRAIT TEMPORAIRE DE LA VENTE (audit achetabilite production, 2026-11-30) : prix LIVE codes en dur, aucun prix TEST ni achat certifie ; meme approche que la PR #543 validee par le proprietaire. Remise en vente = retirer de COMING_SOON_ADDONS + variables STRIPE_TEST_PRICE_ID_ADDON_* + achat TEST certifie."
     },
     {
       "key": "reviewIntelligence",
@@ -422,7 +439,7 @@
       },
       "quantity": false,
       "inBranch": true,
-      "source": "V1 (40 clés) : commit 4757c0a3 (2026-08-13) ; .agents/memory/billing-addon-included-matrix.md (« FlowPoint V1 has 40 existing add-on keys », matrice confirmée par le propriétaire) ; messages propriétaire 2026-11-21 21:20 (certification TEST) et 2026-11-24 15:59 (remise en vente) ; PR #540/#542 ; remise en vente Pro/Ultra (PR #542)"
+      "source": "V1 (40 clés) : commit 4757c0a3 (2026-08-13) ; .agents/memory/billing-addon-included-matrix.md (« FlowPoint V1 has 40 existing add-on keys », matrice confirmée par le propriétaire) ; messages propriétaire 2026-11-21 21:20 (certification TEST) et 2026-11-24 15:59 (remise en vente) ; PR #540/#542 ; REMISE EN VENTE (PR #542, validation du proprietaire en attente du controle des prix LIVE) : Pro + Ultra, pas Standard."
     },
     {
       "key": "localPresenceOptimizer",
@@ -441,7 +458,7 @@
       },
       "quantity": false,
       "inBranch": true,
-      "source": ".agents/memory/addon-v1-testing-boundary.md (huit remplaçants approuvés avec prix cibles par le propriétaire) ; docs/beta2-addon-matrix.md #18 ; ajout PR #271 (6556dc3a, 2026-10-23), prix 9 € ; PR #517 (portage lot 2 depuis Test-Replit, garde prix : invisible et non achetable sans variable de prix Stripe) ; integre sur la branche de certification ; .agents/memory/addon-v1-testing-boundary.md (huit remplacants approuves)",
+      "source": ".agents/memory/addon-v1-testing-boundary.md (huit remplaçants approuvés avec prix cibles par le propriétaire) ; docs/beta2-addon-matrix.md #18 ; ajout PR #271 (6556dc3a, 2026-10-23), prix 9 € ; Portage lot 2 (PR #517) : garde prix FERMEE tant qu'aucune variable STRIPE_PRICE_ID_* n'est posee (invisible, non achetable) ; DRAFT.",
       "gating": "price-gated"
     },
     {
@@ -461,7 +478,7 @@
       },
       "quantity": false,
       "inBranch": true,
-      "source": ".agents/memory/addon-v1-testing-boundary.md (liste définitive des 16 modules à améliorer, fournie par le propriétaire) ; message propriétaire 2026-11-12 14:07 ; docs/beta2-addon-matrix.md #12 ; V1 (40 clés) : commit 4757c0a3 (2026-08-13) ; .agents/memory/billing-addon-included-matrix.md (« FlowPoint V1 has 40 existing add-on keys », matrice confirmée par le propriétaire)"
+      "source": ".agents/memory/addon-v1-testing-boundary.md (liste définitive des 16 modules à améliorer, fournie par le propriétaire) ; message propriétaire 2026-11-12 14:07 ; docs/beta2-addon-matrix.md #12 ; V1 (40 clés) : commit 4757c0a3 (2026-08-13) ; .agents/memory/billing-addon-included-matrix.md (« FlowPoint V1 has 40 existing add-on keys », matrice confirmée par le propriétaire) ; RETRAIT TEMPORAIRE DE LA VENTE (audit achetabilite production, 2026-11-30) : prix LIVE codes en dur, aucun prix TEST ni achat certifie ; meme approche que la PR #543 validee par le proprietaire. Remise en vente = retirer de COMING_SOON_ADDONS + variables STRIPE_TEST_PRICE_ID_ADDON_* + achat TEST certifie."
     },
     {
       "key": "conversionOpportunityEngine",
@@ -497,13 +514,13 @@
         "ultra"
       ],
       "price": {
-        "amountMinor": 4400,
+        "amountMinor": 3400,
         "currency": "EUR",
         "interval": "month"
       },
       "quantity": false,
       "inBranch": true,
-      "source": ".agents/memory/addon-v1-testing-boundary.md (liste définitive des 16 modules à améliorer, fournie par le propriétaire) ; message propriétaire 2026-11-12 14:07 ; docs/beta2-addon-matrix.md #2 ; V1 (40 clés) : commit 4757c0a3 (2026-08-13) ; .agents/memory/billing-addon-included-matrix.md (« FlowPoint V1 has 40 existing add-on keys », matrice confirmée par le propriétaire)"
+      "source": ".agents/memory/addon-v1-testing-boundary.md (liste définitive des 16 modules à améliorer, fournie par le propriétaire) ; message propriétaire 2026-11-12 14:07 ; docs/beta2-addon-matrix.md #2 ; V1 (40 clés) : commit 4757c0a3 (2026-08-13) ; .agents/memory/billing-addon-included-matrix.md (« FlowPoint V1 has 40 existing add-on keys », matrice confirmée par le propriétaire) ; ACHAT PRO FERME TEMPORAIREMENT (meme audit) : reste inclus Ultra, sans facturation"
     },
     {
       "key": "revenueLeak",
@@ -522,7 +539,7 @@
       },
       "quantity": false,
       "inBranch": true,
-      "source": ".agents/memory/addon-v1-testing-boundary.md (liste définitive des 16 modules à améliorer, fournie par le propriétaire) ; message propriétaire 2026-11-12 14:07 ; docs/beta2-addon-matrix.md #3 ; V1 (40 clés) : commit 4757c0a3 (2026-08-13) ; .agents/memory/billing-addon-included-matrix.md (« FlowPoint V1 has 40 existing add-on keys », matrice confirmée par le propriétaire)"
+      "source": ".agents/memory/addon-v1-testing-boundary.md (liste définitive des 16 modules à améliorer, fournie par le propriétaire) ; message propriétaire 2026-11-12 14:07 ; docs/beta2-addon-matrix.md #3 ; V1 (40 clés) : commit 4757c0a3 (2026-08-13) ; .agents/memory/billing-addon-included-matrix.md (« FlowPoint V1 has 40 existing add-on keys », matrice confirmée par le propriétaire) ; RETRAIT TEMPORAIRE DE LA VENTE (audit achetabilite production, 2026-11-30) : prix LIVE codes en dur, aucun prix TEST ni achat certifie ; meme approche que la PR #543 validee par le proprietaire. Remise en vente = retirer de COMING_SOON_ADDONS + variables STRIPE_TEST_PRICE_ID_ADDON_* + achat TEST certifie."
     },
     {
       "key": "abTestingAI",
@@ -611,7 +628,7 @@
       },
       "quantity": false,
       "inBranch": true,
-      "source": ".agents/memory/addon-v1-testing-boundary.md (liste définitive des 16 modules à améliorer, fournie par le propriétaire) ; message propriétaire 2026-11-12 14:07 ; docs/beta2-addon-matrix.md #5 ; V1 (40 clés) : commit 4757c0a3 (2026-08-13) ; .agents/memory/billing-addon-included-matrix.md (« FlowPoint V1 has 40 existing add-on keys », matrice confirmée par le propriétaire)"
+      "source": ".agents/memory/addon-v1-testing-boundary.md (liste définitive des 16 modules à améliorer, fournie par le propriétaire) ; message propriétaire 2026-11-12 14:07 ; docs/beta2-addon-matrix.md #5 ; V1 (40 clés) : commit 4757c0a3 (2026-08-13) ; .agents/memory/billing-addon-included-matrix.md (« FlowPoint V1 has 40 existing add-on keys », matrice confirmée par le propriétaire) ; ACHAT PRO FERME TEMPORAIREMENT (meme audit) : reste inclus Ultra, sans facturation"
     },
     {
       "key": "marketIntelligence",
@@ -630,7 +647,7 @@
       },
       "quantity": false,
       "inBranch": true,
-      "source": ".agents/memory/addon-v1-testing-boundary.md (liste définitive des 16 modules à améliorer, fournie par le propriétaire) ; message propriétaire 2026-11-12 14:07 ; docs/beta2-addon-matrix.md #6 ; V1 (40 clés) : commit 4757c0a3 (2026-08-13) ; .agents/memory/billing-addon-included-matrix.md (« FlowPoint V1 has 40 existing add-on keys », matrice confirmée par le propriétaire)"
+      "source": ".agents/memory/addon-v1-testing-boundary.md (liste définitive des 16 modules à améliorer, fournie par le propriétaire) ; message propriétaire 2026-11-12 14:07 ; docs/beta2-addon-matrix.md #6 ; V1 (40 clés) : commit 4757c0a3 (2026-08-13) ; .agents/memory/billing-addon-included-matrix.md (« FlowPoint V1 has 40 existing add-on keys », matrice confirmée par le propriétaire) ; RETRAIT TEMPORAIRE DE LA VENTE (audit achetabilite production, 2026-11-30) : prix LIVE codes en dur, aucun prix TEST ni achat certifie ; meme approche que la PR #543 validee par le proprietaire. Remise en vente = retirer de COMING_SOON_ADDONS + variables STRIPE_TEST_PRICE_ID_ADDON_* + achat TEST certifie."
     },
     {
       "key": "aiWorkflows",
@@ -673,10 +690,7 @@
       "label": "Enterprise Permissions",
       "type": "feature",
       "status": "available",
-      "plansAllowed": [
-        "pro",
-        "ultra"
-      ],
+      "plansAllowed": [],
       "plansIncluded": [
         "pro",
         "ultra"
@@ -769,17 +783,14 @@
       },
       "quantity": false,
       "inBranch": true,
-      "source": "V1 (40 clés) : commit 4757c0a3 (2026-08-13) ; .agents/memory/billing-addon-included-matrix.md (« FlowPoint V1 has 40 existing add-on keys », matrice confirmée par le propriétaire) ; commit f5ac6cda (2026-10-24, retiré des ventes) ; messages propriétaire 2026-11-21 21:20 et 2026-11-24 15:59 (remise en vente) ; PR #524/#540/#542 ; remise en vente Pro/Ultra (PR #542)"
+      "source": "V1 (40 clés) : commit 4757c0a3 (2026-08-13) ; .agents/memory/billing-addon-included-matrix.md (« FlowPoint V1 has 40 existing add-on keys », matrice confirmée par le propriétaire) ; commit f5ac6cda (2026-10-24, retiré des ventes) ; messages propriétaire 2026-11-21 21:20 et 2026-11-24 15:59 (remise en vente) ; PR #524/#540/#542 ; REMISE EN VENTE (PR #542, validation du proprietaire en attente du controle des prix LIVE) : Pro + Ultra, pas Standard."
     },
     {
       "key": "crmIntegration",
       "label": "Intégration CRM",
       "type": "feature",
-      "status": "beta",
-      "plansAllowed": [
-        "pro",
-        "ultra"
-      ],
+      "status": "coming_soon",
+      "plansAllowed": [],
       "plansIncluded": [],
       "price": {
         "amountMinor": 2900,
@@ -788,7 +799,7 @@
       },
       "quantity": false,
       "inBranch": true,
-      "source": ".agents/memory/addon-v1-testing-boundary.md (liste définitive des 16 modules à améliorer, fournie par le propriétaire) ; message propriétaire 2026-11-12 14:07 ; docs/beta2-addon-matrix.md #7 ; V1 (40 clés) : commit 4757c0a3 (2026-08-13) ; .agents/memory/billing-addon-included-matrix.md (« FlowPoint V1 has 40 existing add-on keys », matrice confirmée par le propriétaire) ; [CERT ONLY — DO NOT MERGE] debloque pour la build beta de certification (revenir a coming_soon / plansAllowed [] pour la vraie remise en vente)"
+      "source": ".agents/memory/addon-v1-testing-boundary.md (liste définitive des 16 modules à améliorer, fournie par le propriétaire) ; message propriétaire 2026-11-12 14:07 ; docs/beta2-addon-matrix.md #7 ; V1 (40 clés) : commit 4757c0a3 (2026-08-13) ; .agents/memory/billing-addon-included-matrix.md (« FlowPoint V1 has 40 existing add-on keys », matrice confirmée par le propriétaire)"
     },
     {
       "key": "customDomain",
@@ -1001,46 +1012,46 @@
     "description": "Cartes réellement affichées dans Billing > Add-ons (dashboard.js, liste allAddons). Une carte par add-on listé ; les add-ons « garde prix » (lot 1) n'apparaissent que si le catalogue serveur les publie. États par plan : included = inclus au plan et non coming soon ; soon = coming soon (bouton « Bientôt », jamais « Activer ») ; enable = bouton « Activer » (statut available/beta, plan autorisé à l'acheter, non inclus) ; planUnavailable = bouton désactivé « Non disponible avec votre forfait ». Rendu réel vérifié avec Playwright le 2026-11-24 (catalogue /api/plans/catalog réel).",
     "expectedCards": {
       "priceGateClosed": 35,
-      "priceGateOpen": 43
+      "priceGateOpen": 44
     },
     "expectedByPlan": {
       "priceGateOpen": {
         "standard": {
           "included": 1,
-          "soon": 11,
-          "enable": 15,
-          "planUnavailable": 16
+          "soon": 13,
+          "enable": 16,
+          "planUnavailable": 14
         },
         "pro": {
           "included": 6,
-          "soon": 11,
-          "enable": 25,
+          "soon": 13,
+          "enable": 24,
           "planUnavailable": 1
         },
         "ultra": {
           "included": 9,
-          "soon": 11,
-          "enable": 23,
+          "soon": 13,
+          "enable": 22,
           "planUnavailable": 0
         }
       },
       "priceGateClosed": {
         "standard": {
           "included": 1,
-          "soon": 11,
+          "soon": 13,
           "enable": 8,
-          "planUnavailable": 15
+          "planUnavailable": 13
         },
         "pro": {
           "included": 6,
-          "soon": 11,
-          "enable": 17,
+          "soon": 13,
+          "enable": 15,
           "planUnavailable": 1
         },
         "ultra": {
           "included": 9,
-          "soon": 11,
-          "enable": 15,
+          "soon": 13,
+          "enable": 13,
           "planUnavailable": 0
         }
       }
@@ -1050,8 +1061,6 @@
       "aiCreditsPack200k": "Packs de crédits IA (paiement unique) : achetés via le flux crédits IA (fpBuyAICredits -> pricing.html), pas via la grille Add-ons.",
       "aiCreditsPack500k": "Packs de crédits IA (paiement unique) : achetés via le flux crédits IA (fpBuyAICredits -> pricing.html), pas via la grille Add-ons."
     },
-    "notCardsBecauseNotInBranch": [
-      "seoContentDecayRadar"
-    ]
+    "notCardsBecauseNotInBranch": []
   }
 }

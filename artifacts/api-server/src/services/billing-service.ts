@@ -125,6 +125,9 @@ const _ADDON_PRESENTATION: Record<string, { icon: string; unit: string }> = {
 
   // [lot2:gbpPerformanceLeads]
   gbpPerformanceLeads: { icon: "📊", unit: "performance GBP" },
+
+  // [portage:seoContentDecayRadar]
+  seoContentDecayRadar: { icon: "📉", unit: "Content Decay" },
 };
 
 export const ADDON_CATALOG = Object.entries(_ADDON_PRESENTATION).flatMap(([id, pres]) => {
