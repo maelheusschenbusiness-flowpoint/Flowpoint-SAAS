@@ -23,6 +23,10 @@ export default defineConfig({
       "src/services/gbp-posting-generation.test.ts",
       "src/services/gbp-posting-publish.test.ts",
       "src/services/gbp-publish-honesty.test.ts",
+      "src/routes/reports-ai-executive.test.ts",
+      "src/services/executive-report-facts.test.ts",
+      "src/tests/executive-report-ui.test.ts",
+      "src/tests/gbp-posting-ui-lifecycle.test.ts",
       "src/tests/stripe-webhook-addon-checkout-guard.test.ts",
       // Conversion B — fp_lid attribution
       "src/tests/conversion-b-fp-lid.test.ts",
