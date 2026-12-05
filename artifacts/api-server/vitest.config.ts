@@ -260,6 +260,18 @@ export default defineConfig({
       "src/tests/stripe-webhook-delivery.test.ts",
       // Prevision : requete d historique GSC (colonne date TEXT) et jour ISO.
       "src/services/forecasting-generate-sql.test.ts",
+      // Groupe D : CRM Hub, Global Monitoring, SLA Monitoring.
+      "src/tests/crm-hub-ui.test.ts",
+      "src/services/sla-compliance.test.ts",
+      "src/services/global-monitoring.test.ts",
+      "src/services/global-monitoring-postgres.test.ts",
+      "src/services/betterstack-service-tenancy.test.ts",
+      "src/services/betterstack-tenancy-db.test.ts",
+      "src/services/betterstack-creation-guards-db.test.ts",
+      "src/services/sla-targets-db.test.ts",
+      "src/routes/betterstack-sla-route.test.ts",
+      "src/routes/sla-addon-gate.test.ts",
+      "src/routes/monitors-create-uptime-honest.test.ts",
     ],
     environment: "node",
     globals:     false,

@@ -19795,6 +19795,7 @@ function bindGlobalEvents() {
     // ── CRM Hub (module #7) ──
     "Reconnexion requise : l’autorisation du CRM a expiré ou a été révoquée.": "Reconnection required: the CRM authorization has expired or been revoked.",
     "Ce CRM n’est pas connecté.": "This CRM is not connected.",
+    "Dernière sync : {date} · Contacts : {count}": "Last sync: {date} · Contacts: {count}",
     "Ce CRM n’est pas configuré sur ce serveur : contactez l’administrateur Flowpoint.": "This CRM is not configured on this server: contact your Flowpoint administrator.",
     "Ce CRM n’est pas encore disponible.": "This CRM is not available yet.",
     "Une synchronisation est déjà en cours.": "A synchronization is already in progress.",
@@ -71716,20 +71717,13 @@ window.FP_CRM_API = {
       };
     } catch(e) { console.warn('[FP_CRM_API]', e); }
   },
-  // Un fournisseur est connectable/synchronisable uniquement si le serveur le declare `implemented`.
-  isImplemented(provider) {
-    const list = window.FP_DATA?.crm?.providers;
-    return Array.isArray(list) && list.some((p) => p && p.id === provider && p.implemented === true);
-  },
   async connect(provider, data) {
-    if (!this.isImplemented(provider)) throw new Error('CRM_PROVIDER_NOT_IMPLEMENTED');
     return await apiFetch(`/api/crm/connect/${provider}`, { method:'POST', body: JSON.stringify(data) });
   },
   async disconnect(provider) {
     return await apiFetch(`/api/crm/disconnect/${provider}`, { method:'POST', body: JSON.stringify({}) });
   },
   async sync(provider, entityType) {
-    if (!this.isImplemented(provider)) throw new Error('CRM_PROVIDER_NOT_IMPLEMENTED');
     return await apiFetch('/api/crm/sync', { method:'POST', body: JSON.stringify({ provider, entityType }) });
   },
   async test(provider) {
@@ -72036,17 +72030,6 @@ function renderCRM() {
                   <span style="font-size:10px;color:${lab.color}">${conn ? `● ${fpT('Connecté')} · ${fpT('{count} contacts', { count: conn.synced_contacts || 0 })}` : `○ ${fpT(lab.text)}`}</span>
                 </div>
               </div>
-              <div style="font-size:11px;color:var(--fp-text-muted);margin-bottom:12px;line-height:1.5">${p.desc}</div>
-              ${conn ? `
-                <div style="display:flex;gap:6px">
-                  <button class="fp-btn fp-btn-ghost fp-btn-sm" style="flex:1;font-size:10px" onclick="window._crmTab='sync';render(STATE.currentSection)">⚡ Sync</button>
-                  <button class="fp-btn fp-btn-ghost fp-btn-sm" style="font-size:10px;color:var(--fp-danger)" onclick="window.FP_CRM_API?.disconnect('${p.id}').then(()=>{window.FP_CRM_API.load();render(STATE.currentSection)})">✕</button>
-                </div>
-              ` : `
-                ${crmImpl(p.id)
-                  ? `<button class="fp-btn fp-btn-primary fp-btn-sm" style="width:100%;font-size:11px" onclick="window._connectCrm('${p.id}','${p.name}','${p.icon}')">+ Connecter</button>`
-                  : `<button class="fp-btn fp-btn-ghost fp-btn-sm" data-crm-soon="${p.id}" disabled aria-disabled="true" style="width:100%;font-size:11px;opacity:0.6;cursor:not-allowed" title="${escHtml(fpT(crmData.providers ? 'Cette intégration CRM n’est pas encore disponible.' : 'La liste des CRM disponibles est momentanément indisponible.'))}">${escHtml(fpT(crmData.providers ? 'Bientôt disponible' : 'Indisponible pour le moment'))}</button>`}
-              `}
               <div style="font-size:11px;color:var(--fp-text-muted);margin-bottom:12px;line-height:1.5">${note}</div>
               ${actions}
             </div>

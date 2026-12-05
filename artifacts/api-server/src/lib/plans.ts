@@ -474,10 +474,13 @@ export const COMING_SOON_ADDONS = new Set<string>([
   "reviewIntelligence",
   // localDominationMaps / zapierIntegration : remis en vente (Pro/Ultra, via _PRO_EXCLUSIVE) apres certification.
   // ── No requireAddon gate in any route ─────────────────────────────────────
-  // slaMonitoring: no requireAddon("slaMonitoring",...) found in any route file.
-  // Buying it unlocks nothing. Existing /betterstack/monitors/:id/sla is ungated.
+  // slaMonitoring: les routes SLA Better Stack (/betterstack/monitors/:id/sla, export CSV,
+  // cibles) sont gardees par requireAddon("slaMonitoring"). Reste non achetable : certification
+  // reelle Better Stack QA en attente.
   "slaMonitoring",
-  // globalMonitoring: no routes exist.
+  // globalMonitoring: /betterstack/global-overview est garde par requireAddon et renvoie 503
+  // configured:false sans Better Stack. Resume les regions configurees (agregat par moniteur,
+  // pas de controle regional independant). Reste non achetable (decision proprietaire).
   "globalMonitoring",
   // aiContentStrategist / abTestingAI: no routes exist.
   // backlinkIntelligence: moved to BETA_ADDONS — route /seo/backlinks exists with
