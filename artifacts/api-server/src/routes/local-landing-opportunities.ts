@@ -2,6 +2,7 @@ import { Router, type Request } from "express";
 import { canWrite } from "../middlewares/requireRole.js";
 import { requireAddon } from "../middlewares/planGate.js";
 import { safeErrMsg } from "../lib/safe-error.js";
+import { getGSCStatus } from "../services/gsc-service.js";
 import {
   DEFAULT_LOCAL_LANDING_SETTINGS,
   normalizeLocalLandingSettings,
@@ -50,8 +51,14 @@ router.get("/local-landing-opportunities", async (req, res) => {
       position: Number(row["position"] ?? 0),
       latestDate: String(row["latest_date"] ?? ""),
     }));
+    // Aucune donnee GSC : on dit pourquoi au lieu de renvoyer une liste vide silencieuse.
+    let gscConnected = true;
+    if (rows.length === 0) {
+      gscConnected = (await getGSCStatus(id).catch(() => ({ connected: false }))).connected;
+    }
     const opportunities = findLocalLandingOpportunities(rows, settings);
-    res.json({ ok: true, settings, source: "google-search-console", periodDays: 28, opportunities, count: opportunities.length });
+    const state = rows.length === 0 ? (gscConnected ? "no_data" : "gsc_not_connected") : "ready";
+    res.json({ ok: true, settings, source: "google-search-console", periodDays: 28, gscConnected, state, opportunities, count: opportunities.length });
   } catch (error) {
     res.status(500).json({ error: safeErrMsg(error) });
   }
