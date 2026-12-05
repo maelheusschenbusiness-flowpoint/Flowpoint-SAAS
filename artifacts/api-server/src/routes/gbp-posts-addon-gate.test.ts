@@ -69,7 +69,7 @@ const call = (m: string, path: string, name: string) =>
 
 beforeEach(() => { st.plan = "pro"; st.addonActive = false; clearAddonEntitlementCache(); });
 
-describe("aiGbpPosting : definition Pro + Ultra conservee, vente temporairement fermee (COMING_SOON)", () => {
+describe("aiGbpPosting : definition Pro + Ultra conservee, vente fermee (COMING_SOON)", () => {
   it("catalogue : prix et definition conservees ; non achetable tant que COMING_SOON ; gardes de route par requireAddon", async () => {
     const p = await import("../lib/plans.js");
     expect(p.ADDON_DEFINITIONS["aiGbpPosting"]).toBeDefined();

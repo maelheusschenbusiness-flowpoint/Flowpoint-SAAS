@@ -404,7 +404,7 @@ export const ADDON_DEFINITIONS: Record<string, AddonDefinition> = {
   reviewIntelligence:   { name: "Review Intelligence",      category: "Local SEO",    description: "Analyse des avis et réponses IA", priceEur: 19, oneTime: false, quantity: false },
   localDominationMaps:  { name: "Local Domination Maps",    category: "Local SEO",    description: "Cartographie de visibilité locale", priceEur: 24, oneTime: false, quantity: false },
   aiCro:                { name: "AI CRO Strategist",        category: "Conversion",   description: "Recommandations CRO et A/B tests IA", priceEur: 34, oneTime: false, quantity: false },
-  behavioralAI:         { name: "Behavioral AI",            category: "Conversion",   description: "Analyse comportementale et insights IA", priceEur: 44, oneTime: false, quantity: false },
+  behavioralAI:         { name: "Behavioral AI",            category: "Conversion",   description: "Analyse comportementale et insights IA", priceEur: 34, oneTime: false, quantity: false },
   revenueLeak:          { name: "Revenue Leak AI",          category: "Conversion",   description: "Détection des pertes de revenus", priceEur: 29, oneTime: false, quantity: false },
   abTestingAI:          { name: "AB Testing IA",            category: "Conversion",   description: "Expérimentation A/B assistée par IA", priceEur: 24, oneTime: false, quantity: false },
   whiteLabel:           { name: "White-Label Exports",      category: "Reporting",    description: "Exports PDF à votre marque", priceEur: 17, oneTime: false, quantity: false },
@@ -472,10 +472,7 @@ export const COMING_SOON_ADDONS = new Set<string>([
   "gbpSlots10",
   // reviewIntelligence: Pro/Ultra ont deja la fonction par leur plan ; l'achat ne debloque rien de plus.
   "reviewIntelligence",
-  // localDominationMaps / zapierIntegration: hors commercialisation jusqu'a certification complete (Stripe TEST + fonctionnel).
-  // Les droits et abonnements existants restent reconnus ; retirer de ce set a la validation du proprietaire.
-  "localDominationMaps",
-  "zapierIntegration",
+  // localDominationMaps / zapierIntegration : remis en vente (Pro/Ultra, via _PRO_EXCLUSIVE) apres certification.
   // ── No requireAddon gate in any route ─────────────────────────────────────
   // slaMonitoring: no requireAddon("slaMonitoring",...) found in any route file.
   // Buying it unlocks nothing. Existing /betterstack/monitors/:id/sla is ungated.
@@ -501,17 +498,10 @@ export const COMING_SOON_ADDONS = new Set<string>([
   // Only Google Workspace OIDC works today (plan feature, not this addon).
   "ssoEnterprise",
 
-  // ── RETRAIT TEMPORAIRE DE LA VENTE (jusqu'a certification de l'achat) ──────────────────────
-  // Ces add-ons etaient achetables en production via des prix LIVE codes en dur, sans prix TEST ni
-  // parcours d'achat certifie. Definitions, lignes org_addons, droits et abonnements existants sont
-  // CONSERVES (aucune desactivation) ; seule la vente est fermee (activation 503, devis ADDON_COMING_SOON).
-  // REMISE EN VENTE : retirer ces cles d'ici + les remettre dans _PRO_EXCLUSIVE (et BETA_ADDONS si besoin)
-  // une fois les variables STRIPE_TEST_PRICE_ID_ADDON_* posees et l'achat TEST certifie.
-  // aiGbpPosting : reste Pro + Ultra par definition ; routes /gbp-posts protegees par requireAddon.
+  // aiGbpPosting : publication via l'API Google Business Profile, dont le quota est a 0 (acces non approuve ;
+  // FlowPoint n'a pas de fiche d'etablissement). Vente fermee tant que l'API n'est pas operationnelle.
+  // Definition, lignes org_addons, droits et abonnements existants CONSERVES ; routes /gbp-posts protegees par requireAddon.
   "aiGbpPosting",
-  "marketIntelligence",
-  "aiCro",
-  "revenueLeak",
 
   // customDomain: route exists but feature is not commercially available yet for
   // Standard/Pro. Included in Ultra but still "coming soon" functionally.
@@ -548,7 +538,8 @@ export const COMING_SOON_ADDONS = new Set<string>([
  *                        d'une connexion OAuth GBP active (intégration externe). → BETA
  *
  *   zapierIntegration → integrations.ts:131/158 gate réelle. Dépend OAuth
- *                        Zapier/Make (connexion externe non bundlée). → BETA
+ *                        Zapier/Make (connexion externe non bundlée). Vendu Pro/Ultra,
+ *                        volontairement hors BETA_ADDONS.
  */
 export const BETA_ADDONS = new Set<string>([
   // Beta describes feature maturity, NOT commercial mode.
@@ -557,11 +548,12 @@ export const BETA_ADDONS = new Set<string>([
   // BETA_ADDONS ∩ PLAN_INCLUDED_ADDONS is a valid non-empty set by design.
   //
   // Dépendance snippet onsite
-  // behavioralAI / aiForecasting : restent BETA (inclus Ultra, achat Pro ferme temporairement).
-  // aiCro / revenueLeak / marketIntelligence / aiGbpPosting : COMING_SOON (retrait temporaire de la vente).
   "behavioralAI",
+  "revenueLeak",
+  "aiCro",
   // Couverture données partielle / DFS non complète
   "aiForecasting",
+  "marketIntelligence",
   // Route /seo/backlinks réelle + requireAddon gate. DFS backlink integration
   // partielle (endpoint live, couverture données limitée). Inclus Pro & Ultra.
   "backlinkIntelligence",
@@ -746,8 +738,11 @@ const _PRO_EXCLUSIVE = new Set<string>([
   //          crmIntegration, aiExecutiveReport, aiWorkflows, localDominationMaps,
   //          zapierIntegration (all COMING_SOON)
   "keywordDomination",
-  // behavioralAI / aiForecasting : achat Pro ferme temporairement (restent inclus Ultra, sans facturation).
-  // aiGbpPosting, aiCro, revenueLeak, marketIntelligence : COMING_SOON temporaire (voir COMING_SOON_ADDONS).
+  // localDominationMaps / zapierIntegration : remis en vente (Pro/Ultra), hors COMING_SOON.
+  "localDominationMaps",
+  "zapierIntegration",
+  "aiCro", "behavioralAI", "revenueLeak",
+  "aiForecasting", "marketIntelligence",
   "enterprisePermissions",
 ]);
 

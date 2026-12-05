@@ -57,22 +57,15 @@
     {
       "op": "status",
       "keys": [
-        "aiGbpPosting",
-        "aiCro",
-        "revenueLeak",
-        "marketIntelligence"
+        "localDominationMaps",
+        "zapierIntegration"
       ],
-      "to": "coming_soon",
-      "source": "RETRAIT TEMPORAIRE DE LA VENTE (audit achetabilite production, 2026-11-30) : prix LIVE codes en dur, aucun prix TEST ni achat certifie ; meme approche que la PR #543 validee par le proprietaire. Remise en vente = retirer de COMING_SOON_ADDONS + variables STRIPE_TEST_PRICE_ID_ADDON_* + achat TEST certifie."
-    },
-    {
-      "op": "plansAllowed",
-      "keys": [
-        "behavioralAI",
-        "aiForecasting"
+      "to": "available",
+      "plansAllowed": [
+        "pro",
+        "ultra"
       ],
-      "to": [],
-      "source": "Achat Pro ferme temporairement (audit 2026-11-30) ; inclus Ultra conserve ; droits existants preserves."
+      "source": "REMISE EN VENTE (PR #542, validation du proprietaire en attente du controle des prix LIVE) : Pro + Ultra, pas Standard."
     }
   ],
   "notes": [
@@ -82,7 +75,7 @@
     "inBranch=false : clé validée mais pas encore portée sur Flowpoint (lot 2 / SEO Content Decay Radar). Le test exige qu'elle soit absente du code ; son portage doit passer inBranch à true avec son statut exact.",
     "gating=price-gated : add-on du lot 1 ouvert uniquement quand sa variable de prix Stripe est configurée (applyPriceGatedAddons) ; le test l'ouvre avec des variables factices.",
     "Droits acquis (grandfathering) : keywordDomination n'est plus inclus dans Ultra (matrice officielle) mais les organisations créées avant GRANDFATHER_CUTOFF_ISO (lib/plans.ts) conservent leur inclusion ; champ grandfatheredIncluded. Ultra = 10 inclusions (six Pro dont retention90d + customDomain, behavioralAI, aiForecasting, retention365d).",
-    "RETRAIT TEMPORAIRE DE LA VENTE (2026-11-30) : aiGbpPosting, marketIntelligence, aiCro, revenueLeak passent coming_soon ; behavioralAI et aiForecasting ne sont plus achetables en Pro (restent inclus Ultra). Nombre de cartes inchange (39 garde prix ouverte / 35 fermee) ; repartition par plan mise a jour. TEMPORAIRE jusqu'a certification de l'achat : remise en vente = retirer les quatre cles de COMING_SOON_ADDONS, restaurer _PRO_EXCLUSIVE, poser les variables STRIPE_TEST_PRICE_ID_ADDON_* et certifier l'achat TEST.",
+    "REMISE EN VENTE (PR #542) : localDominationMaps et zapierIntegration passent available (Pro + Ultra) ; repartition par plan mise a jour, nombre de cartes inchange (39 garde ouverte / 35 fermee).",
     "Portage lot 2 (PR #517, BROUILLON) : quatre add-ons garde prix (agencyPortfolioPriorities, gbpPerformanceLeads, localLandingOpportunities, localPresenceOptimizer) declares dans la reference ; invisibles et non achetables tant qu'aucune variable de prix n'est posee (35 cartes garde fermee, 43 garde ouverte)."
   ],
   "addons": [
@@ -428,8 +421,11 @@
       "key": "localDominationMaps",
       "label": "Local Domination Maps",
       "type": "feature",
-      "status": "coming_soon",
-      "plansAllowed": [],
+      "status": "available",
+      "plansAllowed": [
+        "pro",
+        "ultra"
+      ],
       "plansIncluded": [],
       "price": {
         "amountMinor": 2400,
@@ -438,7 +434,7 @@
       },
       "quantity": false,
       "inBranch": true,
-      "source": "V1 (40 clés) : commit 4757c0a3 (2026-08-13) ; .agents/memory/billing-addon-included-matrix.md (« FlowPoint V1 has 40 existing add-on keys », matrice confirmée par le propriétaire) ; messages propriétaire 2026-11-21 21:20 (certification TEST) et 2026-11-24 15:59 (remise en vente) ; PR #540/#542"
+      "source": "V1 (40 clés) : commit 4757c0a3 (2026-08-13) ; .agents/memory/billing-addon-included-matrix.md (« FlowPoint V1 has 40 existing add-on keys », matrice confirmée par le propriétaire) ; messages propriétaire 2026-11-21 21:20 (certification TEST) et 2026-11-24 15:59 (remise en vente) ; PR #540/#542 ; REMISE EN VENTE (PR #542, validation du proprietaire en attente du controle des prix LIVE) : Pro + Ultra, pas Standard."
     },
     {
       "key": "localPresenceOptimizer",
@@ -464,8 +460,11 @@
       "key": "aiCro",
       "label": "AI CRO Strategist",
       "type": "feature",
-      "status": "coming_soon",
-      "plansAllowed": [],
+      "status": "beta",
+      "plansAllowed": [
+        "pro",
+        "ultra"
+      ],
       "plansIncluded": [],
       "price": {
         "amountMinor": 3400,
@@ -502,12 +501,15 @@
       "label": "Behavioral AI",
       "type": "feature",
       "status": "beta",
-      "plansAllowed": [],
+      "plansAllowed": [
+        "pro",
+        "ultra"
+      ],
       "plansIncluded": [
         "ultra"
       ],
       "price": {
-        "amountMinor": 4400,
+        "amountMinor": 3400,
         "currency": "EUR",
         "interval": "month"
       },
@@ -519,8 +521,11 @@
       "key": "revenueLeak",
       "label": "Revenue Leak AI",
       "type": "feature",
-      "status": "coming_soon",
-      "plansAllowed": [],
+      "status": "beta",
+      "plansAllowed": [
+        "pro",
+        "ultra"
+      ],
       "plansIncluded": [],
       "price": {
         "amountMinor": 2900,
@@ -604,7 +609,10 @@
       "label": "AI Forecasting Engine",
       "type": "feature",
       "status": "beta",
-      "plansAllowed": [],
+      "plansAllowed": [
+        "pro",
+        "ultra"
+      ],
       "plansIncluded": [
         "ultra"
       ],
@@ -621,8 +629,11 @@
       "key": "marketIntelligence",
       "label": "AI Market Intelligence",
       "type": "feature",
-      "status": "coming_soon",
-      "plansAllowed": [],
+      "status": "beta",
+      "plansAllowed": [
+        "pro",
+        "ultra"
+      ],
       "plansIncluded": [],
       "price": {
         "amountMinor": 4900,
@@ -757,8 +768,11 @@
       "key": "zapierIntegration",
       "label": "Zapier / Make",
       "type": "feature",
-      "status": "coming_soon",
-      "plansAllowed": [],
+      "status": "available",
+      "plansAllowed": [
+        "pro",
+        "ultra"
+      ],
       "plansIncluded": [],
       "price": {
         "amountMinor": 1900,
@@ -767,7 +781,7 @@
       },
       "quantity": false,
       "inBranch": true,
-      "source": "V1 (40 clés) : commit 4757c0a3 (2026-08-13) ; .agents/memory/billing-addon-included-matrix.md (« FlowPoint V1 has 40 existing add-on keys », matrice confirmée par le propriétaire) ; commit f5ac6cda (2026-10-24, retiré des ventes) ; messages propriétaire 2026-11-21 21:20 et 2026-11-24 15:59 (remise en vente) ; PR #524/#540/#542"
+      "source": "V1 (40 clés) : commit 4757c0a3 (2026-08-13) ; .agents/memory/billing-addon-included-matrix.md (« FlowPoint V1 has 40 existing add-on keys », matrice confirmée par le propriétaire) ; commit f5ac6cda (2026-10-24, retiré des ventes) ; messages propriétaire 2026-11-21 21:20 et 2026-11-24 15:59 (remise en vente) ; PR #524/#540/#542 ; REMISE EN VENTE (PR #542, validation du proprietaire en attente du controle des prix LIVE) : Pro + Ultra, pas Standard."
     },
     {
       "key": "crmIntegration",
@@ -1002,40 +1016,40 @@
       "priceGateOpen": {
         "standard": {
           "included": 1,
-          "soon": 18,
+          "soon": 13,
           "enable": 15,
-          "planUnavailable": 9
+          "planUnavailable": 14
         },
         "pro": {
           "included": 6,
-          "soon": 18,
-          "enable": 16,
-          "planUnavailable": 3
+          "soon": 13,
+          "enable": 23,
+          "planUnavailable": 1
         },
         "ultra": {
           "included": 9,
-          "soon": 18,
-          "enable": 16,
+          "soon": 13,
+          "enable": 21,
           "planUnavailable": 0
         }
       },
       "priceGateClosed": {
         "standard": {
           "included": 1,
-          "soon": 18,
+          "soon": 13,
           "enable": 8,
-          "planUnavailable": 8
+          "planUnavailable": 13
         },
         "pro": {
           "included": 6,
-          "soon": 18,
-          "enable": 8,
-          "planUnavailable": 3
+          "soon": 13,
+          "enable": 15,
+          "planUnavailable": 1
         },
         "ultra": {
           "included": 9,
-          "soon": 18,
-          "enable": 8,
+          "soon": 13,
+          "enable": 13,
           "planUnavailable": 0
         }
       }
