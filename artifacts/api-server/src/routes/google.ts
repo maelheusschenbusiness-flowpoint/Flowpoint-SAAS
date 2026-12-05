@@ -351,6 +351,11 @@ router.get("/google/reviews/:locationId", async (req: Request, res: Response) =>
 router.get("/google/reviews", async (req: Request, res: Response) => {
   const client = await pool.connect();
   try {
+    // Meme auto-reparation que POST /google/reviews : ces colonnes n'existent qu'apres une premiere analyse manuelle,
+    // sans quoi le SELECT ci-dessous echouait (500) pour toute organisation non connectee a Google.
+    await client.query(`ALTER TABLE google_reviews ADD COLUMN IF NOT EXISTS sentiment TEXT`).catch(() => {});
+    await client.query(`ALTER TABLE google_reviews ADD COLUMN IF NOT EXISTS ai_reply TEXT`).catch(() => {});
+    await client.query(`ALTER TABLE google_reviews ADD COLUMN IF NOT EXISTS source TEXT`).catch(() => {});
     const rows = await client.query(
       `SELECT id, location_id, reviewer_name, reviewer_photo, rating, comment, create_time, update_time, reply_comment,
               COALESCE(sentiment,'') AS sentiment, COALESCE(ai_reply,'') AS ai_reply, COALESCE(source,'') AS source
@@ -358,7 +363,8 @@ router.get("/google/reviews", async (req: Request, res: Response) => {
       [getOrgId(req)]
     );
     res.json({ ok: true, reviews: rows.rows });
-  } catch {
+  } catch (e) {
+    logger.error({ e }, "[GBP] GET /google/reviews failed");
     res.status(500).json({ error: "Failed to get reviews" });
   } finally {
     client.release();
