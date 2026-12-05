@@ -10195,7 +10195,7 @@ function renderBilling() {
       { key:'aiWorkflows', cat:'IA',         name:'AI Automation Workflows', icon:'⚡', color:'#8b5cf6', active:!!(me.addons?.aiWorkflows), tag:'Automation',      roi:'Économise 6h/semaine',    desc:'Workflows d\'automatisation IA. Audits, rapports, et alertes entièrement automatisés.', features:['Workflows no-code drag-and-drop','Audits automatiques planifiés','Rapports envoyés sans intervention','Alertes conditionnelles avancées','Économie estimée 6h/semaine par agence'] },
       // ── Team ──
       { key:'extraSeats', cat:'Équipe',     name:'+5 Sièges', icon:'👥', color:'#06b6d4', active:me.addons?.extraSeats > 0, tag:'Collaboration', roi:'5 utilisateurs suppl.', desc:'Ajoutez 5 membres d\'équipe avec rôles et permissions granulaires.', features:['5 sièges supplémentaires immédiats','Rôles Admin / Editor / Viewer','Invitations par email en 1 clic','Permissions granulaires par workspace','Historique d\'activité par membre'] },
-      { key:'enterprisePermissions', cat:'Équipe',     name:'Permissions Avancées', icon:'🔐', color:'#06b6d4', active:!!(me.addons?.enterprisePermissions), tag:'Sécurité',        roi:'RBAC complet',    desc:'Contrôle d\'accès granulaire. Rôles custom, audit log, et permissions par workspace.', features:['Rôles personnalisés créés sur mesure','Audit log complet des actions','Permissions par section et par client','SSO compatible (Google Workspace)','Rapport accès mensuel pour conformité'] },
+      { key:'enterprisePermissions', cat:'Équipe',     name:'Permissions Avancées', icon:'🔐', color:'#06b6d4', active:!!(me.addons?.enterprisePermissions), tag:'Pro inclus',        roi:'Accès par rôle',    desc:'Contrôle d\'accès par rôle : rôles personnalisés, permissions par section et journal d\'accès. Inclus avec Pro et Ultra.', features:['Rôles personnalisés avec permissions par section','Rôles par défaut : Administrateur, Membre, Observateur','Attribution d\'un rôle à chaque membre de l\'équipe','Journal d\'accès des actions sur les rôles','Statistiques de contrôle d\'accès'] },
       // ── Storage ──
       { key:'retention90d', cat:'Storage',    name:'Rétention 90 jours',  icon:'🗄️', color:'#ef4444', active:!!(me.addons?.retention90d), tag:'Pro inclus',      roi:'3 mois d\'historique',    desc:'Conservez 90 jours d\'historique pour tous vos audits, monitors, et rapports.', features:['90 jours d\'historique audits','Historique monitors et alertes','Export CSV de toutes les données','Comparaisons temporelles dans le dashboard','Aucune perte de données garantie'] },
       { key:'retention365d', cat:'Storage',    name:'Rétention 365 jours', icon:'🗄️', color:'#ef4444', active:!!(me.addons?.retention365d), tag:'Ultra inclus',    roi:'1 an d\'historique complet',    desc:'365 jours d\'historique. Analyses long-terme et tendances annuelles.', features:['1 an d\'historique complet','Analyses de tendances annuelles','Rapport d\'évolution YoY automatique','Export illimité CSV / JSON','Archivage automatique certifié'] },
@@ -10205,7 +10205,7 @@ function renderBilling() {
       { key:'pdfPack200', cat:'Reporting', name:'Pack PDF +200', icon:'📄', color:'#eab308', active:!!(me.addons?.pdfPack200), tag:'Capacité', roi:'+200 exports PDF', desc:'Ajoutez 200 exports PDF par mois. Cumulable.', features:['+200 exports PDF par pack','Cumulable (jusqu\'à 20 packs)','Activation immédiate','Annulable à tout moment'] },
       { key:'exportsPack1000', cat:'Reporting', name:'Pack exports +1 000', icon:'📤', color:'#eab308', active:!!(me.addons?.exportsPack1000), tag:'Capacité', roi:'+1 000 exports', desc:'Ajoutez 1 000 exports par mois. Cumulable.', features:['+1 000 exports par pack','Cumulable (jusqu\'à 20 packs)','Activation immédiate','Annulable à tout moment'] },
       // ── API ──
-      { key:'advancedWebhooks', cat:'API',        name:'Webhooks Avancés', icon:'🔔', color:'#14b8a6', active:!!(me.addons?.advancedWebhooks), tag:'Pro inclus',      roi:'Alertes temps réel',    desc:'Webhooks personnalisables pour Slack, Discord, et systèmes tiers. Templates inclus.', features:['Webhooks illimités vers n\'importe quel endpoint','Templates Slack, Discord, Teams','Retry automatique en cas d\'échec','Logs de delivery en temps réel','Signatures HMAC pour la sécurité'] },
+      { key:'advancedWebhooks', cat:'API',        name:'Webhooks Avancés', icon:'🔔', color:'#14b8a6', active:!!(me.addons?.advancedWebhooks), tag:'Pro inclus',      roi:'Alertes vers vos outils',    desc:'Webhooks sortants vers vos propres endpoints : enregistrement d\'URL avec filtre d\'événements, en-têtes personnalisés et test d\'envoi. Inclus avec Pro et Ultra.', features:['Webhooks sortants vers vos endpoints HTTPS','Filtre par type d\'événement','En-têtes personnalisés par webhook','Test d\'envoi (ping) avant mise en service','Liste de vos webhooks enregistrés'] },
       { key:'zapierIntegration', cat:'API',        name:'Zapier/Make Integration', icon:'⚙️', color:'#14b8a6', active:!!(me.addons?.zapierIntegration), tag:'No-code',         roi:'1000+ intégrations',    desc:'Connectez FlowPoint à 1000+ applications. CRM, Slack, Notion, HubSpot, et plus.', features:['1000+ apps disponibles (Zapier + Make)','Triggers sur audits, alertes, rapports','Actions : créer tâche, envoyer email, notifier','Templates de zaps prêts à l\'emploi','Support no-code dédié'] },
       { key:'crmIntegration', cat:'API',        name:'CRM Intégrations', icon:'🏢', color:'#14b8a6', active:!!(me.addons?.crmIntegration), tag:'Ultra',      roi:'HubSpot, Salesforce, Pipedrive',    desc:'Synchronisez vos données SEO avec votre CRM. Leads, opportunités, et reporting.', features:['Sync HubSpot, Salesforce, Pipedrive','Création de deals depuis les opportunités SEO','Enrichissement contacts avec data SEO','Mapping de champs personnalisable','Synchronisation bi-directionnelle en temps réel'] },
       // ── Enterprise ──
@@ -10236,6 +10236,12 @@ function renderBilling() {
       // availability from server catalog — 'coming_soon' | 'beta' | 'available' | 'live'
       // Fallback 'live' applies only when catalog hasn't loaded yet (d===null).
       a.availability   = (d && (d.status || d.availability)) || 'live';
+      // Add-on inclus uniquement (catalogue serveur : includedOnly) : jamais de prix ni d'achat.
+      a.includedOnly   = !!(d && d.includedOnly === true);
+      if (a.includedOnly) {
+        a.priceMinor = null;
+        a.price      = 'Inclus à partir de ' + (a.includedFrom ? a.includedFrom.charAt(0).toUpperCase() + a.includedFrom.slice(1) : 'Pro');
+      }
     });
     // ── Add-ons « garde prix » (lot 1) : visibles seulement si le catalogue serveur
     //    les publie (variable de prix Stripe configurée côté serveur). Sinon : retirés. ──
@@ -10512,7 +10518,7 @@ function renderBilling() {
                 : a.availability === 'coming_soon'
                   ? `<button class="fp-btn fp-btn-ghost" disabled style="opacity:0.6;cursor:not-allowed">⏳ Bientôt disponible</button>`
                   : isPlanBlocked(a)
-                    ? `<button class="fp-btn fp-btn-ghost" disabled style="opacity:0.6;cursor:not-allowed">${fpT('Non disponible avec votre forfait')}</button>`
+                    ? `<button class="fp-btn fp-btn-ghost" disabled style="opacity:0.6;cursor:not-allowed">${a.includedOnly ? escHtml('Non disponible avec votre forfait → ' + a.price.charAt(0).toLowerCase() + a.price.slice(1)) : fpT('Non disponible avec votre forfait')}</button>`
                   : a.wizardFn
                     ? `<button class="fp-btn fp-btn-primary" onclick="window.${a.wizardFn}?.();closeFloatPanel&&closeFloatPanel()">🚀 Lancer →</button>`
                   : `${_FP_QTY_ADDON_KEYS[a.key] ? `

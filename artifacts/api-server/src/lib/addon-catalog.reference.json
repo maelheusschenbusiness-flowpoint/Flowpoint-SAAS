@@ -665,10 +665,7 @@
       "label": "Enterprise Permissions",
       "type": "feature",
       "status": "available",
-      "plansAllowed": [
-        "pro",
-        "ultra"
-      ],
+      "plansAllowed": [],
       "plansIncluded": [
         "pro",
         "ultra"

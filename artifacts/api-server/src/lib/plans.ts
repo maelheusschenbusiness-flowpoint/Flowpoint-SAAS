@@ -651,7 +651,7 @@ export const PLAN_INCLUDED_ADDONS: Record<string, ReadonlySet<string>> = {
     // BETA + included: status=beta, commercial mode=included. Renders as "🧪 Bêta — Inclus".
     "backlinkIntelligence",
     // Granular RBAC (custom roles, workspace permissions, SSO compat). Live price ID.
-    // Pro-purchasable already (_PRO_EXCLUSIVE); no Ultra-only backend guard.
+    // Included-only (non vendable, comme advancedWebhooks) ; pas de garde backend dediee.
     "enterprisePermissions",
   ]),
   ultra: new Set<string>([
@@ -743,7 +743,7 @@ const _PRO_EXCLUSIVE = new Set<string>([
   "zapierIntegration",
   "aiCro", "behavioralAI", "revenueLeak",
   "aiForecasting", "marketIntelligence",
-  "enterprisePermissions",
+  // enterprisePermissions / advancedWebhooks : inclus Pro/Ultra (PLAN_INCLUDED_ADDONS), non vendables.
 ]);
 
 const _ULTRA_EXCLUSIVE = new Set<string>([
