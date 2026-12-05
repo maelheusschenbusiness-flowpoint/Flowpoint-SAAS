@@ -9,7 +9,10 @@ vi.mock("@workspace/db", () => ({
   pool: { connect: () => mockConnect() },
 }));
 
-import { generateForecasts, getForecastData, forecastRowId } from "./forecasting-service.js";
+const mockGa4History = vi.fn();
+vi.mock("./ga4-service.js", () => ({ getGA4ForecastHistory: (...a: unknown[]) => mockGa4History(...a) }));
+
+import { projectGA4DailyMetric, generateForecasts, getForecastData, forecastRowId } from "./forecasting-service.js";
 
 /**
  * getForecastData — stored forecast summary (PR #496, re-applied on Flowpoint).
@@ -26,6 +29,8 @@ describe("getForecastData — stored forecasts", () => {
     vi.useFakeTimers();
     vi.setSystemTime(NOW);
     mockQuery.mockReset();
+    mockGa4History.mockReset();
+    mockGa4History.mockResolvedValue(null);
     mockRelease.mockReset();
     mockConnect.mockClear();
   });
@@ -240,7 +245,37 @@ describe("getForecastData — stored forecasts", () => {
       expect(data.summary.expectedRevenueIn90d).toBeNull();
       const inserts = mockQuery.mock.calls.filter(c => /INSERT INTO seo_forecasts/.test(String(c[0])));
       expect(inserts.length).toBe(270);
-      expect(String(inserts[0]![0])).toMatch(/\$5,0,0,/); // 0 stored (NOT NULL DEFAULT 0), never read back as a measure
+      expect(String(inserts[0]![0])).toMatch(/\$5,\$8,\$9,/);
+      expect(inserts[0]![1]).toEqual(expect.arrayContaining([0, "gsc"])); // 0 stored (NOT NULL DEFAULT 0), source 'gsc' = never read back as a measure
+    });
+
+    it("projects conversions/revenue only from >= 14 measured GA4 days and tags the rows gsc+ga4", async () => {
+      setupGenerate();
+      mockGa4History.mockResolvedValue(Array.from({ length: 30 }, (_, i) => ({
+        date: utcDay(-30 + i), sessions: 100, conversions: 4, revenue: 200,
+      })));
+      await generateForecasts(ORG_UUID, LONG_SITE);
+      const inserts = mockQuery.mock.calls.filter(c => /INSERT INTO seo_forecasts/.test(String(c[0])));
+      const realistic = inserts.find(c => (c[1] as unknown[])[6] === "realistic")!;
+      expect((realistic[1] as unknown[])[7]).toBe(4);
+      expect((realistic[1] as unknown[])[8]).toBe(200);
+      expect((realistic[1] as unknown[])[9]).toBe("gsc+ga4");
+    });
+
+    it("does not project from fewer than 14 GA4 days nor from non measured (null) days", async () => {
+      setupGenerate();
+      mockGa4History.mockResolvedValue(Array.from({ length: 30 }, (_, i) => ({
+        date: utcDay(-30 + i), sessions: 100, conversions: i < 20 ? null : 4, revenue: 200,
+      })));
+      await generateForecasts(ORG_UUID, LONG_SITE);
+      const inserts = mockQuery.mock.calls.filter(c => /INSERT INTO seo_forecasts/.test(String(c[0])));
+      expect((inserts[0]![1] as unknown[])[9]).toBe("gsc");
+    });
+
+    it("projectGA4DailyMetric answers null (never 0) without a measured history", () => {
+      expect(projectGA4DailyMetric([1, 2, 3], 1, 1)).toBeNull();
+      expect(projectGA4DailyMetric(Array(14).fill(Number.NaN), 1, 1)).toBeNull();
+      expect(projectGA4DailyMetric(Array(14).fill(10), 5, 1.1)).toBe(11);
     });
 
     it("rolls back everything when one insert fails", async () => {

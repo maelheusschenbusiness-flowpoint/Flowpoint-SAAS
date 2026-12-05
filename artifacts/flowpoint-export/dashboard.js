@@ -60949,7 +60949,7 @@ function renderDataExplorer() {
     ] : [];
     return `
       ${isUltra && _hasForecast
-        ? aiBlock(`Prévision construite à partir de Google Search Console. Confiance : <strong>${_fcData.summary?.confidenceScore ?? '—'}%</strong>. La conversion et le revenu restent indisponibles sans données analytiques mesurées.`, ['Simuler un scénario', 'Rapport prévision'])
+        ? aiBlock(`Prévision construite à partir de Google Search Console. Confiance : <strong>${_fcData.summary?.confidenceScore ?? '—'}%</strong>. ${(_convOk || _revOk) ? 'La conversion et le revenu sont projetés à partir de vos données GA4 mesurées.' : 'La conversion et le revenu restent indisponibles sans données GA4 mesurées (au moins 14 jours).'}`, ['Simuler un scénario', 'Rapport prévision'])
         : isUltra
           ? `<div class="fp-card fp-mb-20" style="padding:22px;text-align:center"><div style="font-size:24px;margin-bottom:8px">📊</div><div style="font-size:14px;font-weight:700;color:var(--fp-text);margin-bottom:6px">Prévision indisponible</div><div style="font-size:12px;color:var(--fp-text-muted)">${escHtml(_fcData?.reason || 'Au moins 14 jours de données Search Console sont nécessaires pour créer une prévision fiable.')}</div></div>`
           : `<div style="background:linear-gradient(135deg,rgba(139,92,246,0.08),rgba(37,99,235,0.06));border:1px solid rgba(139,92,246,0.2);border-radius:var(--fp-radius-lg);padding:16px 20px;margin-bottom:20px;display:flex;align-items:center;gap:14px">

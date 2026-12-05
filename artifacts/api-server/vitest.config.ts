@@ -153,7 +153,7 @@ export default defineConfig({
       "src/routes/gsc-site-ownership.test.ts",
       "src/services/gsc-sync-ownership.test.ts",
       // AI Forecasting — stored forecast summary (growth sign, stale rows; PR #496)
-      "src/services/forecasting-service.test.ts",
+      "src/services/forecasting-service.test.ts", "src/routes/forecast.test.ts",
       "src/services/ga4-property-discovery.test.ts",
       "src/routes/chat-notifications.test.ts",
       "src/routes/team-chat-reliability.test.ts",
