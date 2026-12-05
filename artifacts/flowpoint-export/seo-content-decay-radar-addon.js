@@ -18,8 +18,19 @@
       const state = root.querySelector("[data-scdr-state]");
       try {
         const data = await window.apiAction("GET", "/api/seo-content-decay-radar");
-        if (data.state === "gsc_not_connected" || data.state === "no_data") {
-          state.innerHTML = `<p>${esc(t(data.message || "Google Search Console n’est pas connecté."))}</p>`;
+        if (data.state === "gsc_not_connected") {
+          state.innerHTML = `<p>${esc(t(data.message || "Google Search Console n’est pas connecté."))}</p>
+            <button type="button" class="fp-btn fp-btn-primary" data-scdr-connect>${t("Connecter Google Search Console")}</button>`;
+          state.querySelector("[data-scdr-connect]")?.addEventListener("click", () => window.navigate && window.navigate("integrations"));
+          return;
+        }
+        if (data.state === "no_data") {
+          state.innerHTML = `<p>${esc(t(data.message || "Aucune donnée Search Console synchronisée pour le moment."))}</p>
+            <p>${t("Lancez une synchronisation depuis les intégrations ; la comparaison nécessite au moins deux périodes de 28 jours de données.")}</p>
+            <button type="button" class="fp-btn fp-btn-ghost" data-scdr-connect>${t("Ouvrir les intégrations")}</button>
+            <button type="button" class="fp-btn fp-btn-ghost" data-scdr-retry>${t("Actualiser")}</button>`;
+          state.querySelector("[data-scdr-connect]")?.addEventListener("click", () => window.navigate && window.navigate("integrations"));
+          state.querySelector("[data-scdr-retry]")?.addEventListener("click", load);
           return;
         }
         const items = Array.isArray(data.opportunities) ? data.opportunities : [];
@@ -46,7 +57,21 @@
               · ${t("Position moyenne :")} ${Number(item.position).toFixed(1)} · ${num(item.impressions)} ${t("impressions")}</p>
             <p>${esc(item.recommendedAction || "")}</p>
           </article>`).join("")}</div>` : "";
-        state.innerHTML = decay + lowCtr;
+        state.innerHTML = `<button type="button" class="fp-btn fp-btn-ghost fp-btn-sm" data-scdr-export>${t("Exporter en CSV")}</button>` + decay + lowCtr;
+        state.querySelector("[data-scdr-export]")?.addEventListener("click", () => {
+          const cell = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
+          const lines = [["type", "page", "clics_avant", "clics_apres", "impressions_avant", "impressions_apres", "ctr_avant", "ctr_apres", "position_avant", "position_apres", "action_recommandee"].join(",")];
+          items.forEach(i => lines.push(["baisse", i.page, i.previous?.clicks, i.current?.clicks, i.previous?.impressions, i.current?.impressions, i.previous?.ctr, i.current?.ctr, i.previous?.position, i.current?.position, i.recommendedAction].map(cell).join(",")));
+          ctrItems.forEach(i => lines.push(["ctr_faible", i.page, "", i.clicks, "", i.impressions, "", i.ctr, "", i.position, i.recommendedAction].map(cell).join(",")));
+          const blob = new Blob(["\ufeff" + lines.join("\n")], { type: "text/csv;charset=utf-8" });
+          const a = document.createElement("a");
+          a.href = URL.createObjectURL(blob);
+          a.download = `seo-content-decay-radar-${new Date().toISOString().slice(0, 10)}.csv`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+        });
         state.querySelectorAll("[data-scdr-strategy]").forEach(button => {
           button.addEventListener("click", async () => {
             const result = button.parentElement.querySelector("[data-scdr-result]");
