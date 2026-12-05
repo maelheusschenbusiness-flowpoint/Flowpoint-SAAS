@@ -60941,6 +60941,8 @@ function renderDataExplorer() {
       const rows = _points.filter(p => p.scenario === name).slice(0, 30);
       return rows.reduce((sum, p) => sum + Number(p.predictedTraffic ?? p.predictedValue ?? 0), 0);
     };
+    // Droit d'acces : Ultra (inclus) OU add-on aiForecasting actif (achat Pro) — meme source que les autres cartes add-on (me.addons).
+    const _fcEntitled = isUltra || !!(STATE.me?.addons?.aiForecasting);
     const _hasForecast = !!(_fcData?.available && _realistic.length);
     const fMonths = _hasForecast ? _realistic.filter((_, i) => i % Math.max(1, Math.floor(_realistic.length / 6)) === 0).slice(0, 6).map(p => new Date(p.date).toLocaleDateString(getLocale(),{month:'short'})) : [];
     const fTraffic = _hasForecast ? _realistic.filter((_, i) => i % Math.max(1, Math.floor(_realistic.length / 6)) === 0).slice(0, 6).map(p => Math.round(Number(p.predictedTraffic ?? p.predictedValue ?? 0))) : [];
@@ -60961,13 +60963,13 @@ function renderDataExplorer() {
       { name: 'Scénario ambitieux', traffic: _scenarioValue('optimistic').toLocaleString(getLocale()) + ' clics', conv: _scenarioMetric('optimistic','predictedConversions',_convOk), rev: _scenarioMetric('optimistic','predictedRevenue',_revOk), color: '#22c55e', desc: 'Projection GSC haute' },
     ] : [];
     return `
-      ${isUltra && _hasForecast
-        ? aiBlock(`Prévision construite à partir de Google Search Console. Confiance : <strong>${_fcData.summary?.confidenceScore ?? '—'}%</strong>. La conversion et le revenu restent indisponibles sans données analytiques mesurées.`, ['Simuler un scénario', 'Rapport prévision'])
-        : isUltra
+      ${_fcEntitled && _hasForecast
+        ? aiBlock(`Prévision construite à partir de Google Search Console. Confiance : <strong>${_fcData.summary?.confidenceScore ?? '—'}%</strong>. ${(_convOk || _revOk) ? 'La conversion et le revenu sont projetés à partir de vos données GA4 mesurées.' : 'La conversion et le revenu restent indisponibles sans données GA4 mesurées (au moins 14 jours).'}`, ['Simuler un scénario', 'Rapport prévision'])
+        : _fcEntitled
           ? `<div class="fp-card fp-mb-20" style="padding:22px;text-align:center"><div style="font-size:24px;margin-bottom:8px">📊</div><div style="font-size:14px;font-weight:700;color:var(--fp-text);margin-bottom:6px">Prévision indisponible</div><div style="font-size:12px;color:var(--fp-text-muted)">${escHtml(_fcData?.reason || 'Au moins 14 jours de données Search Console sont nécessaires pour créer une prévision fiable.')}</div></div>`
           : `<div style="background:linear-gradient(135deg,rgba(139,92,246,0.08),rgba(37,99,235,0.06));border:1px solid rgba(139,92,246,0.2);border-radius:var(--fp-radius-lg);padding:16px 20px;margin-bottom:20px;display:flex;align-items:center;gap:14px">
             <div style="font-size:24px">🔮</div>
-            <div style="flex:1"><div style="font-size:13px;font-weight:700;color:var(--fp-text);margin-bottom:3px">Forecasting Lab — Ultra requis</div><div style="font-size:12px;color:var(--fp-text-muted)">Prévisions trafic, conversion, revenue et ranking basées sur l\'IA et vos données historiques.</div></div>
+            <div style="flex:1"><div style="font-size:13px;font-weight:700;color:var(--fp-text);margin-bottom:3px">Forecasting Lab — Ultra ou add-on AI Forecasting requis</div><div style="font-size:12px;color:var(--fp-text-muted)">Prévisions trafic, conversion, revenue et ranking basées sur l\'IA et vos données historiques.</div></div>
             <button class="fp-btn fp-btn-primary fp-btn-sm" onclick="fpUpgradeCta('ultra')">Passer Ultra</button>
           </div>`
       }

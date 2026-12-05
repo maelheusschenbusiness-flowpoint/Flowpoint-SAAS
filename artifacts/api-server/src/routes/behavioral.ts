@@ -618,7 +618,7 @@ router.post("/behavioral/funnels/analyze", async (req: Request, res: Response) =
   }
 });
 
-router.post("/behavioral/generate-insights", async (req: Request, res: Response) => {
+router.post("/behavioral/generate-insights", canWrite, async (req: Request, res: Response) => {
   const { siteUrl } = req.body ?? {};
   const periodRaw = req.body?.periodDays ?? 7;
   const periodDays = Number(periodRaw);
