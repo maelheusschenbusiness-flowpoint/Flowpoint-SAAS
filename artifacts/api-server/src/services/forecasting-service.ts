@@ -103,8 +103,23 @@ export function toIsoDay(value: unknown): string {
   return String(value ?? "").slice(0, 10);
 }
 
+/**
+ * Sans siteUrl explicite, la lecture porte sur le site Search Console actif de l'organisation (celui pour lequel
+ * /forecast/generate ecrit). L'ancien repli sur « default » ne correspondait a aucune ligne : le panneau restait
+ * vide meme apres une generation reussie.
+ */
+async function resolveForecastSite(orgId: string, siteUrl?: string): Promise<string> {
+  if (siteUrl) return siteUrl;
+  try {
+    const r = await pool.query(`SELECT site_url FROM gsc_sites WHERE org_id=$1 AND is_active=true LIMIT 1`, [orgId]);
+    const active = String(r.rows[0]?.site_url ?? "");
+    if (active) return active;
+  } catch { /* repli ci-dessous */ }
+  return "default";
+}
+
 export async function getForecastData({ orgId, siteUrl }: GetForecastParams): Promise<ForecastData> {
-  const url = siteUrl ?? "default";
+  const url = await resolveForecastSite(orgId, siteUrl);
   try {
     const client = await pool.connect();
     try {
