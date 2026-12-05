@@ -95,6 +95,13 @@
         });
       } catch (error) {
         state.setAttribute("role", "alert");
+        if (error && (error.status === 402 || error.status === 403 || error.code === "ADDON_REQUIRED")) {
+          state.innerHTML = `<p><strong>${t("Add-on non activé")}</strong></p>
+            <p>${t("Cette fonctionnalité nécessite l’add-on correspondant. Activez-le depuis Facturation pour accéder à ce panneau.")}</p>
+            <button type="button" class="fp-btn fp-btn-primary" data-scdr-addons>${t("Voir les add-ons")}</button>`;
+          state.querySelector("[data-scdr-addons]")?.addEventListener("click", () => window.navigate && window.navigate("addons"));
+          return;
+        }
         state.innerHTML = `<p>${esc(String(error?.message || t("Données Search Console indisponibles ou accès à cette fonction non activé.")))}</p>
           <button class="fp-btn fp-btn-ghost" type="button" data-scdr-retry>${t("Réessayer")}</button>`;
         state.querySelector("[data-scdr-retry]")?.addEventListener("click", load);
