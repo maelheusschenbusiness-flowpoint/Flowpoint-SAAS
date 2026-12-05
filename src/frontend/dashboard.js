@@ -2330,13 +2330,13 @@ async function loadData(options = {}) {
     apiFetch('/api/billing/payment-methods').then(r => {
       if (r && Array.isArray(r.paymentMethods)) STATE.billing = { ...(STATE.billing || {}), paymentMethods: r.paymentMethods };
     }).catch(() => {}),
-    apiFetch('/api/cro').then(r => {
+    (fpAddonEntitled('aiCro') ? apiFetch('/api/cro') : Promise.resolve(null)).then(r => {
       if (r && typeof r === 'object' && !window.FP_DATA?.cro?._fromRealData) {
         if (!window.FP_DATA) window.FP_DATA = {};
         window.FP_DATA.croApi = r;
       }
     }).catch(() => {}),
-    apiFetch('/api/revenue-leak').then(r => {
+    (fpAddonEntitled('revenueLeak') ? apiFetch('/api/revenue-leak') : Promise.resolve(null)).then(r => {
       if (r && typeof r === 'object') {
         if (!window.FP_DATA) window.FP_DATA = {};
         const opportunities = Array.isArray(r.opportunities) ? r.opportunities : [];
@@ -2447,33 +2447,10 @@ async function loadData(options = {}) {
       }
     }
   } catch(_psiErr) {}
-  // CRO Intelligence — populated from audits + monitors when no CRO API is connected
+  // CRO — aucune donnee synthetique : scores, signaux et recommandations viennent exclusivement de /api/cro
+  // (evenements comportementaux reels). Sans add-on ou sans evenement, l'etat reste vide.
   if (!window.FP_DATA.cro || !window.FP_DATA.cro._fromRealData) {
-    const _iAudAvg = STATE.audits.length ? Math.round(STATE.audits.reduce((s,a)=>s+(a.score||0),0)/STATE.audits.length) : 65;
-    const _iSpdAvg = STATE.audits.filter(a=>a.speed!=null).length
-      ? Math.round(STATE.audits.filter(a=>a.speed!=null).reduce((s,a)=>s+(a.speed||0),0)/STATE.audits.filter(a=>a.speed!=null).length) : 60;
-    const _iUpPct  = STATE.monitors.length
-      ? Math.round(STATE.monitors.filter(m=>m.status==='up').length/STATE.monitors.length*100) : 100;
-    const _ib = (v,lo,hi) => Math.min(hi, Math.max(lo, v));
-    const _iRecs = [];
-    STATE.monitors.filter(m=>m.status==='down').forEach(m =>
-      _iRecs.push({ priority:'critical', title:`Remettre en ligne : ${m.name}`, detail:`Ce monitor est DOWN — chaque minute de downtime coûte des conversions directes.`, effort:'Immédiat', gain:'Arrêt des pertes', week:1 }));
-    if (_iSpdAvg < 70)
-      _iRecs.push({ priority:'high', title:'Optimiser la vitesse de chargement', detail:`Score vitesse moyen ${_iSpdAvg}/100. Chaque seconde supplémentaire réduit le taux de conversion de 7%. Objectif : passer au-dessus de 80.`, effort:'1 semaine', gain:'+15-25% conv.', week:1 });
-    if (_iAudAvg < 70)
-      _iRecs.push({ priority:'high', title:'Corriger les problèmes SEO critiques', detail:`Score SEO moyen ${_iAudAvg}/100 — moins de trafic qualifié = moins de conversions potentielles.`, effort:'2 semaines', gain:'+10-20% trafic', week:1 });
-    STATE.audits.filter(a=>a.issues>5).slice(0,3).forEach(a => {
-      const _d = (()=>{try{return new URL(a.url).hostname;}catch(_){return a.url||'';}})();
-      _iRecs.push({ priority:'medium', title:`Corriger ${a.issues} problèmes sur ${_d}`, detail:'Problèmes techniques détectés au dernier audit — peuvent bloquer les robots et freiner les conversions.', effort:'1-2 jours', gain:'+5-10% conv.', week:2 });
-    });
-    _iRecs.push({ priority:'medium', title:'Simplifier les formulaires de contact', detail:'Réduire le nombre de champs à 3 maximum augmente les conversions de 25% en moyenne.', effort:'1 jour', gain:'+25% leads', week:2 });
-    _iRecs.push({ priority:'medium', title:'Ajouter preuves sociales (avis, témoignages)', detail:'Les sites avec avis visibles en above-the-fold convertissent 2× mieux.', effort:'2-3 jours', gain:'×2 confiance', week:3 });
-    _iRecs.push({ priority:'low', title:'Mettre en place le suivi des micro-conversions', detail:'Connectez GA4 ou Matomo pour tracker les clics CTA, scrolls et formulaires en temps réel.', effort:'1/2 jour', gain:'Pilotage data', week:4 });
-    window.FP_DATA.cro = {
-      _fromRealData: true,
-      scores: [{ overallScore:_ib(_iAudAvg-8,20,99), copyScore:_ib(_iAudAvg-18,20,99), frictionScore:_ib(_iSpdAvg-5,20,99), mobileScore:_ib(_iSpdAvg-16,20,99), ctaScore:_ib(_iAudAvg-12,20,99), formScore:_ib(_iUpPct-10,20,99), retentionScore:_ib(_iAudAvg-6,20,99) }],
-      recommendations: _iRecs,
-    };
+    window.FP_DATA.cro = { _fromRealData: true, scores: [], recommendations: [], experiments: [], error: null };
   }
   // Revenue Leak — empty until the API supplies observed behavioral events.
   if (!window.FP_DATA.revenueLeak || !window.FP_DATA.revenueLeak._fromRealData) {
@@ -10255,7 +10232,7 @@ function renderBilling() {
 
       // ── Local SEO ──
       { key:'gbpSlots10', cat:'Local SEO',  name:'+10 Emplacements GBP', icon:'📍', color:'#22c55e', active:!!(me.addons?.gbpSlots10), tag:'Local',           roi:'10 fiches GBP optimisées',    desc:'Gérez 10 fiches Google Business Profile supplémentaires avec automatisation IA.', features:['10 fiches GBP gérées depuis FlowPoint','Publication de posts GBP automatisée','Synchronisation horaires et infos NAP','Alertes avis non répondus','Score complétude fiche en temps réel'] },
-      { key:'aiGbpPosting', cat:'Local SEO',  name:'AI GBP Posting', icon:'🤖', color:'#22c55e', active:!!(me.addons?.aiGbpPosting), tag:'IA Auto',         roi:'+42% engagement GBP',    desc:'Posts GBP générés automatiquement par IA. Photos optimisées, horaires, et offres.', features:['Posts GBP rédigés et publiés par IA','Calendrier de publication automatique','Adaptation saisonnière et événements','Sélection automatique des meilleures photos','Rapport engagement mensuel'] },
+      { key:'aiGbpPosting', openFn:'fpOpenAiGbpPosting', cat:'Local SEO',  name:'AI GBP Posting', icon:'🤖', color:'#22c55e', active:!!(me.addons?.aiGbpPosting), tag:'IA Auto',         roi:'Brouillons de posts assistés par IA',    desc:'Brouillons de posts Google Business Profile assistés par IA, avec calendrier de programmation. La publication sur Google exige une fiche connectée et l’accès API Google Business Profile (non ouvert à la vente pour le moment).', features:['Brouillons de posts rédigés avec l’IA','Calendrier de programmation','Publication sur Google uniquement si l’API est accessible : sinon échec explicite, jamais marqué publié','Posts non programmés conservés en brouillon'] },
       { key:'reviewIntelligence', cat:'Local SEO',  name:'Review Intelligence', icon:'⭐', color:'#22c55e', active:!!(me.addons?.reviewIntelligence), tag:'Sentiment IA',    roi:'+38% note moyenne',    desc:'IA de sentiment sur vos avis Google. Réponses automatiques et alertes critiques.', features:['Analyse sentiment de chaque avis','Réponses IA personnalisées en 1 clic','Alertes avis négatifs en temps réel','Rapport tendance note mensuel','Score réputation par établissement'] },
       { key:'localDominationMaps', cat:'Local SEO',  name:'Local Domination Maps', icon:'🗺️', color:'#22c55e', active:!!(me.addons?.localDominationMaps), tag:'Heatmap',         roi:'Visibilité Maps 360°',    desc:'Heatmaps de visibilité locale. Analysez votre présence dans le Local Pack par zone.', features:['Heatmap de visibilité Maps par zone','Analyse du Local Pack position par position','Comparaison vs concurrents sur la carte','Alertes perte de position Maps','Rapport visibilité locale hebdomadaire'] },
       // [lot2:localLandingOpportunities]
@@ -10268,9 +10245,9 @@ function renderBilling() {
       { key:'gbpPerformanceLeads', gated:true, openFn:'fpOpenGbpPerformanceLeads', cat:'Local SEO', name:'GBP Performance & Leads', icon:'📊', color:'#22c55e', active:!!(me.addons?.gbpPerformanceLeads), tag:'GBP', roi:'Performances et objectifs locaux mesurés', desc:'Suivez les performances réelles de vos fiches Google Business Profile, définissez des objectifs et repérez les baisses d’actions locales.', features:['Statistiques GBP réellement disponibles','Objectifs configurables','Alertes de baisse des actions locales'] },
 
       // ── Conversion ──
-      { key:'aiCro', cat:'Conversion', name:'AI CRO Strategist', icon:'📈', color:'#f97316', active:!!(me.addons?.aiCro), tag:'IA',              roi:'+28% taux conversion',    desc:'Stratégiste CRO IA. Recommandations de tests A/B, friction analysis, et UX scoring.', features:['Score UX friction par page automatique','Hypothèses A/B générées par IA','Plan d\'action conversion priorisé','Analyse parcours utilisateur IA','Rapport ROI conversion mensuel'] },
-      { key:'behavioralAI', cat:'Conversion', name:'Behavioral AI', icon:'🧠', color:'#f97316', active:!!(me.addons?.behavioralAI), tag:'Ultra',           roi:'Analyse comportement IA', desc:'Heatmaps IA, session replay, et analyse comportementale prédictive en temps réel.', features:['Heatmaps clics/scroll en temps réel','Session replay anonymisé','Analyse comportementale prédictive IA','Segments d\'utilisateurs automatiques','Alertes friction critique instantanées'] },
-      { key:'revenueLeak', cat:'Conversion', name:'Revenue Leak AI', icon:'💸', color:'#f97316', active:!!(me.addons?.revenueLeak), tag:'ROI',             roi:'Détecte fuites de revenus',    desc:'IA de détection des pertes de conversion. Prioritise les quick wins revenue.', features:['Détection automatique des fuites de revenus','Quick wins classés par impact €','Analyse abandons de panier / formulaire','Alertes dégradation conversion','ROI estimé par correction'] },
+      { key:'aiCro', openFn:'fpOpenAiCro', cat:'Conversion', name:'AI CRO Strategist', icon:'📈', color:'#f97316', active:!!(me.addons?.aiCro), tag:'IA',              roi:'Recommandations fondées sur vos événements',    desc:'Recommandations CRO issues des événements réellement collectés (snippet Behavioral requis) et de l’analyse de la page, avec suivi de statut et expériences A/B.', features:['Signaux de friction mesurés sur vos visiteurs','Analyse de la page (titres, formulaires, appels à l’action)','Statut de chaque recommandation (à traiter, en cours, appliquée)','Expériences A/B avec lecture statistique','Aucun gain financier estimé sans conversion reliée'] },
+      { key:'behavioralAI', openFn:'fpOpenBehavioralAI', cat:'Conversion', name:'Behavioral AI', icon:'🧠', color:'#f97316', active:!!(me.addons?.behavioralAI), tag:'Ultra',           roi:'Analyse du comportement réel des visiteurs', desc:'Collecte par snippet (après consentement du visiteur) : pages vues, clics, rage clicks, scroll, formulaires. Parcours, friction et segments appareils sont calculés sur les événements reçus.', features:['Snippet de collecte à installer sur votre site','Collecte uniquement après consentement du visiteur','Parcours, abandons de formulaire et friction observés','Segments par appareil','Recommandations IA fondées sur les événements (si l’IA est configurée)'] },
+      { key:'revenueLeak', openFn:'fpOpenRevenueLeak', cat:'Conversion', name:'Revenue Leak AI', icon:'💸', color:'#f97316', active:!!(me.addons?.revenueLeak), tag:'ROI',             roi:'Repère les frictions de conversion observées',    desc:'Repère les pages où des abandons et frictions sont observés dans vos événements. Le revenu GA4 est affiché s’il est connecté ; aucune perte en euros n’est estimée sans donnée reliée.', features:['Opportunités classées par événements observés','Confiance indiquée pour chaque signal','Revenu GA4 affiché séparément quand disponible','Marquage « résolu » par opportunité','Aucune perte financière inventée'] },
       { key:'abTestingAI', cat:'Conversion', name:'AB Testing IA', icon:'🔀', color:'#f97316', active:!!(me.addons?.abTestingAI), tag:'Expérimentation', roi:'+22% conversion moyenne',    desc:'Tests A/B automatisés par IA. Hypothèses générées, variantes créées, et gagnant sélectionné automatiquement.', features:['Hypothèses A/B générées par IA','Création automatique des variantes','Sélection du gagnant statistiquement validée','Calcul de significativité en temps réel','Rapport impact par test'] },
       // [lot1:conversionOpportunityEngine]
       { key:'conversionOpportunityEngine', gated:true, openFn:'fpOpenConversionOpportunityEngine', cat:'Conversion', name:'Conversion Opportunity Engine', icon:'📈', color:'#f97316', active:!!(me.addons?.conversionOpportunityEngine), tag:'GA4', roi:'Pages avec faible conversion observée', desc:'Priorisez les pages à optimiser à partir des sessions et conversions GA4 réellement mesurées.', features:['Sessions et conversions GA4 mesurées','Seuils de sessions configurables','Taux de conversion maximal configurable','Aucune estimation de revenus non mesurés'] },
@@ -10280,12 +10257,12 @@ function renderBilling() {
       // ── Reporting ──
       { key:'whiteLabel', cat:'Reporting',  name:'White-Label Exports', icon:'🎨', color:'#eab308', active:me.addons?.whiteLabel, tag:'Pro inclus', roi:'Rapports à votre marque', desc:'Rapports PDF 100% white-label. Logo, couleurs, et domaine personnalisés.', features:['Logo et couleurs de votre agence','Suppression de la marque FlowPoint','URL de rapport personnalisée','Templates PDF premium inclus','Livraison automatique aux clients'] },
       { key:'agencyPacks', cat:'Reporting',  name:'Agency Reporting Packs', icon:'📦', color:'#eab308', active:!!(me.addons?.agencyPacks), tag:'Agence',          roi:'12 templates pro inclus',    desc:'Bibliothèque de 12 templates agence premium. Rapports Executive, KPI, et Local SEO.', features:['12 templates premium (Executive, Local, SEO…)','Personnalisation par client','Envoi automatique PDF mensuel','Rapports multi-sites consolidés','Tableau de bord client dédié'] },
-      { key:'aiExecutiveReport', cat:'Reporting',  name:'AI Executive Reporting', icon:'📊', color:'#eab308', active:!!(me.addons?.aiExecutiveReport), tag:'IA Auto',         roi:'Synthèse exécutive à la demande',    desc:'Génère à la demande une synthèse IA fondée sur les audits, monitors et données GA4/Search Console réellement connectés, puis la sauvegarde dans Rapports (consultation et PDF). Sans email, Slack ni planning automatique.', features:['Synthèse IA à partir des seules données mesurées','Sujet libre (angle du rapport), 120 caractères maximum','Sauvegarde persistante dans Rapports + PDF','Mesures non disponibles affichées comme telles','Quota de rapports et de crédits IA appliqué'] },
+      { key:'aiExecutiveReport', openFn:'fpOpenAiExecutiveReport', cat:'Reporting',  name:'AI Executive Reporting', icon:'📊', color:'#eab308', active:!!(me.addons?.aiExecutiveReport), tag:'IA Auto',         roi:'Synthèse exécutive à la demande',    desc:'Génère à la demande une synthèse IA fondée sur les audits, monitors et données GA4/Search Console réellement connectés, puis la sauvegarde dans Rapports (consultation et PDF). Sans email, Slack ni planning automatique.', features:['Synthèse IA à partir des seules données mesurées','Sujet libre (angle du rapport), 120 caractères maximum','Sauvegarde persistante dans Rapports + PDF','Mesures non disponibles affichées comme telles','Quota de rapports et de crédits IA appliqué'] },
       // [lot2:agencyPortfolioPriorities]
       { key:'agencyPortfolioPriorities', gated:true, openFn:'fpOpenAgencyPortfolioPriorities', cat:'Reporting', name:'Agency Portfolio Priorities', icon:'🗂️', color:'#eab308', active:!!(me.addons?.agencyPortfolioPriorities), tag:'Agence', roi:'Priorisation mesurée des sites clients', desc:'Classez les sites clients selon les audits SEO et les clics organiques GSC réellement mesurés.', features:['Scores et problèmes critiques issus des audits','Clics GSC mesurés sur 30 jours','Pondération de priorité configurable par domaine','Aucune donnée de trafic inventée'] },
 
       // ── IA ──
-      { key:'aiForecasting', cat:'IA',         name:'AI Forecasting Engine', icon:'🔮', color:'#8b5cf6', active:!!(me.addons?.aiForecasting), tag:'Prédictif',       roi:'Prévisions 6 mois', desc:'Modèle prédictif IA. Prévisions de trafic, rankings, et croissance sur 6 mois.', features:['Prévisions trafic 6 mois (précision ±8%)','Prévisions rankings par mot-clé','Modèle ML entraîné sur vos données','Alertes risques de baisse anticipés','Rapport prévisionnel PDF mensuel'] },
+      { key:'aiForecasting', openFn:'fpOpenAiForecasting', cat:'IA',         name:'AI Forecasting Engine', icon:'🔮', color:'#8b5cf6', active:!!(me.addons?.aiForecasting), tag:'Prédictif',       roi:'Projection de trafic à partir de Search Console', desc:'Projection statistique du trafic (clics Search Console) sur 90 jours en trois scénarios. Conversions et revenu projetés uniquement avec au moins 14 jours GA4 mesurés.', features:['Trafic projeté à 30 et 90 jours','Scénarios prudent, réaliste et ambitieux','Conversion et revenu uniquement si GA4 est mesuré','Indice de confiance affiché','Nécessite Search Console connecté (14 jours minimum)'] },
       { key:'marketIntelligence', openFn:'fpOpenMarketIntelligence', cat:'IA',         name:'AI Market Intelligence', icon:'🌐', color:'#8b5cf6', active:!!(me.addons?.marketIntelligence), tag:'Intelligence',    roi:'Tendances mesurées sur vos données GSC',    desc:'Tendances de recherche mesurées sur vos données Google Search Console, mouvements de concurrents observés et rapports enregistrés.', features:['Tendances calculées depuis Google Search Console','Mouvements des concurrents suivis','Opportunités calculées sur vos données','Rapports enregistrés à la demande','Aucune donnée sans source mesurée'] },
       { key:'aiWorkflows', cat:'IA',         name:'AI Automation Workflows', icon:'⚡', color:'#8b5cf6', active:!!(me.addons?.aiWorkflows), tag:'Automation',      roi:'Économise 6h/semaine',    desc:'Workflows d\'automatisation IA. Audits, rapports, et alertes entièrement automatisés.', features:['Workflows no-code drag-and-drop','Audits automatiques planifiés','Rapports envoyés sans intervention','Alertes conditionnelles avancées','Économie estimée 6h/semaine par agence'] },
       // ── Team ──
@@ -10646,8 +10623,8 @@ function renderBilling() {
 
     return `
       ${aiBlock(
-        `Vous avez <strong>${activeCount} add-ons actifs ou inclus</strong> dans votre plan ${escHtml(currentPlan)}. Recommandation IA : <strong>AI Forecasting Engine</strong> (${fpAddonPriceLabel('aiForecasting')}) peut améliorer votre planification growth. <strong>Review Intelligence</strong> est prioritaire si vous gérez des avis Google Business Profile.`,
-        ['Ajouter AI Forecasting', 'Activer Review Intelligence', 'Voir ROI des add-ons']
+        `Vous avez <strong>${activeCount} add-ons actifs ou inclus</strong> dans votre plan ${escHtml(currentPlan)}.${(!(me.addons?.aiForecasting) && fpAddonPriceLabel('aiForecasting')) ? ` Recommandation : <strong>AI Forecasting Engine</strong> (${fpAddonPriceLabel('aiForecasting')}) projette votre trafic à partir de Search Console.` : ''}`,
+        []
       )}
 
       <div class="fp-stat-row fp-mb-20">
@@ -58545,6 +58522,7 @@ function renderConversion() {
   // SUB: REVENUE LEAK DETECTOR
   // ══════════════════════════════════════════════════════════
   if (sub === 'revenue-leak') {
+    if (!fpAddonEntitled('revenueLeak')) return fpAddonLockedCard('revenueLeak', 'Revenue Leak AI', {});
     const _rlData = window.FP_DATA && window.FP_DATA.revenueLeak;
     const _rlAttribution = _rlData?.attribution || { status: 'insufficient_data' };
     const _rlFinancial = _rlData?.financial || {};
@@ -58575,7 +58553,8 @@ function renderConversion() {
     }));
     const _rlIsEmpty = !leaks.length;
     const _rlEmptyReason = (_rlData && _rlData.error) || null;
-    const _rlEmptyText = _rlEmptyReason || fpT("Aucun signal comportemental exploitable sur les 30 derniers jours. Les revenus ne sont pas mesurés par ces événements.");
+    const _rlNoSite = !fpActiveSiteUrl();
+    const _rlEmptyText = _rlEmptyReason || (_rlNoSite ? fpAddonNoSiteText() : fpT("Aucun signal comportemental exploitable sur les 30 derniers jours. Les revenus ne sont pas mesurés par ces événements."));
     return `
       <div class="fp-card fp-mb-20" data-attribution-status="${escHtml(_rlAttribution.status || 'insufficient_data')}" style="border-left:3px solid #f59e0b">
         <div style="font-size:13px;font-weight:700;color:var(--fp-text);margin-bottom:5px">${fpT('Attribution financière : données insuffisantes')}</div>
@@ -58596,7 +58575,7 @@ function renderConversion() {
             <div style="font-size:15px;font-weight:700;color:var(--fp-text);margin-bottom:8px">${fpT('Aucune opportunité observée')}</div>
             <div style="font-size:13px;color:var(--fp-text-muted);max-width:480px;margin:0 auto 16px">${escHtml(_rlEmptyText)}</div>
             <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap">
-              <button class="fp-btn fp-btn-ghost fp-btn-sm" onclick="window.FP_REVENUE_LEAK_API.detect(window.FP_DATA?.activeSite)">${fpT('Lancer la détection')}</button>
+              ${_rlNoSite ? fpSetupSiteButton() : `<button class="fp-btn fp-btn-ghost fp-btn-sm" onclick="window.FP_REVENUE_LEAK_API.detect(fpActiveSiteUrl())">${fpT('Lancer la détection')}</button>`}
             </div>
            </div>`
         : `<div class="fp-card fp-mb-20"><strong>${fpT('{count} opportunités observées', { count:leaks.length })}</strong><div style="font-size:12px;color:var(--fp-text-muted);margin-top:4px">${fpT('Aucune perte en euros n’est calculée sans donnée de revenu reliée à ces événements.')}</div></div>`
@@ -58610,7 +58589,7 @@ function renderConversion() {
         </div>
         <div style="display:flex;flex-direction:column;gap:8px">
           ${leaks.length === 0
-            ? `<div style="padding:20px;text-align:center;color:var(--fp-text-muted);font-size:13px">${escHtml(_rlEmptyReason)}</div>`
+            ? `<div style="padding:20px;text-align:center;color:var(--fp-text-muted);font-size:13px">${escHtml(_rlEmptyText)}</div>`
             : leaks.map((l, i) => {
             const sc = "#f59e0b";
             return `<div style="display:flex;align-items:center;gap:12px;padding:12px 16px;border-radius:10px;border-left:3px solid ${sc};background:${sc}08">
@@ -58637,6 +58616,7 @@ function renderConversion() {
   // SUB: AI CRO STRATEGIST
   // ══════════════════════════════════════════════════════════
   if (sub === 'cro') {
+    if (!fpAddonEntitled('aiCro')) return fpAddonLockedCard('aiCro', 'AI CRO Strategist', {});
     const _croRecs = window.FP_DATA && window.FP_DATA.cro && window.FP_DATA.cro.recommendations;
     const _priEmoji = { high: '🔴', medium: '🟡', low: '🟢' };
     const roadmap = (_croRecs && _croRecs.length) ? _croRecs.map(function(r) {
@@ -58703,9 +58683,10 @@ function renderConversion() {
             ${svgIcon("map").replace('stroke="currentColor"', 'stroke="#2563EB"')}
             ${fpT('Signaux comportementaux et actions CRO')}
           </div>
-          ${['owner','admin','member'].includes(String(STATE.me?.role || 'viewer').toLowerCase()) ? `<button class="fp-btn fp-btn-primary fp-btn-sm" onclick="window.FP_CRO_API.generate(window.FP_DATA?.activeSite || STATE.me?.org?.website || '')">${fpT('Analyser le site actif')}</button>` : ''}
+          ${['owner','admin','member'].includes(String(STATE.me?.role || 'viewer').toLowerCase()) ? `<button class="fp-btn fp-btn-primary fp-btn-sm" onclick="${fpActiveSiteUrl() ? 'window.FP_CRO_API.generate(fpActiveSiteUrl())' : 'navigate(\'data-explorer\');setTimeout(()=>navigateSub(\'behavior\'),50)'}">${fpSiteActionLabel()}</button>` : ''}
         </div>
         <div style="display:flex;flex-direction:column;gap:6px">
+          ${roadmap.length ? '' : `<div style="padding:18px;text-align:center;color:var(--fp-text-muted);font-size:12px">${!fpActiveSiteUrl() ? fpAddonNoSiteText() : escHtml(fpAddonNoSignalText())}</div>`}
           ${roadmap.map((r, i) => `
             <div style="display:flex;align-items:center;gap:12px;padding:10px 14px;border-radius:9px;background:var(--fp-inner-card);border:1px solid var(--fp-border)">
               <span style="font-size:16px">${r.priority}</span>
@@ -61121,6 +61102,7 @@ function renderDataExplorer() {
   // SUB: USER BEHAVIOR LAB
   // ══════════════════════════════════════════════════════════
   if (sub === 'behavior') {
+    if (!fpAddonEntitled('behavioralAI')) return fpAddonLockedCard('behavioralAI', 'Behavioral AI', { includedUltra: true });
     const _NA = fpT('Indisponible'); // valeur absente/null : jamais affichee comme un zero mesure
     const behavioralAnalysis = STATE.behavioral?.analysis || null;
     const behavioralInsights = window.FP_DATA?.behavioral?.insights || [];
@@ -61139,7 +61121,7 @@ function renderDataExplorer() {
       ? Math.round(behavioralAnalysis.sessionsWithFormSubmit / totalBehaviorSessions * 1000) / 10
       : null;
     const topLoss = userFlowSteps.find(s => s.drop !== null && s.drop > 0);
-    const siteSelectionMessage = !STATE.siteUrl ? fpT('Sélectionnez un site enregistré pour isoler les données Behavioral AI.') : null;
+    const siteSelectionMessage = null;
     return `
       <div style="display:flex;align-items:center;justify-content:flex-end;gap:8px;margin-bottom:12px">
         <label for="fp-behavior-period" style="font-size:11px;color:var(--fp-text-muted)">${fpT('Période')}</label>
@@ -61147,9 +61129,9 @@ function renderDataExplorer() {
           ${[7,30,90].map(d=>`<option value="${d}" ${(behavioralAnalysis?.periodDays||30)===d?'selected':''}>${d} ${fpT('jours')}</option>`).join('')}
         </select>
       </div>
-      ${siteSelectionMessage ? `<div role="status" class="fp-card fp-mb-20" style="padding:14px;color:var(--fp-text-muted);font-size:12px">${siteSelectionMessage}</div>` : ''}
+      ${fpRenderBehaviorSetupCard()}
       ${behavioralAnalysis?.dataLimited ? `<div role="status" style="margin-bottom:14px;padding:10px 12px;border-radius:8px;background:rgba(245,158,11,.08);color:#f59e0b;font-size:11px">${fpT('Résultats calculés sur un échantillon plafonné d’événements récents.')}</div>` : ''}
-      ${isPro
+      ${(isPro || fpAddonEntitled('behavioralAI'))
         ? aiBlock(behavioralAnalysis
             ? (() => { const _worst = [...pageEngage].filter(p=>p.abandon!==null).sort((a,b)=>b.abandon-a.abandon)[0]; return `${totalBehaviorSessions} ${fpT('sessions avec page vue sur cette période')}. ` + (formSubmitRate===null ? fpT('Aucune soumission de formulaire mesurable.') : `${formSubmitRate}% ${fpT('des sessions observées ont soumis un formulaire')}. `) + (_worst ? `${fpT('Taux d’abandon formulaire le plus élevé')}: <strong>${escHtml(_worst.page)} (${_worst.abandon}%)</strong>.` : ''); })()
             : 'Connectez vos analytics pour analyser les flux utilisateurs, segments comportementaux et taux d\'abandon par page.',
@@ -61164,7 +61146,7 @@ function renderDataExplorer() {
       <div class="fp-card fp-mb-20">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px">
           <div class="fp-card-title" style="margin:0">🧠 ${fpT('Recommandations fondées sur les événements')}</div>
-          <button class="fp-btn fp-btn-ghost fp-btn-sm" onclick="window.FP_BEHAVIORAL_API.generateInsights(window.STATE?.siteUrl||'')">${fpT('Générer')}</button>
+          <button class="fp-btn fp-btn-ghost fp-btn-sm" onclick="window.FP_BEHAVIORAL_API.generateInsights(fpActiveSiteUrl())" ${fpActiveSiteUrl() ? '' : 'disabled style="opacity:.6;cursor:not-allowed"'}>${fpT('Générer')}</button>
         </div>
         ${behavioralLoading ? `<div style="padding:16px;text-align:center;color:var(--fp-text-muted)">${fpT('Chargement des données comportementales…')}</div>` : ''}
         ${behavioralError ? `<div role="alert" style="padding:12px;border-radius:8px;background:rgba(239,68,68,.08);color:#ef4444;font-size:11px">${escHtml(behavioralError)}</div>` : ''}
@@ -61556,6 +61538,7 @@ function renderDataExplorer() {
     // Droit d'acces : Ultra (inclus) OU add-on aiForecasting actif (achat Pro) — meme source que les autres cartes add-on (me.addons).
     const _fcEntitled = isUltra || !!(STATE.me?.addons?.aiForecasting);
     const _hasForecast = !!(_fcData?.available && _realistic.length);
+    if (!_fcEntitled) return fpAddonLockedCard('aiForecasting', 'AI Forecasting Engine', { includedUltra: true, title: 'Forecasting Lab — Ultra ou add-on AI Forecasting requis' });
     const fMonths = _hasForecast ? _realistic.filter((_, i) => i % Math.max(1, Math.floor(_realistic.length / 6)) === 0).slice(0, 6).map(p => new Date(p.date).toLocaleDateString(getLocale(),{month:'short'})) : [];
     const fTraffic = _hasForecast ? _realistic.filter((_, i) => i % Math.max(1, Math.floor(_realistic.length / 6)) === 0).slice(0, 6).map(p => Math.round(Number(p.predictedTraffic ?? p.predictedValue ?? 0))) : [];
     // Conversions / revenu : mesures GA4 uniquement. Le serveur renvoie null + flag false sans GA4 : on affiche « Indisponible », jamais 0.
@@ -61600,12 +61583,13 @@ function renderDataExplorer() {
             ${svgIcon('trending-up').replace('stroke="currentColor"', 'stroke="#2563EB"')}
             Prévision de trafic — 6 prochains mois
           </div>
-          <span style="font-size:11px;color:var(--fp-text-faint)">Scénario recommandé</span>
+          <span style="display:flex;align-items:center;gap:10px;font-size:11px;color:var(--fp-text-faint)">${typeof fpForecastGenerateButton === 'function' ? fpForecastGenerateButton() : ''}Scénario recommandé</span>
         </div>
-        <div style="display:flex;gap:8px;align-items:flex-end;height:130px;margin-bottom:10px">
+        <div style="display:flex;gap:8px;align-items:flex-end;min-height:130px;margin-bottom:10px">
+          ${fMonths.length ? '' : '<div style="flex:1;align-self:center;text-align:center;font-size:12px;color:var(--fp-text-muted)">Aucune prévision de trafic disponible. Générez une prévision depuis les données Search Console.</div>'}
           ${fMonths.map((m, i) => `
             <div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:4px">
-              <div style="font-size:10px;font-weight:700;color:#2563EB">${(fTraffic[i]/1000).toFixed(1)}k</div>
+              <div style="font-size:10px;font-weight:700;color:#2563EB">${fTraffic[i] >= 1000 ? (fTraffic[i]/1000).toFixed(1) + 'k' : fTraffic[i]}</div>
               <div style="width:100%;height:${Math.round(fTraffic[i] / maxF * 110)}px;background:linear-gradient(180deg,rgba(37,99,235,0.7),rgba(37,99,235,0.15));border-radius:6px 6px 0 0;border-top:2px solid #2563EB;position:relative">
                 <div style="position:absolute;top:-2px;left:-2px;right:-2px;height:4px;border-radius:4px;background:#2563EB;box-shadow:0 0 10px rgba(37,99,235,0.6)"></div>
               </div>
@@ -61627,6 +61611,7 @@ function renderDataExplorer() {
       <div class="fp-card">
         <div class="fp-card-title" style="margin-bottom:14px">🎯 Simulation de scénarios — Horizon 6 mois</div>
         <div style="display:flex;flex-direction:column;gap:10px">
+          ${scenarios.length ? '' : '<div style="text-align:center;padding:14px;font-size:12px;color:var(--fp-text-muted)">Les scénarios apparaissent après la génération d’une prévision.</div>'}
           ${scenarios.map(s => `
             <div style="padding:14px 16px;border-radius:10px;border:1px solid ${s.color}30;background:${s.color}08">
               <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px">
@@ -63164,14 +63149,14 @@ function renderLocalSEOGBP() {
     <div style="background:linear-gradient(135deg,rgba(66,133,244,0.08),rgba(52,168,83,0.06));border:1px solid rgba(66,133,244,0.25);border-radius:16px;padding:24px 28px;margin-bottom:20px;display:flex;align-items:center;gap:20px">
       <div style="font-size:44px;flex-shrink:0">📍</div>
       <div style="flex:1">
-        <div style="font-size:16px;font-weight:800;color:#fff;margin-bottom:6px">Connectez votre Google Business Profile</div>
+        <div style="font-size:16px;font-weight:800;color:var(--fp-text);margin-bottom:6px">Connectez votre Google Business Profile</div>
         <div style="font-size:13px;color:#64748b;line-height:1.6">Synchronisez automatiquement vos établissements, avis, notes et analytics GBP directement dans FlowPoint. Répondez aux avis depuis l\'interface, planifiez vos posts, et recevez des alertes IA en temps réel.</div>
         <div style="display:flex;gap:12px;margin-top:14px;flex-wrap:wrap">
           <button onclick="typeof window.FP_GBP_API!=='undefined'?window.FP_GBP_API.openConnect():showToast('info', fpT('Connexion OAuth…'))" style="padding:10px 20px;border-radius:10px;background:linear-gradient(135deg,#2563EB,#1d4ed8);border:none;color:#fff;font-size:13px;font-weight:700;cursor:pointer">
             Connecter maintenant →
           </button>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-            ${['📊 Reviews temps réel','🔔 Alertes IA','📝 Posts auto','⭐ Réponses IA'].map(f=>`<span style="font-size:11px;padding:5px 10px;border-radius:20px;background:rgba(66,133,244,0.1);border:1px solid rgba(66,133,244,0.2);color:#93c5fd">${f}</span>`).join('')}
+            ${['📊 Avis synchronisés','🔔 Alertes IA','📝 Posts planifiés (add-on)','⭐ Réponses IA'].map(f=>`<span style="font-size:11px;padding:5px 10px;border-radius:20px;background:rgba(66,133,244,0.1);border:1px solid rgba(66,133,244,0.2);color:var(--fp-text-muted)">${f}</span>`).join('')}
           </div>
         </div>
       </div>
@@ -63441,42 +63426,14 @@ function renderLocalSEOGBP() {
 
       <!-- AI POST GENERATOR -->
       <div class="fp-card">
-        <div class="fp-card-title" style="margin-bottom:14px">🤖 Générateur de posts GBP IA</div>
+        ${STATE.me?.addons?.aiGbpPosting
+          ? `<div class="fp-card-title" style="margin-bottom:10px">🤖 Générateur de posts GBP IA</div>
+        <div style="font-size:12px;color:var(--fp-text-muted);margin-bottom:14px">Le studio « Créer un post » du panneau Posts Google Business Profile génère un brouillon avec l’IA (si la génération IA est configurée) ; la publication sur Google reste soumise à l’accès API Google Business Profile.</div>`
+          : `<div class="fp-card-title" style="margin-bottom:14px">🤖 Générateur de posts GBP IA</div>
         <div style="text-align:center;padding:32px 24px">
           <div style="font-size:32px;margin-bottom:10px">🤖</div>
           <div style="font-size:14px;font-weight:700;color:var(--fp-text);margin-bottom:6px">Bientôt disponible</div>
-          <div style="font-size:12px;color:var(--fp-text-muted);max-width:320px;margin:0 auto">Génération automatique de posts GBP par IA — planification, adaptation saisonnière et publication directe sur Google.</div>
-        </div>
-        ${false ? `
-        <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:14px">
-          ${aiPosts.map(p => `
-            <div style="padding:12px;background:rgba(37,99,235,0.06);border:1px solid rgba(37,99,235,0.15);border-radius:10px">
-              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
-                <span style="font-size:12px;font-weight:700;color:var(--fp-text)">${escHtml(p.title)}</span>
-                ${badge(p.type, '#2563EB')}
-              </div>
-              <div style="font-size:11px;color:var(--fp-text-muted);line-height:1.5;margin-bottom:8px">${escHtml(p.preview)}</div>
-              <div style="display:flex;gap:6px">
-                <button class="fp-btn fp-btn-primary fp-btn-sm" onclick="(function(btn){var form=btn.closest('.fp-card');var textarea=form?form.querySelector('textarea'):null;var text=textarea?textarea.value.trim():'';if(!text){showToast('error', fpT('Rédigez votre post avant de publier'));return;}apiAction('POST','/api/gbp-posts',{content:text,status:'draft'}).then(r=>{if(r?.ok||r?.post?.id||r?.id)showToast('info', fpT('Post sauvegardé localement — connectez Google Business Profile pour le publier sur Google'));else showToast('error', fpT('Erreur de sauvegarde'));}).catch(()=>showToast('error', fpT('Erreur de sauvegarde')));})(this)">Enregistrer</button>
-                <button class="fp-btn fp-btn-ghost fp-btn-sm" onclick="openFloatPanel('Nouveau rapport',renderNewReportPanel());setupNewReportPanel()">Planifier</button>
-              </div>
-            </div>
-          `).join('')}
-        </div>
-        ` : `<div style="margin-bottom:14px">
-          <div style="display:flex;align-items:center;gap:8px;padding:8px 10px;background:rgba(139,92,246,0.06);border:1px solid rgba(139,92,246,0.15);border-radius:8px;margin-bottom:10px">
-            <span style="font-size:18px">🤖</span>
-            <span style="font-size:11px;color:var(--fp-text-muted)">Suggestions IA disponibles en plan Ultra</span>
-          </div>
-        </div>`}
-        <!-- DRAFT POST COMPOSER — bientôt disponible (publication directe GBP à venir) -->
-        ${STATE.me?.addons?.aiGbpPosting ? '' : `<div style="margin-bottom:14px;padding:12px 14px;background:rgba(139,92,246,0.06);border:1px solid rgba(139,92,246,0.18);border-radius:10px;display:flex;align-items:center;gap:10px;opacity:0.8">
-          <span style="font-size:20px">✏️</span>
-          <div style="flex:1">
-            <div style="font-size:12px;font-weight:700;color:var(--fp-text);margin-bottom:2px">Publication de posts GBP</div>
-            <div style="font-size:11px;color:var(--fp-text-muted)">Génération IA et publication directe sur Google — bientôt disponible.</div>
-          </div>
-          <span style="font-size:10px;font-weight:700;padding:3px 9px;background:rgba(139,92,246,0.15);border:1px solid rgba(139,92,246,0.3);border-radius:12px;color:#8b5cf6;flex-shrink:0">Bientôt</span>
+          <div style="font-size:12px;color:var(--fp-text-muted);max-width:340px;margin:0 auto">L’add-on AI GBP Posting n’est pas encore ouvert à la vente : la publication dépend de l’accès à l’API Google Business Profile.</div>
         </div>`}
         <!-- Q&A MONITORING -->
         <div class="fp-card-title" style="font-size:12px;margin-bottom:10px">❓ Questions & réponses (Q&A)</div>
@@ -71864,12 +71821,13 @@ window.FP_KEYWORDS_API = {
 
 window.FP_BEHAVIORAL_API = {
   async load(siteUrl, periodDays = 30) {
-    siteUrl = siteUrl || window.STATE?.siteUrl || '';
+    siteUrl = siteUrl || fpActiveSiteUrl() || window.STATE?.siteUrl || '';
+    if (!fpAddonEntitled('behavioralAI')) return;
     if (window.STATE) {
       window.STATE.behavioral = {
         ...window.STATE.behavioral,
         loading: Boolean(siteUrl),
-        error: siteUrl ? null : fpT('Sélectionnez un site enregistré pour isoler les données Behavioral AI.'),
+        error: null,
       };
     }
     if (!siteUrl) return;
@@ -71941,7 +71899,7 @@ window.FP_BEHAVIORAL_API = {
   async setPeriod(periodDays) {
     const days = Number(periodDays);
     if (![7, 30, 90].includes(days)) return;
-    const pending = this.load(window.STATE?.siteUrl || '', days);
+    const pending = this.load(fpActiveSiteUrl() || window.STATE?.siteUrl || '', days);
     render();
     await pending;
     render();
@@ -71961,7 +71919,7 @@ window.FP_BEHAVIORAL_API = {
       const page = separator < 0 ? '' : token.slice(separator + 1).trim();
       return { eventType, label: page ? `${eventType} · ${page}` : eventType, ...(page ? { page } : {}) };
     });
-    const siteUrl = window.STATE?.siteUrl || '';
+    const siteUrl = fpActiveSiteUrl() || window.STATE?.siteUrl || '';
     if (!siteUrl) {
       showToast('error', fpT('Sélectionnez un site avant d’analyser un funnel.'));
       return false;
@@ -72031,6 +71989,8 @@ window.FP_BEHAVIORAL_API = {
 
 window.FP_CRO_API = {
   async load(siteUrl) {
+    siteUrl = siteUrl || fpActiveSiteUrl();
+    if (!fpAddonEntitled('aiCro')) return;
     try {
       const url = siteUrl ? `/api/cro?siteUrl=${encodeURIComponent(siteUrl)}` : '/api/cro';
       const data = await apiFetch(url);
@@ -72046,7 +72006,7 @@ window.FP_CRO_API = {
       if (typeof STATE !== 'undefined') STATE.cro = window.FP_DATA.cro;
     } catch(e) {
       window.FP_DATA = window.FP_DATA || {};
-      window.FP_DATA.cro = { ...(window.FP_DATA.cro || {}), error: e?.message || fpT('Données CRO indisponibles') };
+      window.FP_DATA.cro = { ...(window.FP_DATA.cro || {}), error: fpT('Données CRO indisponibles') };
       console.warn('[FP_CRO_API] load error:', e);
     }
   },
@@ -72084,6 +72044,8 @@ window.FP_CRO_API = {
 
 window.FP_REVENUE_LEAK_API = {
   async load(siteUrl) {
+    siteUrl = siteUrl || fpActiveSiteUrl();
+    if (!fpAddonEntitled('revenueLeak')) return;
     try {
       const url = siteUrl ? `/api/revenue-leak?siteUrl=${encodeURIComponent(siteUrl)}` : '/api/revenue-leak';
       const data = await apiFetch(url);
@@ -72162,6 +72124,7 @@ window.FP_REVENUE_LEAK_API = {
 
 window.FP_FORECAST_API = {
   async load(siteUrl) {
+    if (!fpAddonEntitled('aiForecasting')) return;
     try {
       const url = siteUrl ? `/api/forecast?siteUrl=${encodeURIComponent(siteUrl)}` : '/api/forecast';
       const data = await apiFetch(url).catch(() => null);
@@ -72172,7 +72135,8 @@ window.FP_FORECAST_API = {
   },
 
   async generate(siteUrl) {
-    if (!siteUrl) { showToast('error', fpT('siteUrl requis')); return; }
+    siteUrl = siteUrl || fpGscActiveSite();
+    if (!siteUrl) { showToast('error', fpT('Connectez Google Search Console et choisissez un site actif pour générer une prévision.')); return; }
     showToast('info', fpT('Génération des prévisions IA en cours…'));
     try {
       const r = await apiFetch('/api/forecast/generate', { method: 'POST', body: JSON.stringify({ siteUrl }) });
@@ -72481,10 +72445,16 @@ window.fpTrackUsage = async function(kind) {
       if (has) render();
     };
 
-    window.FP_BEHAVIORAL_API.load().then(_reloadIfData('behavioral')).catch(() => {});
-    window.FP_CRO_API.load().then(_reloadIfData('cro')).catch(() => {});
-    window.FP_REVENUE_LEAK_API.load().then(_reloadIfData('revenueLeak')).catch(() => {});
-    window.FP_FORECAST_API.load().then(_reloadIfData('forecast')).catch(() => {});
+    // Les droits (me.addons) ne sont connus qu'apres /api/me : on n'appelle jamais une route d'add-on non possede.
+    fpWhenMeReady(() => {
+      window.fpLoadBehavioralSites().then(() => Promise.all([
+        window.FP_BEHAVIORAL_API.load().then(_reloadIfData('behavioral')).catch(() => {}),
+        window.FP_CRO_API.load().then(_reloadIfData('cro')).catch(() => {}),
+        window.FP_REVENUE_LEAK_API.load().then(_reloadIfData('revenueLeak')).catch(() => {}),
+      ])).catch(() => {});
+      window.FP_FORECAST_API.load().then(_reloadIfData('forecast')).catch(() => {});
+      window.FP_GBP_POSTS_API.load().then(_reloadIfData('gbpPosts')).catch(() => {});
+    });
     window.FP_AUTOMATION_API.load().then(_reloadIfData('automation')).catch(() => {});
     window.FP_ADDONS_API.load().then(_reloadIfData('addons')).catch(() => {});
     window.FP_INTEGRATIONS_API.load().then(_reloadIfData('integrations')).catch(() => {});
@@ -72492,7 +72462,6 @@ window.fpTrackUsage = async function(kind) {
     window.FP_MARKET_INTEL_API.load().then(_reloadIfData('marketIntel')).catch(() => {});
     window.FP_PERMISSIONS_API.load().then(_reloadIfData('permissions')).catch(() => {});
     window.FP_REVIEW_INTEL_API.load().then(_reloadIfData('reviewIntel')).catch(() => {});
-    window.FP_GBP_POSTS_API.load().then(_reloadIfData('gbpPosts')).catch(() => {});
     window.FP_LOCAL_MAPS_API.load().then(_reloadIfData('localMaps')).catch(() => {});
     window.FP_SSO_API.load().then(_reloadIfData('sso')).catch(() => {});
     window.FP_AI_CREDITS_API.load().then(_reloadIfData('aiCredits')).catch(() => {});
@@ -72770,10 +72739,241 @@ window.FP_REVIEW_INTEL_API = {
 // ═══════════════════════════════════════════════════════════════════════════════
 // FP GBP POSTS API
 // ═══════════════════════════════════════════════════════════════════════════════
+// ═══════════════════════════════════════════════════════════════════════════════
+// SITE ACTIF + DROITS ADD-ON — Behavioral AI / AI CRO / Revenue Leak / Forecasting
+// ═══════════════════════════════════════════════════════════════════════════════
+// Source unique du « site actif » : sites enregistres (jeton de snippet) de l'organisation, via
+// GET /api/behavioral/sites. Aucun site n'est invente : sans snippet genere, la liste est vide.
+window.FP_SITES = window.FP_SITES || { list: [], loaded: false, loading: false, error: null, snippet: null };
+
+// Droit d'acces cote interface = me.addons (add-ons actifs + inclus dans le forfait). Si /api/me n'est pas encore
+// charge on ne bloque pas : le serveur reste l'autorite (402/403).
+function fpOpenModule(route, sub) {
+  return function () { navigate(route); if (sub) setTimeout(function () { navigateSub(sub); }, 50); };
+}
+window.fpOpenAiGbpPosting = fpOpenModule('local-seo', 'gbp');
+window.fpOpenAiExecutiveReport = fpOpenModule('reports');
+window.fpOpenBehavioralAI = fpOpenModule('data-explorer', 'behavior');
+window.fpOpenRevenueLeak = fpOpenModule('conversion', 'revenue-leak');
+window.fpOpenAiCro = fpOpenModule('conversion', 'cro');
+window.fpOpenAiForecasting = fpOpenModule('data-explorer', 'forecast');
+
+function fpWhenMeReady(fn, tries) {
+  tries = tries || 0;
+  if (window.STATE && window.STATE.me && window.STATE.me.addons) { fn(); return; }
+  if (tries > 80) return;
+  setTimeout(function () { fpWhenMeReady(fn, tries + 1); }, 250);
+}
+
+function fpAddonEntitled(key) {
+  var a = window.STATE && window.STATE.me && window.STATE.me.addons;
+  return a ? !!a[key] : true;
+}
+
+function fpAddonLockedCard(key, name, opts) {
+  opts = opts || {};
+  var price = (typeof fpAddonPriceLabel === 'function') ? fpAddonPriceLabel(key) : '';
+  var line = opts.comingSoon
+    ? fpT('Ce module n’est pas encore ouvert à la vente.')
+    : (opts.includedUltra ? fpT('Inclus dans le forfait Ultra, ou disponible en add-on.') : fpT('Disponible en add-on.'));
+  var cta = opts.comingSoon ? '' : '<button class="fp-btn fp-btn-primary fp-btn-sm" style="margin-top:14px" onclick="navigate(\'billing\');setTimeout(function(){navigateSub(\'addons\')},50)">' + fpT('Voir les add-ons') + (price ? ' · ' + escHtml(price) : '') + '</button>';
+  return '<div class="fp-card fp-mb-20" role="status" data-addon-locked="' + escHtml(key) + '" style="padding:32px 24px;text-align:center">'
+    + '<div style="font-size:32px;margin-bottom:10px">🔒</div>'
+    + '<div style="font-size:15px;font-weight:700;color:var(--fp-text);margin-bottom:6px">' + escHtml(opts.title || (name + ' — ' + fpT('add-on requis'))) + '</div>'
+    + '<div style="font-size:12px;color:var(--fp-text-muted);max-width:460px;margin:0 auto">' + escHtml(line) + '</div>'
+    + cta + '</div>';
+}
+
+
+function fpAddonNoSiteText() {
+  return fpT('Aucun site suivi. Générez le snippet Behavioral AI de votre site pour collecter des signaux ; aucune donnée n’est affichée sans événement réel.');
+}
+function fpAddonNoSignalText() {
+  return fpT('Aucun signal comportemental exploitable sur les 30 derniers jours. Aucune recommandation n’est inventée.');
+}
+function fpSiteActionLabel() {
+  return fpActiveSiteUrl() ? fpT('Analyser le site actif') : fpT('Configurer le site');
+}
+function fpSetupSiteButton() {
+  return '<button class="fp-btn fp-btn-ghost fp-btn-sm" onclick="navigate(\'data-explorer\');setTimeout(function(){navigateSub(\'behavior\')},50)">' + fpT('Configurer le site') + '</button>';
+}
+
+function fpGbpPostsEntitled() {
+  var plan = String((window.STATE && window.STATE.me && window.STATE.me.plan) || '').toLowerCase();
+  return fpAddonEntitled('aiGbpPosting') && !(plan && plan === 'standard');
+}
+
+function fpActiveSiteUrl() {
+  var list = (window.FP_SITES && window.FP_SITES.list) || [];
+  var urls = list.map(function (s) { return s.siteUrl; });
+  var saved = '';
+  try { saved = fpTenantRead('fp:active-site', '') || ''; } catch (_) {}
+  if (saved && urls.indexOf(saved) >= 0) return saved;
+  return urls[0] || '';
+}
+
+function fpApplyActiveSite() {
+  var url = fpActiveSiteUrl();
+  if (window.STATE) window.STATE.siteUrl = url;
+  window.FP_DATA = window.FP_DATA || {};
+  window.FP_DATA.activeSite = url;
+  return url;
+}
+
+window.fpLoadBehavioralSites = async function () {
+  var S = window.FP_SITES;
+  if (S.loading) return;
+  S.loading = true;
+  try {
+    var r = await apiFetch('/api/behavioral/sites');
+    S.list = Array.isArray(r && r.sites) ? r.sites : [];
+    S.error = null;
+  } catch (e) {
+    S.error = fpT('Liste des sites suivis indisponible pour le moment.');
+    console.warn('[FP_SITES] load error:', e);
+  }
+  S.loading = false;
+  S.loaded = true;
+  fpApplyActiveSite();
+};
+
+window.fpReloadSiteScopedPanels = async function () {
+  var site = fpActiveSiteUrl();
+  var jobs = [];
+  if (fpAddonEntitled('behavioralAI')) jobs.push(window.FP_BEHAVIORAL_API.load(site));
+  if (fpAddonEntitled('aiCro')) jobs.push(window.FP_CRO_API.load(site));
+  if (fpAddonEntitled('revenueLeak')) jobs.push(window.FP_REVENUE_LEAK_API.load(site));
+  await Promise.all(jobs.map(function (p) { return Promise.resolve(p).catch(function () {}); }));
+};
+
+window.fpSelectActiveSite = async function (url) {
+  fpTenantWrite('fp:active-site', url || '');
+  fpApplyActiveSite();
+  await window.fpReloadSiteScopedPanels();
+  render();
+};
+
+window.fpGenerateBehavioralSnippet = async function () {
+  var S = window.FP_SITES;
+  var input = document.getElementById('fp-beh-site-url');
+  var raw = String((input && input.value) || '').trim();
+  var origin = '';
+  try {
+    var u = new URL(/^https?:\/\//i.test(raw) ? raw : 'https://' + raw);
+    if (!/^https?:$/.test(u.protocol) || !u.hostname || u.hostname.indexOf('.') < 0) throw new Error('bad');
+    origin = u.origin;
+  } catch (_) {
+    showToast('error', fpT('Saisissez une adresse de site valide (ex. https://www.votre-site.fr).'));
+    return;
+  }
+  var exists = S.list.some(function (s) { return s.siteUrl === origin; });
+  if (exists && !window.confirm(fpT('Régénérer le snippet remplace le jeton actuel : le snippet déjà installé cessera d’envoyer des événements. Continuer ?'))) return;
+  var btn = document.getElementById('fp-beh-snippet-btn');
+  if (btn) btn.disabled = true;
+  try {
+    var data = await apiFetch('/api/behavioral/snippet?siteUrl=' + encodeURIComponent(origin));
+    if (!data || !data.snippet) throw new Error('no snippet');
+    S.snippet = { siteUrl: origin, code: String(data.snippet) };
+    if (!exists) S.list = [{ siteUrl: origin, totalEvents: 0, createdAt: new Date().toISOString(), lastUsedAt: null }].concat(S.list);
+    fpTenantWrite('fp:active-site', origin);
+    fpApplyActiveSite();
+    showToast('success', fpT('Snippet généré. Copiez-le maintenant : le jeton n’est affiché qu’une fois.'));
+    window.FP_BEHAVIORAL_API.loadStatus(origin).then(function () { render(); }).catch(function () {});
+  } catch (e) {
+    var msg = String((e && e.message) || e);
+    showToast('error', /already registered/i.test(msg)
+      ? fpT('Ce site est déjà enregistré par une autre organisation.')
+      : /require/i.test(msg) ? fpT('Behavioral AI n’est pas actif sur ce compte.')
+      : fpT('Le snippet n’a pas pu être généré.'));
+  }
+  if (btn) btn.disabled = false;
+  render();
+};
+
+window.fpCopyBehavioralSnippet = function () {
+  var S = window.FP_SITES;
+  var text = S.snippet && S.snippet.code;
+  if (!text) return;
+  var done = function () { showToast('success', fpT('Snippet copié')); };
+  var fail = function () {
+    var ta = document.getElementById('fp-beh-snippet-code');
+    if (ta) { ta.focus(); ta.select(); }
+    showToast('info', fpT('Sélectionnez le texte et copiez-le (Ctrl+C).'));
+  };
+  try { navigator.clipboard.writeText(text).then(done, fail); } catch (_) { fail(); }
+};
+
+function fpRenderBehaviorSetupCard() {
+  var S = window.FP_SITES;
+  if (!S.loaded && !S.loading && typeof window.fpLoadBehavioralSites === 'function') {
+    window.fpLoadBehavioralSites().then(function () { return window.fpReloadSiteScopedPanels(); }).then(function () { render(); });
+  }
+  var role = String((window.STATE && window.STATE.me && window.STATE.me.role) || 'viewer').toLowerCase();
+  var canWrite = ['owner', 'admin', 'member'].indexOf(role) >= 0;
+  var active = fpActiveSiteUrl();
+  var activeRow = S.list.filter(function (s) { return s.siteUrl === active; })[0];
+  var beh = (window.FP_DATA && window.FP_DATA.behavioral) || {};
+  var statusLine = '';
+  if (active) {
+    var total = Number(beh.snippetTotalEvents != null ? beh.snippetTotalEvents : (activeRow && activeRow.totalEvents) || 0);
+    statusLine = total > 0
+      ? fpT('{count} événements reçus', { count: total.toLocaleString(getLocale()) })
+      : fpT('Aucun événement reçu : installez le snippet sur toutes les pages du site, puis attendez les premières visites consenties.');
+  }
+  var options = S.list.map(function (s) {
+    return '<option value="' + escHtml(s.siteUrl) + '"' + (s.siteUrl === active ? ' selected' : '') + '>' + escHtml(s.siteUrl) + '</option>';
+  }).join('');
+  var snippetBlock = '';
+  if (S.snippet) {
+    snippetBlock = '<div style="margin-top:14px" data-behavior-snippet="1">'
+      + '<div style="font-size:12px;font-weight:700;color:var(--fp-text);margin-bottom:6px">' + fpT('Snippet pour') + ' ' + escHtml(S.snippet.siteUrl) + '</div>'
+      + '<ol style="font-size:11px;color:var(--fp-text-muted);margin:0 0 8px 16px;padding:0;line-height:1.6">'
+      + '<li>' + escHtml(fpT('Collez ce code juste avant la balise </body> de chaque page.')) + '</li>'
+      + '<li>' + fpT('Aucune donnée n’est collectée avant l’accord du visiteur : appelez window.dispatchEvent(new CustomEvent(\'fp:behavioral-consent\',{detail:{granted:true}})) depuis votre bandeau de consentement.') + '</li>'
+      + '<li>' + fpT('Publiez le site : les premiers événements apparaissent ici après les premières visites.') + '</li></ol>'
+      + '<textarea id="fp-beh-snippet-code" readonly rows="6" class="fp-input" style="width:100%;font-family:monospace;font-size:11px">' + escHtml(S.snippet.code) + '</textarea>'
+      + '<button class="fp-btn fp-btn-ghost fp-btn-sm" style="margin-top:6px" onclick="window.fpCopyBehavioralSnippet()">' + fpT('Copier le snippet') + '</button></div>';
+  }
+  var form = canWrite
+    ? '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin-top:12px">'
+      + '<label style="flex:1 1 260px;font-size:11px;color:var(--fp-text-muted)">' + fpT('Adresse du site à suivre')
+      + '<input id="fp-beh-site-url" class="fp-input" type="url" placeholder="https://www.votre-site.fr" value="' + escHtml(active || '') + '" style="width:100%;margin-top:4px"/></label>'
+      + '<button id="fp-beh-snippet-btn" class="fp-btn fp-btn-primary fp-btn-sm" onclick="window.fpGenerateBehavioralSnippet()">' + (active ? fpT('Générer / régénérer le snippet') : fpT('Générer le snippet')) + '</button></div>'
+    : '<div style="font-size:11px;color:var(--fp-text-muted);margin-top:10px">' + fpT('Seuls les propriétaires, administrateurs et membres peuvent générer un snippet.') + '</div>';
+  return '<div class="fp-card fp-mb-20" data-behavior-setup="1">'
+    + '<div class="fp-card-title" style="margin-bottom:8px">' + fpT('Site suivi et snippet de collecte') + '</div>'
+    + (S.loading && !S.loaded ? '<div role="status" style="font-size:12px;color:var(--fp-text-muted)">' + fpT('Chargement des sites…') + '</div>' : '')
+    + (S.error ? '<div role="alert" style="font-size:12px;color:var(--fp-danger)">' + escHtml(S.error) + '</div>' : '')
+    + (S.list.length
+      ? '<label style="font-size:11px;color:var(--fp-text-muted)">' + fpT('Site actif')
+        + '<select class="fp-select" style="display:block;margin-top:4px;min-width:260px" onchange="window.fpSelectActiveSite(this.value)">' + options + '</select></label>'
+        + '<div style="font-size:11px;color:var(--fp-text-muted);margin-top:6px">' + escHtml(statusLine) + '</div>'
+      : (S.loaded && !S.error ? '<div style="font-size:12px;color:var(--fp-text-muted)">' + fpT('Aucun site suivi. Générez un snippet pour commencer la collecte ; aucune donnée n’est affichée tant qu’aucun événement réel n’est reçu.') + '</div>' : ''))
+    + form + snippetBlock + '</div>';
+}
+
+// Le statut GSC expose le site actif sous `activeSite` (et `siteUrl` apres FP_GSC_API.load).
+function fpGscActiveSite() {
+  var g = (window.STATE && window.STATE.gsc) || {};
+  return g.activeSite || g.siteUrl || '';
+}
+
+function fpForecastGenerateButton() {
+  var role = String((window.STATE && window.STATE.me && window.STATE.me.role) || 'viewer').toLowerCase();
+  if (['owner', 'admin', 'member'].indexOf(role) < 0) return '';
+  var gsc = (window.STATE && window.STATE.gsc) || {};
+  var site = fpGscActiveSite();
+  if (!gsc.connected || !site) {
+    return '<button class="fp-btn fp-btn-ghost fp-btn-sm" disabled style="opacity:.6;cursor:not-allowed" title="' + escHtml(fpT('Connectez Google Search Console et choisissez un site actif pour générer une prévision.')) + '">' + fpT('Générer la prévision') + '</button>';
+  }
+  return '<button class="fp-btn fp-btn-primary fp-btn-sm" onclick="window.FP_FORECAST_API.generate(' + escHtml(JSON.stringify(site)).replace(/'/g, '&#39;') + ')">' + fpT('Générer la prévision') + '</button>';
+}
+
 window.FP_GBP_POSTS_API = {
   async load() {
     window._fpGbpPostsError = null;
     try {
+      if (!fpGbpPostsEntitled()) { window._fpGbpPostsError = { status: 403, code: 'ADDON_REQUIRED', message: '' }; return null; }
       const data = await apiFetch('/api/gbp-posts');
       if (!data || data.ok === false) {
         const error = new Error(data?.error || fpT('Posts GBP indisponibles'));
