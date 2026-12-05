@@ -1,0 +1,23 @@
+{
+  "uid": "flowpoint_crm_integration",
+  "type": "app",
+  "config": {
+    "description": "Flowpoint CRM Integration (test) - synchronise les contacts HubSpot en lecture seule.",
+    "name": "Flowpoint CRM Integration (test)",
+    "distribution": "private",
+    "auth": {
+      "type": "oauth",
+      "redirectUrls": ["https://flowpoint-test.onrender.com/api/crm/oauth/hubspot/callback"],
+      "requiredScopes": ["oauth", "crm.objects.contacts.read"],
+      "optionalScopes": [],
+      "conditionallyRequiredScopes": []
+    },
+    "permittedUrls": { "fetch": ["https://api.hubapi.com"], "iframe": [], "img": [] },
+    "support": {
+      "supportEmail": "support@flowpoint.pro",
+      "documentationUrl": "https://flowpoint.pro",
+      "supportUrl": "https://flowpoint.pro",
+      "supportPhone": "+18005555555"
+    }
+  }
+}

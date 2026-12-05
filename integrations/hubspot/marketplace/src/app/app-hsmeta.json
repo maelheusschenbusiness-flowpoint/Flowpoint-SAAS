@@ -1,0 +1,26 @@
+{
+  "uid": "flowpoint_crm_marketplace",
+  "type": "app",
+  "config": {
+    "description": "Flowpoint synchronise vos contacts HubSpot (lecture seule) avec ses tableaux de bord SEO, local et conversion.",
+    "name": "Flowpoint",
+    "distribution": "marketplace",
+    "auth": {
+      "type": "oauth",
+      "redirectUrls": [
+        "https://app.flowpoint.pro/api/crm/oauth/hubspot/callback",
+        "https://flowpoint-test.onrender.com/api/crm/oauth/hubspot/callback"
+      ],
+      "requiredScopes": ["oauth", "crm.objects.contacts.read"],
+      "optionalScopes": [],
+      "conditionallyRequiredScopes": []
+    },
+    "permittedUrls": { "fetch": ["https://api.hubapi.com"], "iframe": [], "img": [] },
+    "support": {
+      "supportEmail": "support@flowpoint.pro",
+      "documentationUrl": "https://flowpoint.pro",
+      "supportUrl": "https://flowpoint.pro",
+      "supportPhone": "+18005555555"
+    }
+  }
+}
