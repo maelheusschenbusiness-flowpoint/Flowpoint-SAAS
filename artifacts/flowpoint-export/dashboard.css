@@ -9623,3 +9623,6 @@ html:not([data-theme="light"]) div[style*="background: #eef2ff"] {
     -webkit-overflow-scrolling: touch;
   }
 }
+
+/* Lot V3 : en-tête de carte (titre + action) des panneaux SLA / Global Monitoring / Agency Packs */
+.fp-card-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }

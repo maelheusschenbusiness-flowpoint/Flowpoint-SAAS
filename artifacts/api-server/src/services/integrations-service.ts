@@ -1,3 +1,4 @@
+import { webhookUrlError } from "../lib/webhook-url.js";
 import { pool, withOrgDb } from "@workspace/db";
 import { logger } from "../lib/logger.js";
 import crypto from "crypto";
@@ -174,6 +175,7 @@ async function _deliverWebhook(
 ): Promise<{ ok: boolean; statusCode?: number; error?: string }> {
   const endpointUrl = (intg["endpoint_url"] as string | undefined)?.trim();
   if (!endpointUrl) return { ok: false, error: "URL de destination absente" };
+  { const urlErr = webhookUrlError(endpointUrl); if (urlErr) return { ok: false, error: urlErr }; }
 
   const platform = (intg["platform"] as string | undefined) || "custom";
   const secretKey = intg["secret_key"] as string | undefined;
@@ -309,6 +311,7 @@ export async function testIntegration(
     try {
       const endpointUrl = (intg["endpoint_url"] as string | undefined)?.trim();
       if (!endpointUrl) throw new Error("No endpoint URL configured");
+      { const urlErr = webhookUrlError(endpointUrl); if (urlErr) throw new Error(urlErr); }
 
       const platform = (intg["platform"] as string | undefined) || "custom";
       const body = buildPlatformPayload(platform, "test.ping", {

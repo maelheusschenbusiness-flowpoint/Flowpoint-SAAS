@@ -25,32 +25,55 @@ export interface PermissionLog {
 export interface PermissionsStats {
   totalRoles: number; totalMembers: number; permissionChecksToday: number;
   blockedActionsToday: number; mostActiveResource: string | null; complianceScore: number | null;
+  customRoles: number; recentChanges: number; securityAlerts: number;
 }
 
 const SYSTEM_ROLES: Role[] = [
   {
     id: "role_admin", orgId: "default", name: "Administrateur", description: "Accès complet à toutes les fonctionnalités",
-    isSystem: true, memberCount: 1, createdAt: new Date().toISOString(),
+    isSystem: true, memberCount: 0, createdAt: new Date().toISOString(),
     permissions: Object.fromEntries(ALL_RESOURCES.map(r => [r, [...ALL_ACTIONS]])) as Record<Resource, Action[]>,
   },
   {
     id: "role_member", orgId: "default", name: "Membre", description: "Accès lecture et création limité",
-    isSystem: true, memberCount: 3, createdAt: new Date().toISOString(),
+    isSystem: true, memberCount: 0, createdAt: new Date().toISOString(),
     permissions: Object.fromEntries(ALL_RESOURCES.map(r => [r, ["view", "create"] as Action[]])) as Record<Resource, Action[]>,
   },
   {
     id: "role_viewer", orgId: "default", name: "Observateur", description: "Lecture seule",
-    isSystem: true, memberCount: 1, createdAt: new Date().toISOString(),
+    isSystem: true, memberCount: 0, createdAt: new Date().toISOString(),
     permissions: Object.fromEntries(ALL_RESOURCES.map(r => [r, ["view"] as Action[]])) as Record<Resource, Action[]>,
   },
 ];
 
+/** Ligne `roles` (snake_case) -> Role (camelCase). Les roles systeme ne sont jamais ecrases. */
+function mapRoleRow(r: Record<string, unknown>, memberCount: number): Role {
+  return {
+    id: String(r["id"]), orgId: String(r["org_id"] ?? ""), name: String(r["name"] ?? ""),
+    description: (r["description"] as string | null) ?? null, isSystem: r["is_system"] === true,
+    permissions: (r["permissions"] ?? {}) as Role["permissions"], memberCount,
+    createdAt: r["created_at"] ? new Date(r["created_at"] as string).toISOString() : new Date().toISOString(),
+  };
+}
+
+/**
+ * Roles systeme (toujours presents) + roles personnalises de l'organisation. Avant : des qu'un role
+ * personnalise existait, les roles systeme disparaissaient de la liste. memberCount = membres reellement
+ * rattaches (team_members.role_id), jamais un nombre fixe.
+ */
 export async function getRoles(orgId: string): Promise<Role[]> {
   const client = await pool.connect();
   try {
-    const res = await client.query(`SELECT * FROM roles WHERE org_id=$1 ORDER BY created_at ASC`, [orgId]);
-    if (res.rows.length > 0) return res.rows;
-    return SYSTEM_ROLES;
+    const res = await client.query(`SELECT * FROM roles WHERE org_id=$1 AND COALESCE(is_system,false)=false ORDER BY created_at ASC`, [orgId]);
+    const counts = new Map<string, number>();
+    try {
+      const c = await client.query(`SELECT role_id, COUNT(*)::int AS n FROM team_members WHERE org_id=$1 AND role_id IS NOT NULL GROUP BY role_id`, [orgId]);
+      for (const row of c.rows) counts.set(String(row.role_id), Number(row.n));
+    } catch { /* team_members.role_id absent : comptes a 0 */ }
+    return [
+      ...SYSTEM_ROLES.map(r => ({ ...r, memberCount: counts.get(r.id) ?? 0 })),
+      ...res.rows.map(r => mapRoleRow(r, counts.get(String(r.id)) ?? 0)),
+    ];
   } catch { return SYSTEM_ROLES; } finally { client.release(); }
 }
 
@@ -156,19 +179,24 @@ export async function logAccess(
 export async function getPermissionsStats(orgId: string): Promise<PermissionsStats> {
   const client = await pool.connect();
   try {
-    const [rolesRes, logsRes, membersRes, topResourceRes] = await Promise.all([
-      client.query(`SELECT COUNT(*) as c FROM roles WHERE org_id=$1`, [orgId]),
+    const [rolesRes, logsRes, membersRes, topResourceRes, changesRes] = await Promise.all([
+      client.query(`SELECT COUNT(*) as c FROM roles WHERE org_id=$1 AND COALESCE(is_system,false)=false`, [orgId]),
       client.query(`SELECT COUNT(*) as total, SUM(CASE WHEN allowed=false THEN 1 ELSE 0 END) as blocked FROM permission_logs WHERE org_id=$1 AND created_at > NOW()-INTERVAL '1 day'`, [orgId]),
       client.query(`SELECT COUNT(*) as c FROM organization_members WHERE organization_id=$1`, [orgId]),
       client.query(`SELECT resource, COUNT(*) as c FROM permission_logs WHERE org_id=$1 AND created_at > NOW()-INTERVAL '7 days' GROUP BY resource ORDER BY c DESC LIMIT 1`, [orgId]),
+      client.query(`SELECT COUNT(*) as c FROM permission_logs WHERE org_id=$1 AND action LIKE 'role.%' AND created_at > NOW()-INTERVAL '7 days'`, [orgId]),
     ]);
+    const customRoles = Number(rolesRes.rows[0]?.c ?? 0);
     const totalChecks = Number(logsRes.rows[0]?.total ?? 0);
     const blockedToday = Number(logsRes.rows[0]?.blocked ?? 0);
     const complianceScore = totalChecks > 0
       ? Math.round(((totalChecks - blockedToday) / totalChecks) * 100)
       : null;
     return {
-      totalRoles: Number(rolesRes.rows[0]?.c ?? 0),
+      totalRoles: SYSTEM_ROLES.length + customRoles,
+      customRoles,
+      recentChanges: Number(changesRes.rows[0]?.c ?? 0),
+      securityAlerts: blockedToday,
       totalMembers: Number(membersRes.rows[0]?.c ?? 0),
       permissionChecksToday: totalChecks,
       blockedActionsToday: blockedToday,
@@ -176,6 +204,6 @@ export async function getPermissionsStats(orgId: string): Promise<PermissionsSta
       complianceScore,
     };
   } catch {
-    return { totalRoles: 0, totalMembers: 0, permissionChecksToday: 0, blockedActionsToday: 0, mostActiveResource: null, complianceScore: null };
+    return { totalRoles: SYSTEM_ROLES.length, customRoles: 0, recentChanges: 0, securityAlerts: 0, totalMembers: 0, permissionChecksToday: 0, blockedActionsToday: 0, mostActiveResource: null, complianceScore: null };
   } finally { client.release(); }
 }

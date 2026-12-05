@@ -1,3 +1,4 @@
+import { webhookUrlError } from "../lib/webhook-url.js";
 import { Router, type Request } from "express";
 import { safeErrMsg } from "../lib/safe-error.js";
 import crypto from "crypto";
@@ -176,9 +177,12 @@ router.post("/integrations/make/connect", requireAddon("zapierIntegration", "Zap
 // Les plateformes Zapier/Make exigent l'add-on, comme leurs routes dediees : sans cette garde,
 // `platform: "zapier"|"make"` sur la route generique contournait l'achat.
 const zapierMakeGate = requireAddon("zapierIntegration", "Zapier/Make Integration");
+// Webhook sortant generique ("custom"/"webhook") = Webhooks Avances, inclus Pro/Ultra (jamais achetable).
+const advancedWebhooksGate = requireAddon("advancedWebhooks", "Advanced Webhooks");
 router.post("/integrations/connections", (req, res, next) => {
   const platform = String((req.body as { platform?: unknown } | undefined)?.platform ?? "").trim().toLowerCase();
   if (platform === "zapier" || platform === "make") { zapierMakeGate(req, res, next); return; }
+  if (platform === "custom" || platform === "webhook") { advancedWebhooksGate(req, res, next); return; }
   next();
 }, async (req, res) => {
   const { name, platform, endpointUrl, events = [], headers = {}, retryEnabled = true, maxRetries = 3 } = req.body as {
@@ -187,6 +191,10 @@ router.post("/integrations/connections", (req, res, next) => {
     retryEnabled?: boolean; maxRetries?: number;
   };
   if (!name || !platform) { res.status(400).json({ error: "name et platform requis" }); return; }
+  if (endpointUrl) {
+    const urlErr = webhookUrlError(endpointUrl, { httpsOnly: ["custom", "webhook"].includes(platform.trim().toLowerCase()) });
+    if (urlErr) { res.status(400).json({ error: urlErr }); return; }
+  }
   try {
     const intg = await createIntegration(org(req), plan(req), {
       name, type: "outgoing", platform, endpointUrl, events, headers, retryEnabled, maxRetries,
@@ -204,6 +212,10 @@ router.patch("/integrations/connections/:id", async (req, res) => {
     active?: boolean; name?: string; events?: string[];
     endpointUrl?: string; headers?: Record<string, string>;
   };
+  if (endpointUrl) {
+    const urlErr = webhookUrlError(endpointUrl);
+    if (urlErr) { res.status(400).json({ error: urlErr }); return; }
+  }
   const updates: string[] = ["updated_at=now()"];
   const params: unknown[] = [];
   if (active !== undefined) { params.push(active);                    updates.push(`active=$${params.length}`); }
@@ -281,6 +293,8 @@ router.get("/integrations/webhooks", async (req, res) => {
 router.post("/integrations/webhooks", requireAddon("advancedWebhooks", "Advanced Webhooks"), async (req, res) => {
   const { url, events = ["*"], headers = {} } = req.body as { url?: string; events?: string[]; headers?: Record<string, string> };
   if (!url) { res.status(400).json({ error: "url requis" }); return; }
+  const urlErr = webhookUrlError(url, { httpsOnly: true });
+  if (urlErr) { res.status(400).json({ error: urlErr }); return; }
   const id = `wh_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
   try {
     await db(req)(
@@ -296,16 +310,8 @@ router.post("/integrations/webhooks", requireAddon("advancedWebhooks", "Advanced
 router.post("/integrations/webhooks/test", requireAddon("advancedWebhooks", "Advanced Webhooks"), async (req, res) => {
   const { url } = req.body as { url?: string };
   if (!url) { res.status(400).json({ error: "url requis" }); return; }
-  // SSRF guard: https only, no private/link-local/loopback
-  let parsed: URL;
-  try { parsed = new URL(url); } catch { res.status(400).json({ error: "URL invalide" }); return; }
-  if (parsed.protocol !== "https:") { res.status(400).json({ error: "HTTPS uniquement" }); return; }
-  const hostname = parsed.hostname.toLowerCase();
-  const blocked = ["localhost", "127.0.0.1", "::1", "0.0.0.0", "[::1]"];
-  if (blocked.includes(hostname)) { res.status(400).json({ error: "Adresse interdite" }); return; }
-  if (hostname.endsWith(".local") || hostname.endsWith(".internal") || /^10\./.test(hostname) || /^192\.168\./.test(hostname) || /^172\.(1[6-9]|2[0-9]|3[01])\./.test(hostname)) {
-    res.status(400).json({ error: "Adresse privée interdite" }); return;
-  }
+  const urlErr = webhookUrlError(url, { httpsOnly: true });
+  if (urlErr) { res.status(400).json({ error: urlErr }); return; }
   try {
     const ac = new AbortController();
     const to = setTimeout(() => ac.abort(), 8_000);
