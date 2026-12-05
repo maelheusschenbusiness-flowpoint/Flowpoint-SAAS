@@ -447,6 +447,26 @@ export async function initDataTables(): Promise<void> {
     await run(client, `ALTER TABLE google_oauth_states ADD COLUMN IF NOT EXISTS org_id TEXT NOT NULL DEFAULT 'default';`);
     await run(client, `CREATE INDEX IF NOT EXISTS google_oauth_states_expires_idx ON google_oauth_states(expires_at);`);
 
+    // ── google_tokens — shared Google OAuth tokens (GBP / GA4 / GSC) ──────────
+    // BUGFIX: table was never created by any migration (it only existed where it
+    // had been created by hand). On a fresh database the OAuth callback failed
+    // with Postgres 42P01 inside saveTokens(), so no Google product could connect.
+    // Schema mirrors the existing production table; IF NOT EXISTS keeps it a no-op there.
+    await run(client, `
+      CREATE TABLE IF NOT EXISTS google_tokens (
+        id            BIGSERIAL   PRIMARY KEY,
+        org_id        TEXT        NOT NULL,
+        account_id    TEXT        NOT NULL,
+        access_token  TEXT,
+        refresh_token TEXT,
+        expires_at    TIMESTAMPTZ,
+        created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+    `);
+    await run(client, `CREATE UNIQUE INDEX IF NOT EXISTS google_tokens_org_account_unique ON google_tokens(org_id, account_id);`);
+    await run(client, `CREATE INDEX IF NOT EXISTS idx_google_tokens_org ON google_tokens(org_id);`);
+
     // ── google_product_connections — per-product disconnect flags ─────────────
     // Stores explicit connect/disconnect state per Google product (gbp/ga4/gsc)
     // per org. This allows per-product disconnect while the shared OAuth token
