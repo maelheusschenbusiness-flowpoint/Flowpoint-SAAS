@@ -299,6 +299,9 @@ export default defineConfig({
       "src/services/stripe-factory-securite.test.ts",
       "src/lib/addon-masquage-temporaire.test.ts",
       "src/routes/integrations-connections-guard.test.ts",
+      // Lot V3 : webhooks avances (garde + SSRF), roles systeme, honnetete des panneaux (deux dashboard.js).
+      "src/routes/v3-webhooks-guard.test.ts",
+      "src/services/permissions-roles-system.test.ts",
       // automation_integrations.provider NOT NULL sans defaut : INSERT explicite + DEFAULT additif
       "src/services/integrations-provider-db.test.ts",
       "src/tests/auth-login-verify-stripe-mode.test.ts",

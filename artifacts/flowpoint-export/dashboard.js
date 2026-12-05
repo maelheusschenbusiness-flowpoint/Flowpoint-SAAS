@@ -7005,8 +7005,8 @@ function renderMonitors() {
         <div style="display:flex;flex-direction:column;gap:9px">
           ${[
             { icon: '📧', name: 'Email',   detail: `${monitors.filter(m => m.alertEmail).length} monitors`, color: '#22c55e',  active: true },
-            { icon: '💬', name: 'Slack',   detail: isPro ? '#flowpoint-alerts' : 'Pro requis →',              color: isPro ? '#22c55e' : '#64748b', active: isPro },
-            { icon: '🎮', name: 'Discord', detail: isPro ? 'Webhook configuré' : 'Pro requis →',              color: isPro ? '#8b5cf6' : '#64748b', active: isPro },
+            { icon: '💬', name: 'Slack',   detail: isPro ? 'À configurer dans Paramètres › Intégrations' : 'Pro requis →', color: '#64748b', active: false },
+            { icon: '🎮', name: 'Discord', detail: isPro ? 'À configurer dans Paramètres › Intégrations' : 'Pro requis →', color: '#64748b', active: false },
             { icon: '📱', name: 'SMS',     detail: '⏳ Bientôt disponible', color: '#94a3b8', active: false, disabled: true, bdv: true },
           ].map(ch => `
             <div style="display:flex;align-items:center;gap:8px;${ch.disabled ? 'opacity:0.65' : ''}">
@@ -12798,14 +12798,14 @@ function renderSettings() {
           <div class="fp-card fp-mb-16">
             <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px">
               <div class="fp-card-title" style="margin-bottom:0">${fpT('🔗 Webhooks sortants configurés')}</div>
-              <button class="fp-btn fp-btn-primary fp-btn-sm" onclick="window._showNewWebhookModal()">+ Nouveau webhook</button>
+              ${STATE.me?.addons?.advancedWebhooks ? `<button class="fp-btn fp-btn-primary fp-btn-sm" onclick="window._showNewWebhookModal()">+ Nouveau webhook</button>` : `<span class="fp-badge" data-fp-included-from-pro style="font-size:11px;color:var(--fp-text-muted)">🔒 ${fpT('Inclus à partir de Pro')}</span>`}
             </div>
             ${intgs.length === 0 ? `
               <div style="text-align:center;padding:32px;color:var(--fp-text-muted)">
                 <div style="font-size:32px;margin-bottom:8px">🔌</div>
                 <div style="font-size:14px;font-weight:600;margin-bottom:6px">${fpT('Aucun webhook configuré')}</div>
                 <div style="font-size:12px">${fpT('Créez votre premier webhook pour déclencher des automatisations externes.')}</div>
-                <button class="fp-btn fp-btn-primary fp-btn-sm" style="margin-top:16px" onclick="window._showNewWebhookModal()">${fpT('+ Créer un webhook')}</button>
+                ${STATE.me?.addons?.advancedWebhooks ? `<button class="fp-btn fp-btn-primary fp-btn-sm" style="margin-top:16px" onclick="window._showNewWebhookModal()">${fpT('+ Créer un webhook')}</button>` : `<div style="margin-top:14px;font-size:12px">${fpT('Les webhooks avancés sont inclus à partir du forfait Pro.')}</div>`}
               </div>
             ` : `
               <div style="overflow-x:auto">
@@ -54369,11 +54369,11 @@ function renderMonitorsConfig() {
   ];
   const channels = [
     { icon: '📧', name: 'Email',    active: true,    detail: `${STATE.monitors.filter(m => m.alertEmail).length} monitors configurés`, color: '#22c55e', gate: null },
-    { icon: '💬', name: 'Slack',    active: isPro,   detail: isPro ? '#flowpoint-alerts actif' : 'Disponible à partir de Pro', color: isPro ? '#22c55e' : '#64748b', gate: 'Pro' },
-    { icon: '🎮', name: 'Discord',  active: isPro,   detail: isPro ? 'Bot FlowPoint connecté' : 'Disponible à partir de Pro', color: isPro ? '#8b5cf6' : '#64748b', gate: 'Pro' },
+    { icon: '💬', name: 'Slack',    active: false,   detail: isPro ? 'Disponible — à configurer dans Intégrations' : 'Disponible à partir de Pro', color: '#64748b', gate: 'Pro' },
+    { icon: '🎮', name: 'Discord',  active: false,   detail: isPro ? 'Disponible — à configurer dans Intégrations' : 'Disponible à partir de Pro', color: '#64748b', gate: 'Pro' },
     { icon: '📱', name: 'SMS',      active: false, detail: fpT('Bientôt disponible'), color: '#f59e0b', gate: null, soon: true },
     { icon: '🔗', name: 'Webhook',  active: isPro,   detail: isPro ? ((STATE.settings&&STATE.settings.webhookUrl)||'URL non configurée') : 'Disponible à partir de Pro', color: isPro ? '#2563EB' : '#64748b', gate: 'Pro' },
-    { icon: '📢', name: 'PagerDuty',active: isUltra, detail: isUltra ? 'Intégration active' : 'Disponible Ultra', color: isUltra ? '#f59e0b' : '#64748b', gate: 'Ultra' },
+    { icon: '📢', name: 'PagerDuty',active: false, detail: isUltra ? 'Disponible — à configurer dans Intégrations' : 'Disponible Ultra', color: '#64748b', gate: 'Ultra' },
   ];
   const _nextMaint = function(dow, hour) {
     var now = new Date();
@@ -62712,8 +62712,8 @@ function renderBetterStackSlaPanel() {
     <section class="fp-card fp-mb-16" aria-labelledby="fp-bs-sla-title">
       <div class="fp-card-header">
         <div>
-          <h2 id="fp-bs-sla-title">${fpT('SLA Better Stack')}</h2>
-          <p class="fp-text-muted">${fpT('Disponibilité et incidents mesurés par Better Stack pour un monitor de cette organisation.')}</p>
+          <div id="fp-bs-sla-title" class="fp-card-title" style="margin-bottom:2px">${fpT('SLA Better Stack')}</div>
+          <p class="fp-text-muted" style="font-size:12px;margin:0">${fpT('Disponibilité et incidents mesurés par Better Stack pour un monitor de cette organisation.')}</p>
         </div>
         <button class="fp-btn fp-btn-ghost fp-btn-sm" onclick="window.FP_V1_ADDON_PANELS.loadSla()">${fpT('Charger le rapport')}</button>
       </div>
@@ -62792,11 +62792,11 @@ function renderMonitorsSLA() {
       </div>
       <div class="fp-section-actions">
         ${btn('Rapport SLA PDF', 'fp-btn fp-btn-ghost fp-btn-sm', 'download', 'onclick="openFloatPanel(\'Nouveau rapport\',renderNewReportPanel());setupNewReportPanel()"')}
-        ${btn('Page statut', 'fp-btn fp-btn-primary fp-btn-sm', 'globe', `onclick="const u=(STATE.settings&&STATE.settings.statusPageUrl)||window.location.href;navigator.clipboard&&navigator.clipboard.writeText(u).then(()=>showToast('success','Lien copié : '+u)).catch(()=>showToast('info','URL : '+u));"  `)}
+        ${btn('Page statut', 'fp-btn fp-btn-primary fp-btn-sm', 'globe', `onclick="const u=(STATE.settings&&STATE.settings.statusPageUrl)||'';if(!u){window._fpSlaViewPage();return;}navigator.clipboard&&navigator.clipboard.writeText(u).then(()=>showToast('success','Lien copié : '+u)).catch(()=>showToast('info','URL : '+u));"  `)}
       </div>
     </div>
 
-    ${hasAdvancedSla ? renderBetterStackSlaPanel() : ''}
+    ${hasAdvancedSla ? renderBetterStackSlaPanel() : `<div class="fp-card fp-mb-16" style="padding:12px 16px;font-size:12px;color:var(--fp-text-muted)" data-fp-sla-addon-note>🛡️ <strong>${fpT('SLA Monitoring Avancé')}</strong> — ${fpT('rapports SLA Better Stack : add-on non actif sur cette organisation. Bientôt disponible.')}</div>`}
 
     ${aiBlock(
       globalUptime == null
@@ -62900,6 +62900,7 @@ function renderMonitorsSLA() {
             <tr><th>Site</th><th style="text-align:center">Cible</th><th style="text-align:center">Uptime réel</th><th style="text-align:center">Downtime</th><th style="text-align:center">Incidents</th><th style="text-align:center">Risque</th><th style="text-align:center">Statut</th></tr>
           </thead>
           <tbody>
+            ${slaData.length === 0 ? `<tr><td colspan="7" style="text-align:center;padding:18px;color:var(--fp-text-faint);font-size:12px">${fpT('Aucun monitor : créez un monitor pour suivre son SLA.')}</td></tr>` : ''}
             ${slaData.map(({ m, up, ok, downMin, risk, measured }) => `
               <tr>
                 <td>
@@ -62971,8 +62972,8 @@ function renderMonitorsSLA() {
         </div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:14px">
           ${[
-            { l: 'Monitors affichés', v: 'Actif' }, { l: 'White Label', v: 'Actif' },
-            { l: 'Abonnés email', v: String(STATE.settings?.statusPage?.subscribers ?? (PREVIEW_MODE ? 3 : 0)) }, { l: 'Mise à jour', v: 'Temps réel' },
+            { l: 'Monitors affichés', v: (STATE.settings&&STATE.settings.statusPageUrl) ? 'Actif' : '—' }, { l: 'White Label', v: (STATE.settings&&STATE.settings.statusPageUrl) ? 'Actif' : '—' },
+            { l: 'Abonnés email', v: String(STATE.settings?.statusPage?.subscribers ?? (PREVIEW_MODE ? 3 : 0)) }, { l: 'Mise à jour', v: (STATE.settings&&STATE.settings.statusPageUrl) ? 'Temps réel' : '—' },
           ].map(s => `
             <div style="background:var(--fp-inner-card);border-radius:8px;padding:8px 10px;text-align:center">
               <div style="font-size:10px;color:var(--fp-text-faint)">${s.l}</div>
@@ -62981,7 +62982,7 @@ function renderMonitorsSLA() {
           `).join('')}
         </div>
         <div style="display:flex;gap:8px">
-          ${btn('Copier lien', 'fp-btn fp-btn-ghost fp-btn-sm', '', 'onclick="(function(){var u=(STATE.settings&&STATE.settings.statusPageUrl)||window.location.href;if(navigator.clipboard){navigator.clipboard.writeText(u).then(function(){showToast(\'success\',\'Lien copié !\')}).catch(function(){showToast(\'info\',u)});}else{showToast(\'info\',u);}})();"')}
+          ${btn('Copier lien', 'fp-btn fp-btn-ghost fp-btn-sm', '', 'onclick="(function(){var u=(STATE.settings&&STATE.settings.statusPageUrl)||\'\';if(!u){showToast(\'info\',\'Page statut non configurée : cliquez sur « Voir la page » pour l’activer.\');return;}if(navigator.clipboard){navigator.clipboard.writeText(u).then(function(){showToast(\'success\',\'Lien copié !\')}).catch(function(){showToast(\'info\',u)});}else{showToast(\'info\',u);}})();"')}
           ${btn('Voir la page', 'fp-btn fp-btn-primary fp-btn-sm', 'globe', 'onclick="window._fpSlaViewPage()"')}
         </div>
       </div>
@@ -71313,11 +71314,15 @@ window.FP_BETTERSTACK_API = {
 
 function renderGlobalMonitoringPanel() {
   if (!STATE.me?.addons?.globalMonitoring) return '';
+  if (!window._fpGlobalAutoAt || Date.now() - window._fpGlobalAutoAt > 30000) {
+    window._fpGlobalAutoAt = Date.now();
+    setTimeout(() => { try { window.FP_V1_ADDON_PANELS.loadGlobal(); } catch (_e) { /* panneau absent */ } }, 60);
+  }
   return `<section class="fp-card" style="margin-top:18px">
-    <div class="fp-card-header"><div><h2>Global Monitoring</h2><p class="fp-text-muted">${fpT('Régions de contrôle configurées dans Better Stack')}</p></div>
+    <div class="fp-card-header"><div><div class="fp-card-title" style="margin-bottom:2px">🌍 Global Monitoring</div><p class="fp-text-muted" style="font-size:12px;margin:0">${fpT('Régions de contrôle configurées dans Better Stack')}</p></div>
       <button class="fp-btn fp-btn-ghost fp-btn-sm" onclick="window.FP_V1_ADDON_PANELS.loadGlobal()">${fpT('Actualiser')}</button>
     </div>
-    <div id="fp-global-monitoring-result" class="fp-text-muted">${fpT('Chargez les régions configurées pour ce workspace.')}</div>
+    <div id="fp-global-monitoring-result" class="fp-text-muted" style="font-size:13px;margin-top:10px">${fpT('Chargement…')}</div>
   </section>`;
 }
 
@@ -71332,11 +71337,11 @@ function renderAgencyPacksPanel() {
   const selectedAuditIds = Array.isArray(panelState.selectedAuditIds) ? panelState.selectedAuditIds : [];
   const controls = panelState.loaded ? `
     <div style="display:flex;gap:8px;align-items:center;margin-bottom:12px;flex-wrap:wrap">
-      <input type="text" maxlength="160" aria-label="${fpT('Nom du client')}"
+      <input class="fp-input" style="min-width:220px" type="text" maxlength="160" aria-label="${fpT('Nom du client')}"
         placeholder="${fpT('Nom du client pour le pack complet')}"
         value="${escHtml(panelState.clientName || '')}"
         oninput="window.FP_V1_ADDON_PANELS.updateAgencyPackDraft('clientName',this.value)">
-      <select required aria-label="${fpT('Audit à inclure dans les rapports')}"
+      <select class="fp-select" required aria-label="${fpT('Audit à inclure dans les rapports')}"
         onchange="window.FP_V1_ADDON_PANELS.updateAgencyPackDraft('selectedAuditId',this.value)">
         <option value="" disabled ${selectedAuditId ? '' : 'selected'}>${fpT('Sélectionnez un audit')}</option>
         ${completedAudits.map(audit => {
@@ -71363,7 +71368,7 @@ function renderAgencyPacksPanel() {
           ${!completedAudits.length || panelState.submitting ? 'disabled' : ''}>${fpT('Créer le rapport')}</button>
       </div>`).join('')}
     <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--fp-border)">
-      <h3>${fpT('Rapport multi-sites')}</h3>
+      <div class="fp-card-title" style="margin-bottom:4px">${fpT('Rapport multi-sites')}</div>
       <p class="fp-text-muted">${fpT('Sélectionnez les audits terminés à inclure; seules ces mesures seront consolidées.')}</p>
       <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px">
         ${audits.filter(audit => audit.status === 'completed').map(audit => `
@@ -71374,18 +71379,18 @@ function renderAgencyPacksPanel() {
       <button type="button" class="fp-btn fp-btn-primary fp-btn-sm" onclick="window.FP_V1_ADDON_PANELS.consolidateAgencySites()"
         ${selectedAuditIds.length < 2 || panelState.submitting ? 'disabled' : ''}>${fpT('Consolider les sites et créer un portail')}</button>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
-        <input type="email" maxlength="254" aria-label="${fpT('Email client')}" placeholder="${fpT('Email client')}"
+        <input class="fp-input" type="email" maxlength="254" aria-label="${fpT('Email client')}" placeholder="${fpT('Email client')}"
           value="${escHtml(panelState.recipientEmail || '')}" oninput="window.FP_V1_ADDON_PANELS.updateAgencyPackDraft('recipientEmail',this.value)">
-        <input type="text" maxlength="100" aria-label="${fpT('Expression cron')}" placeholder="0 9 * * 1"
+        <input class="fp-input" type="text" maxlength="100" aria-label="${fpT('Expression cron')}" placeholder="0 9 * * 1"
           value="${escHtml(panelState.cron || '0 9 * * 1')}" oninput="window.FP_V1_ADDON_PANELS.updateAgencyPackDraft('cron',this.value)">
-        <input type="text" maxlength="80" aria-label="${fpT('Fuseau horaire')}" placeholder="Europe/Paris"
+        <input class="fp-input" type="text" maxlength="80" aria-label="${fpT('Fuseau horaire')}" placeholder="Europe/Paris"
           value="${escHtml(panelState.timezone || 'Europe/Paris')}" oninput="window.FP_V1_ADDON_PANELS.updateAgencyPackDraft('timezone',this.value)">
         <button type="button" class="fp-btn fp-btn-ghost fp-btn-sm" onclick="window.FP_V1_ADDON_PANELS.createAgencySchedule()"
           ${selectedAuditIds.length < 2 || panelState.submitting || !panelState.schedulerEnabled ? 'disabled' : ''}>${fpT('Planifier la génération et l’envoi')}</button>
       </div>
       ${panelState.schedulerEnabled ? '' : `<p class="fp-text-muted">${fpT('La livraison planifiée est désactivée par la configuration du serveur.')}</p>`}
       ${(panelState.portals || []).map(portal => `<div style="display:flex;gap:10px;align-items:center;margin-top:8px">
-        <span>${escHtml(portal.client_name)} · ${escHtml(portal.expires_at)}</span>
+        <span>${escHtml(portal.client_name)} · ${escHtml(portal.expires_at ? fpT('expire le {date}', { date: new Date(portal.expires_at).toLocaleDateString(getLocale()) }) : '')}</span>
         ${portal.revoked_at ? `<span>${fpT('Révoqué')}</span>` : `<button class="fp-btn fp-btn-ghost fp-btn-sm" onclick="window.FP_V1_ADDON_PANELS.revokeAgencyPortal('${escHtml(portal.id)}')">${fpT('Révoquer le portail')}</button>`}
       </div>`).join('')}
       ${(panelState.schedules || []).map(schedule => `<div style="display:flex;gap:10px;align-items:center;margin-top:8px">
@@ -71395,7 +71400,7 @@ function renderAgencyPacksPanel() {
     </div>
   ` : `<div class="fp-text-muted">${escHtml(panelState.error || (panelState.loading ? fpT('Chargement…') : fpT('Aucun pack chargé.')))}</div>`;
   return `<section class="fp-card" style="margin-top:18px">
-    <div class="fp-card-header"><div><h2>${fpT('Packs de rapports d’agence')}</h2><p class="fp-text-muted">${fpT('Modèles réutilisables pour les rapports clients')}</p></div>
+    <div class="fp-card-header"><div><div class="fp-card-title" style="margin-bottom:2px">📦 ${fpT('Packs de rapports d’agence')}</div><p class="fp-text-muted" style="font-size:12px;margin:0">${fpT('Modèles réutilisables pour les rapports clients')}</p></div>
       <button class="fp-btn fp-btn-ghost fp-btn-sm" onclick="window.FP_V1_ADDON_PANELS.loadAgencyPacks()"
         ${panelState.loading ? 'disabled' : ''}>${panelState.loaded ? fpT('Actualiser les packs') : fpT('Charger les packs')}</button>
     </div>
@@ -73214,9 +73219,10 @@ function renderMarketIntelligence() {
 function renderPermissions() {
   const plan = STATE.me?.plan || 'Pro';
   const isStd = plan === 'Standard';
-  const isUltra = plan === 'Agency' || plan === 'Ultra';
+  // Enterprise Permissions est inclus Pro/Ultra (jamais achetable) : le droit vient de l'entitlement serveur, pas du forfait Ultra.
+  const isUltra = !!STATE.me?.addons?.enterprisePermissions;
   const permData = window.FP_DATA?.permissions || {};
-  const roles = permData.roles || [];
+  const roles = (permData.roles || []).map(r => ({ ...r, is_system: r.is_system ?? r.isSystem, member_count: r.member_count ?? r.memberCount }));
   const stats = permData.stats || {};
   const resources = permData.resources || [];
   // Permissions sub-tabs: navigateSub() sets STATE.subRoute — read that first,
@@ -73234,7 +73240,7 @@ function renderPermissions() {
       ${isUltra ? `<button class="fp-btn fp-btn-primary fp-btn-sm" onclick="window._showCreateRoleModal()">${fpT('+ Créer un rôle')}</button>` : ''}
     </div>
 
-    ${isStd ? `<div style="padding:14px 16px;background:rgba(37,99,235,0.06);border:1px solid rgba(37,99,235,0.2);border-radius:var(--fp-radius-lg);margin-bottom:20px;display:flex;align-items:center;gap:12px"><div style="font-size:22px">🔐</div><div style="flex:1"><div style="font-size:13px;font-weight:700;margin-bottom:2px">" + fpT("Permissions avancées — Pro requis") + "</div><div style="font-size:12px;color:var(--fp-text-muted)">" + fpT("Rôles personnalisés, matrice de permissions et audit de sécurité.") + "</div></div><button class="fp-btn fp-btn-primary fp-btn-sm" onclick="fpUpgradeCta('pro')">Passer Pro</button></div>` : ''}
+    ${isStd ? `<div style="padding:14px 16px;background:rgba(37,99,235,0.06);border:1px solid rgba(37,99,235,0.2);border-radius:var(--fp-radius-lg);margin-bottom:20px;display:flex;align-items:center;gap:12px"><div style="font-size:22px">🔐</div><div style="flex:1"><div style="font-size:13px;font-weight:700;margin-bottom:2px">${fpT('Permissions avancées')} — ${fpT('Inclus à partir de Pro')}</div><div style="font-size:12px;color:var(--fp-text-muted)">${fpT('Rôles personnalisés, matrice de permissions et audit de sécurité.')}</div></div><button class="fp-btn fp-btn-primary fp-btn-sm" onclick="fpUpgradeCta('pro')">Passer Pro</button></div>` : ''}
 
     ${aiBlock(
       `${stats.totalRoles||0} ${fpT('rôles configurés dont')} ${stats.customRoles||0} ${fpT('personnalisés.')} ${stats.securityAlerts>0?`<strong>${stats.securityAlerts} ${fpT(stats.securityAlerts>1?'alertes sécurité':'alerte sécurité')}</strong> ${fpT('dans les 24h.')}`:' '+fpT('Aucune alerte sécurité. Accès nominal.')}`,
@@ -73244,9 +73250,9 @@ function renderPermissions() {
     <!-- STATS -->
     <div class="fp-stat-row fp-mb-16">
       ${statCard('Rôles total', String(stats.totalRoles||0), 'système + personnalisés', 'up')}
-      ${statCard('Rôles personnalisés', String(stats.customRoles||0), isUltra?'Ultra actif':'Ultra requis', isUltra?'up':'neutral')}
+      ${statCard('Rôles personnalisés', String(stats.customRoles||0), isUltra?'Inclus dans votre forfait':'Inclus à partir de Pro', isUltra?'up':'neutral')}
       ${statCard('Changements (7j)', String(stats.recentChanges||0), 'modifications de permissions', 'neutral')}
-      ${statCard('Alertes sécurité', String(stats.securityAlerts||0), 'dans les 24h', stats.securityAlerts>0?'down':'up')}
+      ${statCard('Accès refusés', String(stats.securityAlerts||0), 'dans les 24h', stats.securityAlerts>0?'down':'up')}
     </div>
 
     <!-- TABS — rendered by the global sub-nav (SUB_TABS config); do NOT duplicate here -->
@@ -73299,7 +73305,8 @@ function renderPermissions() {
       </div>
     ` : activeTab==='matrix' ? `
       <div class="fp-card" style="overflow-x:auto">
-        <div class="fp-card-title" style="margin-bottom:14px">📊 Matrice de permissions</div>
+        <div class="fp-card-title" style="margin-bottom:4px">📊 Matrice de permissions</div>
+        <div style="font-size:11px;color:var(--fp-text-faint);margin-bottom:12px">${fpT('Référence des droits par défaut de chaque rôle FlowPoint.')}</div>
         <table class="fp-data-table">
           <thead>
             <tr>
@@ -73329,24 +73336,27 @@ function renderPermissions() {
         </table>
       </div>
     ` : `
-      <!-- AUDIT SECURITY -->
+      <!-- AUDIT D'ACCES : journal reel (/api/access/logs), jamais de constat invente -->
       <div class="fp-card">
-        <div class="fp-card-title" style="margin-bottom:14px">🔍 Audit de sécurité</div>
-        <div style="display:flex;flex-direction:column;gap:6px">
-          ${[
-            {icon:'✅', msg:'Aucune tentative d\'accès non autorisé (24h)', color:'var(--fp-success)'},
-            {icon:'✅', msg:'Tous les tokens API actifs valides', color:'var(--fp-success)'},
-            {icon:'⚠️', msg:'2 membres sans authentification MFA', color:'var(--fp-warning)'},
-            {icon:'✅', msg:'Dernière rotation des secrets : il y a 14 jours', color:'var(--fp-success)'},
-            {icon:'✅', msg:'Logs d\'audit activés — rétention 90 jours', color:'var(--fp-success)'},
-            {icon:'ℹ️', msg:'3 rôles personnalisés actifs (Ultra)', color:'var(--fp-accent)'},
-          ].map(item=>`
+        <div class="fp-card-title" style="margin-bottom:14px">🔍 Journal d'accès</div>
+        ${(() => {
+          const st = window._fpPermLogsState || (window._fpPermLogsState = { loading: false, loaded: false, error: '', logs: [] });
+          if (!st.loaded && !st.loading && !st.error) {
+            st.loading = true;
+            apiFetch('/api/access/logs?limit=50').then(r => { st.logs = Array.isArray(r?.logs) ? r.logs : []; st.loaded = true; })
+              .catch(() => { st.error = fpT('Impossible de charger le journal d’accès.'); })
+              .finally(() => { st.loading = false; if (STATE.route === 'permissions') render(STATE.currentSection); });
+          }
+          if (st.error) return `<div style="font-size:12px;color:var(--fp-text-muted)">${escHtml(st.error)}</div>`;
+          if (!st.loaded) return `<div style="font-size:12px;color:var(--fp-text-muted)">${fpT('Chargement…')}</div>`;
+          if (!st.logs.length) return `<div style="font-size:12px;color:var(--fp-text-muted)">${fpT('Aucune action enregistrée pour le moment.')}</div>`;
+          return `<div style="display:flex;flex-direction:column;gap:6px">${st.logs.map(l => `
             <div style="display:flex;align-items:center;gap:10px;padding:8px 12px;border-radius:8px;background:var(--fp-inner-card)">
-              <span style="font-size:14px">${item.icon}</span>
-              <span style="font-size:12px;color:${item.color}">${item.msg}</span>
-            </div>
-          `).join('')}
-        </div>
+              <span style="font-size:14px">${l.allowed === false ? '⛔' : '✅'}</span>
+              <span style="font-size:12px;flex:1;color:var(--fp-text)">${escHtml(l.action || '')} · ${escHtml(l.resource || '')}</span>
+              <span style="font-size:10px;color:var(--fp-text-faint)">${l.created_at ? new Date(l.created_at).toLocaleString(getLocale()) : ''}</span>
+            </div>`).join('')}</div>`;
+        })()}
       </div>
     `}
 
