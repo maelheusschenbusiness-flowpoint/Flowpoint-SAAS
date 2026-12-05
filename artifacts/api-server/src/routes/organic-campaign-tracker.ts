@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Router, type Request } from "express";
 import { canWrite } from "../middlewares/requireRole.js";
 import { requireAddon } from "../middlewares/planGate.js";
+import { getGSCStatus } from "../services/gsc-service.js";
 import { safeErrMsg } from "../lib/safe-error.js";
 import { evaluateOrganicCampaignGoal, type OrganicCampaignObservation } from "../services/organic-campaign-tracker.js";
 
@@ -56,7 +57,13 @@ router.get("/organic-campaign-tracker", async (req, res) => {
       };
       return { id: row["id"], ...goal, ...evaluateOrganicCampaignGoal(goal, observation) };
     });
-    res.json({ ok: true, source: "gsc_keyword_data", windowDays: 28, campaigns, count: campaigns.length });
+    // Sans aucune donnée GSC sur 28 jours : indiquer si Search Console est connecté plutôt que de laisser croire à un objectif raté.
+    let gscConnected = true;
+    if (observations.rows.length === 0) {
+      gscConnected = (await getGSCStatus(orgId).catch(() => ({ connected: false }))).connected;
+    }
+    const state = observations.rows.length === 0 ? (gscConnected ? "no_data" : "gsc_not_connected") : "ready";
+    res.json({ ok: true, source: "gsc_keyword_data", windowDays: 28, state, gscConnected, campaigns, count: campaigns.length });
   } catch (error) {
     res.status(500).json({ error: safeErrMsg(error) });
   }

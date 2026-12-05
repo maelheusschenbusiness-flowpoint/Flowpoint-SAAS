@@ -3,6 +3,14 @@
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
   })[char]);
   const t = value => typeof window.fpT === "function" ? window.fpT(value) : value;
+  const failText = (error, fallback) => {
+    const status = Number(error?.status) || 0;
+    if (status === 402) return t("Cet add-on n’est pas actif pour votre organisation.");
+    if (status === 403) return t("Vous n’avez pas accès à ces données.");
+    if (status === 401) return t("Session expirée. Reconnectez-vous.");
+    if (status >= 500 || !error?.message) return t(fallback);
+    return String(error.message);
+  };
   const signed = value => `${Number(value) > 0 ? "+" : ""}${Number(value)}`;
   const dateLabel = value => {
     const date = new Date(value);
@@ -43,7 +51,7 @@
             <p>${dateLabel(item.beforeCapturedAt)} → ${dateLabel(item.afterCapturedAt)}</p>
             <dl class="fp-grid fp-grid-2">
               <div><dt>${t("Score SEO")}</dt><dd>${esc(item.beforeScore)} → ${esc(item.afterScore)} (${esc(signed(item.scoreDelta))})</dd></div>
-              <div><dt>${t("Problèmes critiques mesurés")}</dt><dd>${esc(item.beforeCriticalIssues)} → ${esc(item.afterCriticalIssues)} (${esc(signed(item.criticalIssueDelta))})</dd></div>
+              <div><dt>${t("Problèmes signalés par l’audit")}</dt><dd>${esc(item.beforeCriticalIssues)} → ${esc(item.afterCriticalIssues)} (${esc(signed(item.criticalIssueDelta))})</dd></div>
               <div><dt>${t("Score de vitesse")}</dt><dd>${esc(item.beforeSpeed)} → ${esc(item.afterSpeed)} (${esc(signed(item.speedDelta))})</dd></div>
             </dl>
           </article>`).join("") : `<p>${t("Deux audits terminés sont nécessaires pour afficher un impact mesuré.")}</p>`}
@@ -70,14 +78,14 @@
           } catch (error) {
             if (message) {
               message.setAttribute("role", "alert");
-              message.textContent = String(error?.message || t("Impossible d’enregistrer les paramètres."));
+              message.textContent = failText(error, "Impossible d’enregistrer les paramètres.");
             }
           }
         });
       } catch (error) {
         state.setAttribute("role", "alert");
-        state.innerHTML = `<p>${esc(String(error?.message || t("Impossible de charger les audits SEO.")))}</p>
-          <button class="fp-btn fp-btn-ghost" type="button" data-sci-retry>${t("Réessayer")}</button>`;
+        state.innerHTML = `<p>${esc(failText(error, "Impossible de charger les audits SEO."))}</p>
+          ${Number(error?.status) === 402 ? "" : `<button class="fp-btn fp-btn-ghost" type="button" data-sci-retry>${t("Réessayer")}</button>`}`;
         state.querySelector("[data-sci-retry]")?.addEventListener("click", () => load(true));
       }
     };

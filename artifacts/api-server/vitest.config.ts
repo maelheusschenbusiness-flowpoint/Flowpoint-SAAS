@@ -311,6 +311,8 @@ export default defineConfig({
       "src/services/forecasting-generate-sql.test.ts",
       // Groupe D : CRM Hub, Global Monitoring, SLA Monitoring.
       "src/tests/crm-hub-ui.test.ts",
+      // Lot V4 : garde d'acces des panneaux d'add-ons, cache d'ecriture, etats honnetes (deux copies de dashboard.js).
+      "src/tests/v4-addon-panels-ui.test.ts",
       "src/services/sla-compliance.test.ts",
       "src/services/global-monitoring.test.ts",
       "src/services/global-monitoring-postgres.test.ts",
