@@ -2231,9 +2231,10 @@ export async function initDataTables(): Promise<void> {
     await run(client, `CREATE INDEX IF NOT EXISTS gsc_keyword_data_org_idx ON gsc_keyword_data(org_id)`);
     await applyTenantRls("gsc_keyword_data");
 
-    // ── gsc_page_data : meme situation que gsc_keyword_data (absente de la production, bloc v3
-    // deja enregistre). Lue par Agency Portfolio Priorities (clics GSC par page) et ecrite par
-    // gsc-service. Additif et idempotent ; schema identique a celui du bloc v3.
+    // ── gsc_page_data : absente de la production (meme cause que gsc_keyword_data : le
+    // bloc v3 y est deja enregistre comme applique). Ecrite par gsc-service.ts syncGSCData,
+    // lue par SEO Content Decay Radar, Agency Portfolio Priorities et les mots-cles/pages.
+    // Additif et idempotent ; schema identique a celui du bloc v3.
     await run(client, `
       CREATE TABLE IF NOT EXISTS gsc_page_data (
         id          TEXT        PRIMARY KEY DEFAULT gen_random_uuid()::text,

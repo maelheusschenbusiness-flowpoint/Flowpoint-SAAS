@@ -231,8 +231,12 @@
       "key": "seoContentDecayRadar",
       "label": "SEO Content Decay Radar",
       "type": "feature",
-      "status": "coming_soon",
-      "plansAllowed": [],
+      "status": "available",
+      "plansAllowed": [
+        "standard",
+        "pro",
+        "ultra"
+      ],
       "plansIncluded": [],
       "price": {
         "amountMinor": 1200,
@@ -240,8 +244,9 @@
         "interval": "month"
       },
       "quantity": false,
-      "inBranch": false,
-      "source": "PR #183 (6b6840e8, 2026-10-18) ; docs/beta2-addon-matrix.md #14 ; addon-v1-testing-boundary.md (module SEO Content Decay Radar des 16) ; message propriétaire 2026-11-21 19:39 (clé distincte) ; commit 690b4d4f (2026-11-21)"
+      "inBranch": true,
+      "gating": "price-gated",
+      "source": "PR #183 (6b6840e8, 2026-10-18) ; docs/beta2-addon-matrix.md #14 ; addon-v1-testing-boundary.md (module SEO Content Decay Radar des 16) ; message propriétaire 2026-11-21 19:39 (clé distincte) ; commit 690b4d4f (2026-11-21) ; portage sur Flowpoint sous garde prix (STRIPE_PRICE_ID_SEO_CONTENT_DECAY_RADAR)"
     },
     {
       "key": "seoChangeImpact",
@@ -1007,26 +1012,26 @@
     "description": "Cartes réellement affichées dans Billing > Add-ons (dashboard.js, liste allAddons). Une carte par add-on listé ; les add-ons « garde prix » (lot 1) n'apparaissent que si le catalogue serveur les publie. États par plan : included = inclus au plan et non coming soon ; soon = coming soon (bouton « Bientôt », jamais « Activer ») ; enable = bouton « Activer » (statut available/beta, plan autorisé à l'acheter, non inclus) ; planUnavailable = bouton désactivé « Non disponible avec votre forfait ». Rendu réel vérifié avec Playwright le 2026-11-24 (catalogue /api/plans/catalog réel).",
     "expectedCards": {
       "priceGateClosed": 35,
-      "priceGateOpen": 43
+      "priceGateOpen": 44
     },
     "expectedByPlan": {
       "priceGateOpen": {
         "standard": {
           "included": 1,
           "soon": 13,
-          "enable": 15,
+          "enable": 16,
           "planUnavailable": 14
         },
         "pro": {
           "included": 6,
           "soon": 13,
-          "enable": 23,
+          "enable": 24,
           "planUnavailable": 1
         },
         "ultra": {
           "included": 9,
           "soon": 13,
-          "enable": 21,
+          "enable": 22,
           "planUnavailable": 0
         }
       },
@@ -1056,8 +1061,6 @@
       "aiCreditsPack200k": "Packs de crédits IA (paiement unique) : achetés via le flux crédits IA (fpBuyAICredits -> pricing.html), pas via la grille Add-ons.",
       "aiCreditsPack500k": "Packs de crédits IA (paiement unique) : achetés via le flux crédits IA (fpBuyAICredits -> pricing.html), pas via la grille Add-ons."
     },
-    "notCardsBecauseNotInBranch": [
-      "seoContentDecayRadar"
-    ]
+    "notCardsBecauseNotInBranch": []
   }
 }

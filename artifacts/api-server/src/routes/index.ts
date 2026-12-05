@@ -78,6 +78,8 @@ import localPresenceOptimizerRouter from "./local-presence-optimizer.js";
 
 // [lot2:gbpPerformanceLeads:import]
 import gbpPerformanceRouter from "./gbp-performance.js";
+// [portage:seoContentDecayRadar:import]
+import seoContentDecayRadarRouter from "./seo-content-decay-radar.js";
 
 import securityRouter from "./security.js";
 import { qaFixturesRouter, publicQaRouter, isQaFixturesEnabled } from "./qa-fixtures.js";
@@ -297,5 +299,7 @@ router.use(localPresenceOptimizerRouter);
 
 // [lot2:gbpPerformanceLeads]
 router.use(gbpPerformanceRouter);
+// [portage:seoContentDecayRadar]
+router.use(seoContentDecayRadarRouter);
 
 export default router;

@@ -99,6 +99,8 @@ export default defineConfig({
       "src/services/gsc-keyword-data-schema-db.test.ts",
       // gsc_page_data creee hors du bloc v3 (absente de la production)
       "src/services/gsc-page-data-schema-db.test.ts",
+      // gsc_page_data creee hors du bloc v3 (absente de la production) + synchro 56 jours
+      "src/services/gsc-page-data-schema.test.ts",
       // Local Domination Maps : local_opportunities / local_visibility_scores (absentes)
       "src/services/local-maps-tables-db.test.ts",
       // Behavioral AI / AI CRO / Revenue Leak : tables, ingestion par jeton de site, analyses
@@ -169,6 +171,12 @@ export default defineConfig({
       "src/services/gbp-performance-addon.test.ts",
       "src/services/gbp-performance-api.test.ts",
       "src/lib/addon-gbp-performance-leads-gate.test.ts",
+
+      // [portage:seoContentDecayRadar]
+      "src/routes/seo-content-decay-radar.test.ts",
+      "src/services/content-decay.test.ts",
+      "src/services/content-decay-strategy.test.ts",
+      "src/lib/addon-seo-content-decay-radar-gate.test.ts",
       "src/services/billing-quote.test.ts",
       "src/services/billing-schedule.test.ts",
       "src/routes/white-label.test.ts",

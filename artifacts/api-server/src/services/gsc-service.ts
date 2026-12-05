@@ -228,6 +228,8 @@ export async function syncGSCData(orgId: string): Promise<number> {
 
   const endDate   = new Date().toISOString().slice(0, 10);
   const startDate = new Date(Date.now() - 28 * 86400 * 1000).toISOString().slice(0, 10);
+  // Les pages sont synchronisees sur 56 jours : SEO Content Decay Radar compare deux fenetres de 28 jours.
+  const pageStartDate = new Date(Date.now() - 56 * 86400 * 1000).toISOString().slice(0, 10);
 
   try {
     const query = await fetchSearchAnalyticsRows(token, siteUrl, startDate, endDate, "query");
@@ -239,7 +241,7 @@ export async function syncGSCData(orgId: string): Promise<number> {
     if (rows.length === 0) return 0;
 
     // Page-level data in the same sync (best effort: a failure leaves gsc_page_data untouched)
-    const pageResult = await fetchSearchAnalyticsRows(token, siteUrl, startDate, endDate, "page");
+    const pageResult = await fetchSearchAnalyticsRows(token, siteUrl, pageStartDate, endDate, "page");
     const pageRows = pageResult.ok ? pageResult.rows : [];
 
     const client = await pool.connect();
