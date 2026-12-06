@@ -1,20 +1,13 @@
 import { pool } from "@workspace/db";
 import { logger } from "../lib/logger.js";
+import { ALL_RESOURCES, ALL_ACTIONS, validateRolePermissions, validateRoleColor, readStoredPermissions, type Resource, type Action, type PermissionMap } from "./role-permissions.js";
 
-export const ALL_RESOURCES = [
-  "audits", "monitors", "reports", "keywords", "competitors",
-  "missions", "automation", "team", "billing", "integrations",
-  "settings", "ai", "exports", "api_keys",
-] as const;
-
-export const ALL_ACTIONS = ["view", "create", "update", "delete", "export", "admin"] as const;
-
-export type Resource = typeof ALL_RESOURCES[number];
-export type Action   = typeof ALL_ACTIONS[number];
+export { ALL_RESOURCES, ALL_ACTIONS };
+export type { Resource, Action };
 
 export interface Role {
   id: string; orgId: string; name: string; description: string | null;
-  isSystem: boolean; permissions: Record<Resource, Action[]>; memberCount: number; createdAt: string;
+  isSystem: boolean; color?: string | null; permissions: Record<Resource, Action[]> | PermissionMap; memberCount: number; createdAt: string;
 }
 
 export interface PermissionLog {
@@ -51,7 +44,8 @@ function mapRoleRow(r: Record<string, unknown>, memberCount: number): Role {
   return {
     id: String(r["id"]), orgId: String(r["org_id"] ?? ""), name: String(r["name"] ?? ""),
     description: (r["description"] as string | null) ?? null, isSystem: r["is_system"] === true,
-    permissions: (r["permissions"] ?? {}) as Role["permissions"], memberCount,
+    color: (r["color"] as string | null | undefined) ?? null,
+    permissions: readStoredPermissions(r["permissions"]), memberCount,
     createdAt: r["created_at"] ? new Date(r["created_at"] as string).toISOString() : new Date().toISOString(),
   };
 }
@@ -77,39 +71,52 @@ export async function getRoles(orgId: string): Promise<Role[]> {
   } catch { return SYSTEM_ROLES; } finally { client.release(); }
 }
 
-export async function createRole(orgId: string, planOrData?: string | { name: string; description?: string; color?: string; permissions?: string[] | Record<string, string[]>; parentRoleId?: string }, data?: { name?: string; description?: string; color?: string; permissions?: string[] | Record<string, string[]>; parentRoleId?: string }): Promise<Role> {
+type RoleInput = { name?: string; description?: string; color?: string; permissions?: string[] | Record<string, string[]>; parentRoleId?: string };
+
+export async function createRole(orgId: string, planOrData?: string | (RoleInput & { name: string }), data?: RoleInput): Promise<Role> {
   // Resolve overloaded call: (orgId, plan, data) or (orgId, data)
-  const resolvedData: { name?: string; description?: string; color?: string; permissions?: string[] | Record<string, string[]>; parentRoleId?: string } =
-    typeof planOrData === "object" && planOrData !== null ? planOrData : (data ?? {});
+  const resolvedData: RoleInput = typeof planOrData === "object" && planOrData !== null ? planOrData : (data ?? {});
+  const name = typeof resolvedData.name === "string" ? resolvedData.name.trim() : "";
+  if (!name) throw Object.assign(new Error("name requis"), { statusCode: 400 });
+  const permissions = validateRolePermissions(resolvedData.permissions);
+  const color = validateRoleColor(resolvedData.color) ?? null;
   const client = await pool.connect();
   try {
     const id = `role_${orgId}_${Date.now()}`;
     await client.query(
-      `INSERT INTO roles (id, org_id, name, description, is_system, permissions, created_at)
-       VALUES ($1,$2,$3,$4,false,$5,NOW())`,
-      [id, orgId, resolvedData.name, resolvedData.description ?? null, JSON.stringify(resolvedData.permissions ?? {})]
+      `INSERT INTO roles (id, org_id, name, description, color, is_system, permissions, created_at)
+       VALUES ($1,$2,$3,$4,$5,false,$6,NOW())`,
+      [id, orgId, name, resolvedData.description ?? null, color, JSON.stringify(permissions)]
     );
-    const res = await client.query(`SELECT * FROM roles WHERE id=$1`, [id]);
-    return res.rows[0];
+    const res = await client.query(`SELECT * FROM roles WHERE id=$1 AND org_id=$2`, [id, orgId]);
+    return mapRoleRow(res.rows[0], 0);
   } finally { client.release(); }
 }
 
-export async function updateRole(orgId: string, id: string, data: Partial<{ name: string; description: string; color: string; permissions: string[] | Record<string, string[]> }> = {}): Promise<Role> {
+export async function updateRole(orgId: string, id: string, data: Partial<RoleInput> = {}): Promise<Role> {
+  // Valide tout AVANT d'ecrire (400 sans ecriture partielle).
+  const sets: string[] = []; const vals: unknown[] = [];
+  const push = (col: string, v: unknown) => { vals.push(v); sets.push(`${col}=$${vals.length}`); };
+  if (data.name !== undefined) {
+    const n = typeof data.name === "string" ? data.name.trim() : "";
+    if (!n) throw Object.assign(new Error("name invalide"), { statusCode: 400 });
+    push("name", n);
+  }
+  if (data.description !== undefined) push("description", data.description ?? null);
+  if (data.color !== undefined) push("color", validateRoleColor(data.color) ?? null);
+  if (data.permissions !== undefined) push("permissions", JSON.stringify(validateRolePermissions(data.permissions)));
   const client = await pool.connect();
   try {
-    // Tenant isolation: every mutation is scoped to org_id — a role id from
+    // Tenant isolation: every mutation is scoped to org_id and to custom roles only — a role id from
     // another organization must never be reachable, even for admins.
-    if (data.name) {
-      const r = await client.query(`UPDATE roles SET name=$1, updated_at=NOW() WHERE id=$2 AND org_id=$3`, [data.name, id, orgId]);
-      if (r.rowCount === 0) throw Object.assign(new Error("Role not found"), { statusCode: 404 });
-    }
-    if (data.permissions) {
-      const r = await client.query(`UPDATE roles SET permissions=$1, updated_at=NOW() WHERE id=$2 AND org_id=$3`, [JSON.stringify(data.permissions), id, orgId]);
+    if (sets.length) {
+      vals.push(id, orgId);
+      const r = await client.query(`UPDATE roles SET ${sets.join(", ")}, updated_at=NOW() WHERE id=$${vals.length - 1} AND org_id=$${vals.length} AND COALESCE(is_system,false)=false`, vals);
       if (r.rowCount === 0) throw Object.assign(new Error("Role not found"), { statusCode: 404 });
     }
     const res = await client.query(`SELECT * FROM roles WHERE id=$1 AND org_id=$2`, [id, orgId]);
     if (!res.rows[0]) throw Object.assign(new Error("Role not found"), { statusCode: 404 });
-    return res.rows[0];
+    return mapRoleRow(res.rows[0], 0);
   } finally { client.release(); }
 }
 

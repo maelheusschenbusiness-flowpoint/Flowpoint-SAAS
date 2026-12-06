@@ -2699,6 +2699,7 @@ export async function initDataTables(): Promise<void> {
           updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
       `);
+      await run(client, `ALTER TABLE roles ADD COLUMN IF NOT EXISTS color TEXT`);
       await run(client, `CREATE INDEX IF NOT EXISTS roles_org_idx ON roles(org_id)`);
       await applyTenantRls("roles");
 

@@ -238,6 +238,9 @@ export default defineConfig({
       // Add-on entitlement: plan inclusion + org_addons gate logic
       "src/routes/addon-entitlement.test.ts",
       "src/routes/permissions-enterprise-gate.test.ts",
+      "src/routes/permissions-roles-validation.test.ts",
+      "src/services/role-permissions.test.ts",
+      "src/services/permissions-roles-db.test.ts",
       // P0 — quantity add-on entitlement expansion + idempotency + deactivation race guard
       "src/routes/addon-entitlement-quantity.test.ts",
       // P0-B — addon-stripe-sync independent subscription certification (21 cases + 5 invariants)
