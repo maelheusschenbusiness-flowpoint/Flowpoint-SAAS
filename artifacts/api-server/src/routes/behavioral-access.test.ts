@@ -185,3 +185,32 @@ describe("GET /behavioral/status", () => {
     expect(r.body).toMatchObject({ status: "active", entitled: true, ingesting: true });
   });
 });
+
+describe("liste des sites suivis (GET /behavioral/sites)", () => {
+  function sitesApp(rows: Array<Record<string, unknown>>, orgId = "org-a") {
+    const a = express();
+    a.use(express.json());
+    a.use((req, _res, next) => {
+      Object.assign(req, { orgId, orgDb: async (sql: string, values?: unknown[]) => { orgDbCalls.push(`${sql}|${JSON.stringify(values)}`); return { rows }; } });
+      next();
+    });
+    a.use(router);
+    return a;
+  }
+
+  it("renvoie les sites de l'organisation (sans jeton), meme sans add-on : lecture seule", async () => {
+    st.entitlement = "denied";
+    const r = await request(sitesApp([{ siteUrl: SITE, createdAt: "2026-12-01T00:00:00Z", lastUsedAt: null, totalEvents: "12" }])).get("/behavioral/sites");
+    expect(r.status).toBe(200);
+    expect(r.body.sites).toEqual([{ siteUrl: SITE, createdAt: "2026-12-01T00:00:00Z", lastUsedAt: null, totalEvents: 12 }]);
+    expect(JSON.stringify(r.body)).not.toMatch(/token/i);
+    // La requete est filtree par l'organisation authentifiee, jamais par un parametre client.
+    expect(orgDbCalls[0]).toContain("WHERE t.org_id = $1");
+    expect(orgDbCalls[0]).toContain('["org-a"]');
+  });
+
+  it("organisation inconnue (default) : 401", async () => {
+    const r = await request(sitesApp([], "default")).get("/behavioral/sites");
+    expect(r.status).toBe(401);
+  });
+});

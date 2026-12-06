@@ -3,6 +3,14 @@
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
   })[char]);
   const t = value => typeof window.fpT === "function" ? window.fpT(value) : value;
+  const failText = (error, fallback) => {
+    const status = Number(error?.status) || 0;
+    if (status === 402) return t("Cet add-on n’est pas actif pour votre organisation.");
+    if (status === 403) return t("Vous n’avez pas accès à ces données.");
+    if (status === 401) return t("Session expirée. Reconnectez-vous.");
+    if (status >= 500 || !error?.message) return t(fallback);
+    return String(error.message);
+  };
   const statusLabels = {
     verified_resolved: ["✅", "Résolu selon le nouvel audit"],
     improved: ["🟠", "Amélioration mesurée"],
@@ -49,6 +57,22 @@
             <div data-tsfv-message role="status" aria-live="polite"></div>
           </form>`}
           ${history ? `<h3>${t("Comparaisons enregistrées")}</h3><ul>${history}</ul>` : ""}`;
+        // L'audit « après » doit porter sur la même URL et être plus récent que l'audit de référence : on ne propose que ceux-là.
+        const beforeSelect = state.querySelector('[name="beforeAuditId"]');
+        const afterSelect = state.querySelector('[name="afterAuditId"]');
+        const syncAfterOptions = () => {
+          if (!beforeSelect || !afterSelect) return;
+          const before = audits.find(audit => audit.id === beforeSelect.value);
+          const candidates = before
+            ? audits.filter(audit => audit.url === before.url && new Date(audit.created_at) > new Date(before.created_at))
+            : [];
+          afterSelect.innerHTML = candidates.length
+            ? candidates.map(audit => `<option value="${esc(audit.id)}">${esc(auditLabel(audit))}</option>`).join("")
+            : `<option value="">${esc(t("Aucun audit plus récent pour cette URL"))}</option>`;
+          afterSelect.disabled = !candidates.length;
+        };
+        beforeSelect?.addEventListener("change", syncAfterOptions);
+        syncAfterOptions();
         state.querySelector("[data-tsfv-form]")?.addEventListener("submit", async event => {
           event.preventDefault();
           const values = Object.fromEntries(new FormData(event.currentTarget).entries());
@@ -63,14 +87,14 @@
             }
           } catch (error) {
             message.setAttribute("role", "alert");
-            message.textContent = String(error?.message || t("Impossible de comparer ces audits."));
+            message.textContent = failText(error, "Impossible de comparer ces audits.");
           }
         });
       } catch (error) {
         state.setAttribute("role", "alert");
-        state.innerHTML = `<p>${esc(String(error?.message || t("Impossible de charger les audits.")))}</p>
-          <button class="fp-btn fp-btn-ghost" type="button" data-tsfv-retry>${t("Réessayer")}</button>`;
-        state.querySelector("[data-tsfv-retry]")?.addEventListener("click", load);
+        state.innerHTML = `<p>${esc(failText(error, "Impossible de charger les audits."))}</p>
+          ${Number(error?.status) === 402 ? "" : `<button class="fp-btn fp-btn-ghost" type="button" data-tsfv-retry>${t("Réessayer")}</button>`}`;
+        state.querySelector("[data-tsfv-retry]")?.addEventListener("click", () => load(true));
       }
     };
     await load();

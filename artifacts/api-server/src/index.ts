@@ -10,6 +10,7 @@ import { initDataTables } from "./services/init-data-tables.js";
 import { initMarketIntelTables } from "./services/init-market-intel-tables.js";
 import { initRlsSetup } from "./services/init-rls-setup.js";
 import { runRlsMigrationIfNeeded } from "./services/init-rls-migration.js";
+import { ensureBsOwnershipSchema } from "./services/init-bs-ownership.js";
 import { initAiMigration } from "./services/init-ai-migration.js";
 import { initPhase1Users } from "./services/init-phase1-users.js";
 import { initAgentTables } from "./services/init-agent-tables.js";
@@ -289,6 +290,14 @@ async function main() {
         // token_hash (SHA256 of Stripe session ID) must never be accessible via PostgREST.
         await client.query(`ALTER TABLE checkout_post_tokens ENABLE ROW LEVEL SECURITY`);
         await client.query(`ALTER TABLE checkout_post_tokens FORCE ROW LEVEL SECURITY`);
+        // Appartenance des moniteurs Better Stack (isolation multi-locataire du compte partage).
+        // Best-effort : si la table manque, le service Better Stack refuse toute operation client.
+        try {
+          await ensureBsOwnershipSchema(client);
+          logger.info("[startup] bs_monitor_ownership ensured");
+        } catch (err: unknown) {
+          logger.error({ err }, "[startup] bs_monitor_ownership ABSENTE — Better Stack refusera toute operation client");
+        }
         logger.info("[startup] new-signup-schema ensured (pending_signups, checkout_post_tokens, postal_code, vat)");
       } finally { client.release(); }
     }).catch((err: unknown) => {
@@ -456,6 +465,9 @@ async function main() {
   const server = app.listen(PORT, () => {
     logger.info(`FlowPoint API listening on port ${PORT} (${env.NODE_ENV})`);
     startMonitorCron();
+    import("./services/agency-report-scheduler.js")
+      .then(({ startAgencyReportScheduler }) => startAgencyReportScheduler())
+      .catch(err => logger.warn({ err }, "[agency-report-scheduler] not started"));
 
     // GBP Posting : publication des posts programmes echus (appel Google reel, jamais simule).
     import("./services/gbp-posting-service.js")

@@ -75,7 +75,8 @@
     "inBranch=false : clé validée mais pas encore portée sur Flowpoint (lot 2 / SEO Content Decay Radar). Le test exige qu'elle soit absente du code ; son portage doit passer inBranch à true avec son statut exact.",
     "gating=price-gated : add-on du lot 1 ouvert uniquement quand sa variable de prix Stripe est configurée (applyPriceGatedAddons) ; le test l'ouvre avec des variables factices.",
     "Droits acquis (grandfathering) : keywordDomination n'est plus inclus dans Ultra (matrice officielle) mais les organisations créées avant GRANDFATHER_CUTOFF_ISO (lib/plans.ts) conservent leur inclusion ; champ grandfatheredIncluded. Ultra = 10 inclusions (six Pro dont retention90d + customDomain, behavioralAI, aiForecasting, retention365d).",
-    "REMISE EN VENTE (PR #542) : localDominationMaps et zapierIntegration passent available (Pro + Ultra) ; repartition par plan mise a jour, nombre de cartes inchange (39 garde ouverte / 35 fermee)."
+    "REMISE EN VENTE (PR #542) : localDominationMaps et zapierIntegration passent available (Pro + Ultra) ; repartition par plan mise a jour, nombre de cartes inchange (39 garde ouverte / 35 fermee).",
+    "Portage lot 2 (PR #517, BROUILLON) : quatre add-ons garde prix (agencyPortfolioPriorities, gbpPerformanceLeads, localLandingOpportunities, localPresenceOptimizer) declares dans la reference ; invisibles et non achetables tant qu'aucune variable de prix n'est posee (35 cartes garde fermee, 43 garde ouverte)."
   ],
   "addons": [
     {
@@ -230,8 +231,12 @@
       "key": "seoContentDecayRadar",
       "label": "SEO Content Decay Radar",
       "type": "feature",
-      "status": "coming_soon",
-      "plansAllowed": [],
+      "status": "available",
+      "plansAllowed": [
+        "standard",
+        "pro",
+        "ultra"
+      ],
       "plansIncluded": [],
       "price": {
         "amountMinor": 1200,
@@ -239,8 +244,9 @@
         "interval": "month"
       },
       "quantity": false,
-      "inBranch": false,
-      "source": "PR #183 (6b6840e8, 2026-10-18) ; docs/beta2-addon-matrix.md #14 ; addon-v1-testing-boundary.md (module SEO Content Decay Radar des 16) ; message propriétaire 2026-11-21 19:39 (clé distincte) ; commit 690b4d4f (2026-11-21)"
+      "inBranch": true,
+      "gating": "price-gated",
+      "source": "PR #183 (6b6840e8, 2026-10-18) ; docs/beta2-addon-matrix.md #14 ; addon-v1-testing-boundary.md (module SEO Content Decay Radar des 16) ; message propriétaire 2026-11-21 19:39 (clé distincte) ; commit 690b4d4f (2026-11-21) ; portage sur Flowpoint sous garde prix (STRIPE_PRICE_ID_SEO_CONTENT_DECAY_RADAR)"
     },
     {
       "key": "seoChangeImpact",
@@ -267,8 +273,12 @@
       "key": "agencyPortfolioPriorities",
       "label": "Agency Portfolio Priorities",
       "type": "feature",
-      "status": "coming_soon",
-      "plansAllowed": [],
+      "status": "available",
+      "plansAllowed": [
+        "standard",
+        "pro",
+        "ultra"
+      ],
       "plansIncluded": [],
       "price": {
         "amountMinor": 1900,
@@ -276,8 +286,9 @@
         "interval": "month"
       },
       "quantity": false,
-      "inBranch": false,
-      "source": ".agents/memory/addon-v1-testing-boundary.md (huit remplaçants approuvés avec prix cibles par le propriétaire) ; docs/beta2-addon-matrix.md #22 ; ajout commit 712185fe (2026-10-24), prix 19 €"
+      "inBranch": true,
+      "source": ".agents/memory/addon-v1-testing-boundary.md (huit remplaçants approuvés avec prix cibles par le propriétaire) ; docs/beta2-addon-matrix.md #22 ; ajout commit 712185fe (2026-10-24), prix 19 € ; Portage lot 2 (PR #517) : garde prix FERMEE tant qu'aucune variable STRIPE_PRICE_ID_* n'est posee (invisible, non achetable) ; DRAFT.",
+      "gating": "price-gated"
     },
     {
       "key": "technicalSeoFixVerification",
@@ -341,8 +352,12 @@
       "key": "gbpPerformanceLeads",
       "label": "GBP Performance & Leads",
       "type": "feature",
-      "status": "coming_soon",
-      "plansAllowed": [],
+      "status": "available",
+      "plansAllowed": [
+        "standard",
+        "pro",
+        "ultra"
+      ],
       "plansIncluded": [],
       "price": {
         "amountMinor": 1500,
@@ -350,15 +365,20 @@
         "interval": "month"
       },
       "quantity": false,
-      "inBranch": false,
-      "source": ".agents/memory/addon-v1-testing-boundary.md (huit remplaçants approuvés avec prix cibles par le propriétaire) ; docs/beta2-addon-matrix.md #17 ; ajout PR #269 (4f6517c8, 2026-10-23), prix 15 €"
+      "inBranch": true,
+      "source": ".agents/memory/addon-v1-testing-boundary.md (huit remplaçants approuvés avec prix cibles par le propriétaire) ; docs/beta2-addon-matrix.md #17 ; ajout PR #269 (4f6517c8, 2026-10-23), prix 15 € ; Portage lot 2 (PR #517) : garde prix FERMEE tant qu'aucune variable STRIPE_PRICE_ID_* n'est posee (invisible, non achetable) ; DRAFT.",
+      "gating": "price-gated"
     },
     {
       "key": "localLandingOpportunities",
       "label": "Local Landing Opportunities",
       "type": "feature",
-      "status": "coming_soon",
-      "plansAllowed": [],
+      "status": "available",
+      "plansAllowed": [
+        "standard",
+        "pro",
+        "ultra"
+      ],
       "plansIncluded": [],
       "price": {
         "amountMinor": 1500,
@@ -366,8 +386,9 @@
         "interval": "month"
       },
       "quantity": false,
-      "inBranch": false,
-      "source": ".agents/memory/addon-v1-testing-boundary.md (huit remplaçants approuvés avec prix cibles par le propriétaire) ; docs/beta2-addon-matrix.md #19 ; ajout commit 681c77cf (2026-10-23), prix 15 €"
+      "inBranch": true,
+      "source": ".agents/memory/addon-v1-testing-boundary.md (huit remplaçants approuvés avec prix cibles par le propriétaire) ; docs/beta2-addon-matrix.md #19 ; ajout commit 681c77cf (2026-10-23), prix 15 € ; Portage lot 2 (PR #517) : garde prix FERMEE tant qu'aucune variable STRIPE_PRICE_ID_* n'est posee (invisible, non achetable) ; DRAFT.",
+      "gating": "price-gated"
     },
     {
       "key": "aiGbpPosting",
@@ -424,8 +445,11 @@
       "key": "localPresenceOptimizer",
       "label": "Local Presence Optimizer",
       "type": "feature",
-      "status": "coming_soon",
-      "plansAllowed": [],
+      "status": "available",
+      "plansAllowed": [
+        "pro",
+        "ultra"
+      ],
       "plansIncluded": [],
       "price": {
         "amountMinor": 900,
@@ -433,8 +457,9 @@
         "interval": "month"
       },
       "quantity": false,
-      "inBranch": false,
-      "source": ".agents/memory/addon-v1-testing-boundary.md (huit remplaçants approuvés avec prix cibles par le propriétaire) ; docs/beta2-addon-matrix.md #18 ; ajout PR #271 (6556dc3a, 2026-10-23), prix 9 €"
+      "inBranch": true,
+      "source": ".agents/memory/addon-v1-testing-boundary.md (huit remplaçants approuvés avec prix cibles par le propriétaire) ; docs/beta2-addon-matrix.md #18 ; ajout PR #271 (6556dc3a, 2026-10-23), prix 9 € ; Portage lot 2 (PR #517) : garde prix FERMEE tant qu'aucune variable STRIPE_PRICE_ID_* n'est posee (invisible, non achetable) ; DRAFT.",
+      "gating": "price-gated"
     },
     {
       "key": "aiCro",
@@ -665,10 +690,7 @@
       "label": "Enterprise Permissions",
       "type": "feature",
       "status": "available",
-      "plansAllowed": [
-        "pro",
-        "ultra"
-      ],
+      "plansAllowed": [],
       "plansIncluded": [
         "pro",
         "ultra"
@@ -990,26 +1012,26 @@
     "description": "Cartes réellement affichées dans Billing > Add-ons (dashboard.js, liste allAddons). Une carte par add-on listé ; les add-ons « garde prix » (lot 1) n'apparaissent que si le catalogue serveur les publie. États par plan : included = inclus au plan et non coming soon ; soon = coming soon (bouton « Bientôt », jamais « Activer ») ; enable = bouton « Activer » (statut available/beta, plan autorisé à l'acheter, non inclus) ; planUnavailable = bouton désactivé « Non disponible avec votre forfait ». Rendu réel vérifié avec Playwright le 2026-11-24 (catalogue /api/plans/catalog réel).",
     "expectedCards": {
       "priceGateClosed": 35,
-      "priceGateOpen": 39
+      "priceGateOpen": 44
     },
     "expectedByPlan": {
       "priceGateOpen": {
         "standard": {
           "included": 1,
           "soon": 13,
-          "enable": 12,
-          "planUnavailable": 13
+          "enable": 16,
+          "planUnavailable": 14
         },
         "pro": {
           "included": 6,
           "soon": 13,
-          "enable": 19,
+          "enable": 24,
           "planUnavailable": 1
         },
         "ultra": {
           "included": 9,
           "soon": 13,
-          "enable": 17,
+          "enable": 22,
           "planUnavailable": 0
         }
       },
@@ -1039,12 +1061,6 @@
       "aiCreditsPack200k": "Packs de crédits IA (paiement unique) : achetés via le flux crédits IA (fpBuyAICredits -> pricing.html), pas via la grille Add-ons.",
       "aiCreditsPack500k": "Packs de crédits IA (paiement unique) : achetés via le flux crédits IA (fpBuyAICredits -> pricing.html), pas via la grille Add-ons."
     },
-    "notCardsBecauseNotInBranch": [
-      "seoContentDecayRadar",
-      "agencyPortfolioPriorities",
-      "gbpPerformanceLeads",
-      "localLandingOpportunities",
-      "localPresenceOptimizer"
-    ]
+    "notCardsBecauseNotInBranch": []
   }
 }

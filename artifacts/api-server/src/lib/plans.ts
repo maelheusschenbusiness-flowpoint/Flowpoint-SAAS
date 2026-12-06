@@ -474,10 +474,13 @@ export const COMING_SOON_ADDONS = new Set<string>([
   "reviewIntelligence",
   // localDominationMaps / zapierIntegration : remis en vente (Pro/Ultra, via _PRO_EXCLUSIVE) apres certification.
   // ── No requireAddon gate in any route ─────────────────────────────────────
-  // slaMonitoring: no requireAddon("slaMonitoring",...) found in any route file.
-  // Buying it unlocks nothing. Existing /betterstack/monitors/:id/sla is ungated.
+  // slaMonitoring: les routes SLA Better Stack (/betterstack/monitors/:id/sla, export CSV,
+  // cibles) sont gardees par requireAddon("slaMonitoring"). Reste non achetable : certification
+  // reelle Better Stack QA en attente.
   "slaMonitoring",
-  // globalMonitoring: no routes exist.
+  // globalMonitoring: /betterstack/global-overview est garde par requireAddon et renvoie 503
+  // configured:false sans Better Stack. Resume les regions configurees (agregat par moniteur,
+  // pas de controle regional independant). Reste non achetable (decision proprietaire).
   "globalMonitoring",
   // aiContentStrategist / abTestingAI: no routes exist.
   // backlinkIntelligence: moved to BETA_ADDONS — route /seo/backlinks exists with
@@ -490,8 +493,10 @@ export const COMING_SOON_ADDONS = new Set<string>([
   "aiWorkflows",
 
   // ── Routes exist but not commercially released ─────────────────────────────
-  // crmIntegration: crm.ts routes are complete but addon not yet sold.
-  // Route exists and works, blocked by this set (POST /api/addons/crmIntegration/activate → 503).
+  // HubSpot (OAuth, synchronisation manuelle des contacts, webhooks signes) est
+  // implemente et teste contre une fausse API, mais JAMAIS certifie contre un vrai
+  // HubSpot ; les autres CRM repondent 501. Reste non achetable tant que la
+  // certification fournisseur (docs/CRM-INTEGRATIONS.md) n'est pas faite.
   "crmIntegration",
 
   // ssoEnterprise: sso.ts line 82 TODO, SAML_ROADMAP_PROVIDERS → 501.
@@ -651,7 +656,7 @@ export const PLAN_INCLUDED_ADDONS: Record<string, ReadonlySet<string>> = {
     // BETA + included: status=beta, commercial mode=included. Renders as "🧪 Bêta — Inclus".
     "backlinkIntelligence",
     // Granular RBAC (custom roles, workspace permissions, SSO compat). Live price ID.
-    // Pro-purchasable already (_PRO_EXCLUSIVE); no Ultra-only backend guard.
+    // Included-only (non vendable, comme advancedWebhooks) ; garde serveur requireAddon sur les routes de roles personnalises (routes/permissions.ts).
     "enterprisePermissions",
   ]),
   ultra: new Set<string>([
@@ -743,7 +748,7 @@ const _PRO_EXCLUSIVE = new Set<string>([
   "zapierIntegration",
   "aiCro", "behavioralAI", "revenueLeak",
   "aiForecasting", "marketIntelligence",
-  "enterprisePermissions",
+  // enterprisePermissions / advancedWebhooks : inclus Pro/Ultra (PLAN_INCLUDED_ADDONS), non vendables.
 ]);
 
 const _ULTRA_EXCLUSIVE = new Set<string>([
@@ -817,7 +822,7 @@ export function getAddonForPriceId(priceId: string, stripeKey?: string | null): 
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// Add-ons « garde prix » (lot 1 de portage depuis Test-Replit)
+// Add-ons « garde prix » (lots 1 et 2 de portage depuis Test-Replit)
 //
 // Un add-on déclaré ici est INVISIBLE ET NON ACHETABLE tant qu'aucun prix
 // Stripe n'est configuré pour lui :
@@ -837,6 +842,8 @@ export interface PriceGatedAddon {
   priceEnvVar: string;
   /** Variables TEST, la première renseignée l'emporte. */
   testPriceEnvVars: readonly string[];
+  /** Plans payants où l'add-on est achetable (défaut : standard, pro, ultra, agency). */
+  plans?: readonly string[];
 }
 
 export const PRICE_GATED_ADDONS: Record<string, PriceGatedAddon> = {};
@@ -869,6 +876,43 @@ PRICE_GATED_ADDONS["conversionOpportunityEngine"] = {
   testPriceEnvVars: ["STRIPE_TEST_PRICE_ID_ADDON_CONVERSION_OPPORTUNITY"],
 };
 
+// [lot2:agencyPortfolioPriorities]
+PRICE_GATED_ADDONS["agencyPortfolioPriorities"] = {
+  definition: { name: "Agency Portfolio Priorities", category: "Reporting", description: "Priorisez les sites clients selon les audits SEO et les clics organiques réellement mesurés.", priceEur: 19, oneTime: false, quantity: false },
+  priceEnvVar: "STRIPE_PRICE_ID_AGENCY_PORTFOLIO_PRIORITIES",
+  testPriceEnvVars: ["STRIPE_TEST_PRICE_ID_ADDON_AGENCY_PORTFOLIO_PRIORITIES"],
+};
+
+// [lot2:localLandingOpportunities]
+PRICE_GATED_ADDONS["localLandingOpportunities"] = {
+  definition: { name: "Local Landing Opportunities", category: "Local SEO", description: "Repérez les recherches locales réelles qui justifient une page de service ou de zone.", priceEur: 15, oneTime: false, quantity: false },
+  priceEnvVar: "STRIPE_PRICE_ID_LOCAL_LANDING_OPPORTUNITIES",
+  testPriceEnvVars: ["STRIPE_TEST_PRICE_ID_ADDON_LOCAL_LANDING"],
+};
+
+// [lot2:localPresenceOptimizer]
+PRICE_GATED_ADDONS["localPresenceOptimizer"] = {
+  definition: { name: "Local Presence Optimizer", category: "Local SEO", description: "Priorisation des informations manquantes sur vos fiches GBP", priceEur: 9, oneTime: false, quantity: false },
+  priceEnvVar: "STRIPE_PRICE_ID_LOCAL_PRESENCE_OPTIMIZER",
+  testPriceEnvVars: ["STRIPE_TEST_PRICE_ID_ADDON_LOCAL_PRESENCE"],
+  // Test-Replit : _PRO_EXCLUSIVE (pas d'achat sur Standard).
+  plans: ["pro", "ultra", "agency"],
+};
+
+// [lot2:gbpPerformanceLeads]
+PRICE_GATED_ADDONS["gbpPerformanceLeads"] = {
+  definition: { name: "GBP Performance & Leads", category: "Local SEO", description: "Performances GBP réelles, objectifs configurables et alertes de baisse des actions locales.", priceEur: 15, oneTime: false, quantity: false },
+  priceEnvVar: "STRIPE_PRICE_ID_GBP_PERFORMANCE_LEADS",
+  testPriceEnvVars: ["STRIPE_TEST_PRICE_ID_ADDON_GBP_PERFORMANCE"],
+};
+
+// [portage:seoContentDecayRadar] cle distincte de aiContentStrategist (qui reste « AI Content Strategist », 34 EUR, coming_soon).
+PRICE_GATED_ADDONS["seoContentDecayRadar"] = {
+  definition: { name: "SEO Content Decay Radar", category: "SEO", description: "Repère les baisses de clics, de position et les CTR faibles par rapport aux pages GSC comparables.", priceEur: 12, oneTime: false, quantity: false },
+  priceEnvVar: "STRIPE_PRICE_ID_SEO_CONTENT_DECAY_RADAR",
+  testPriceEnvVars: ["STRIPE_TEST_PRICE_ID_ADDON_SEO_CONTENT_DECAY_RADAR"],
+};
+
 function isStripeTestModeActive(): boolean {
   if (process.env["STRIPE_TEST_MODE"] !== "true") return false;
   const key = process.env["STRIPE_TEST_KEY"] || process.env["STRIPE_TEST_SECRET_KEY"] || "";
@@ -895,7 +939,7 @@ export function applyPriceGatedAddons(
     if (test) ADDON_PRICE_IDS_TEST[key] = test;
     ADDON_DEFINITIONS[key] = gated.definition;
     FLAG_ADDONS.add(key);
-    for (const planId of ["standard", "pro", "ultra", "agency"]) {
+    for (const planId of gated.plans ?? ["standard", "pro", "ultra", "agency"]) {
       (PLAN_ALLOWED_ADDONS[planId] as Set<string>).add(key);
     }
     opened.push(key);
