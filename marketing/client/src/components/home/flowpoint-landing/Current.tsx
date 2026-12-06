@@ -218,12 +218,12 @@ export default function Home() {
               </span>
             </motion.div>
             
-            <motion.h1
+            <motion.h2
               variants={fadeInUp}
               className="text-4xl sm:text-5xl lg:text-6xl font-display font-bold text-slate-900 dark:text-slate-100 leading-tight mb-6"
             >
               Understand your online presence and decide what to improve next
-            </motion.h1>
+            </motion.h2>
             
             <motion.p
               variants={fadeInUp}

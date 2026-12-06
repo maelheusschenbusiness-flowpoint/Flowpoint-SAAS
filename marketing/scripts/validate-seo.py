@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import time
 from collections import Counter
@@ -170,6 +171,9 @@ class PageParser(HTMLParser):
         self.h1_parts: list[str] = []
         self.h1_values: list[str] = []
         self.in_h1 = False
+        self.h2_parts: list[str] = []
+        self.h2_values: list[str] = []
+        self.in_h2 = False
         self.html_lang = ""
         self.meta: dict[str, list[str]] = {}
         self.open_graph: dict[str, list[str]] = {}
@@ -190,6 +194,9 @@ class PageParser(HTMLParser):
         elif tag == "h1":
             self.h1_parts = []
             self.in_h1 = True
+        elif tag == "h2":
+            self.h2_parts = []
+            self.in_h2 = True
         elif tag == "meta":
             name = (values.get("name") or "").strip().lower()
             prop = (values.get("property") or "").strip().lower()
@@ -218,6 +225,9 @@ class PageParser(HTMLParser):
         elif tag == "h1":
             self.in_h1 = False
             self.h1_values.append("".join(self.h1_parts).strip())
+        elif tag == "h2":
+            self.in_h2 = False
+            self.h2_values.append("".join(self.h2_parts).strip())
         elif tag == "script" and self.current_jsonld is not None:
             self.jsonld.append("".join(self.current_jsonld))
             self.current_jsonld = None
@@ -227,6 +237,8 @@ class PageParser(HTMLParser):
             self.title_parts.append(data)
         if self.in_h1:
             self.h1_parts.append(data)
+        if self.in_h2:
+            self.h2_parts.append(data)
         if self.current_jsonld is not None:
             self.current_jsonld.append(data)
 
@@ -470,27 +482,152 @@ def main() -> int:
 
     sitemap_status, sitemap_body = fetch(base_url, "/sitemap.xml", args.timeout)
     sitemap_urls: set[str] = set()
+    sitemap_url_list: list[str] = []
     if sitemap_status != 200:
         errors.append(f"SITEMAP HTTP {sitemap_status}")
     else:
         try:
             xml = ElementTree.fromstring(sitemap_body)
-            sitemap_urls = {
+            sitemap_url_list = [
                 element.text or ""
                 for element in xml.iter()
                 if element.tag.rsplit("}", 1)[-1] == "loc"
-            }
+            ]
+            sitemap_urls = set(sitemap_url_list)
+            if len(sitemap_url_list) != len(sitemap_urls):
+                errors.append("URLS DUPLIQUÉES DANS LE SITEMAP")
             for path in article_paths:
                 expected = f"{CANONICAL_ORIGIN}{path}"
                 if expected not in sitemap_urls:
                     errors.append(f"ARTICLE ABSENT DU SITEMAP {path}")
+            for url in sitemap_urls:
+                parsed = urlsplit(url)
+                if (
+                    parsed.scheme != "https"
+                    or parsed.netloc.lower() != urlsplit(CANONICAL_ORIGIN).netloc.lower()
+                    or parsed.query
+                    or parsed.fragment
+                ):
+                    errors.append(f"URL NON CANONIQUE DANS LE SITEMAP: {url}")
             if any(
-                any(test_slug in url for test_slug in TEST_SLUGS)
+                any(test_slug in url.lower() for test_slug in TEST_SLUGS)
                 for url in sitemap_urls
             ):
                 errors.append("ROUTE DE TEST OU BROUILLON DANS LE SITEMAP")
         except ElementTree.ParseError as error:
             errors.append(f"SITEMAP XML INVALIDE: {error}")
+
+    sitemap_titles: list[str] = []
+    sitemap_descriptions: list[str] = []
+    for url in sorted(sitemap_urls):
+        parsed = urlsplit(url)
+        path = parsed.path or "/"
+        page = page_parsers.get(path)
+        if page is None:
+            _, page = parse_page(base_url, path, args.timeout, errors)
+            if page is not None:
+                page_parsers[path] = page
+                for href in page.hrefs:
+                    destination = internal_path(href, base_url)
+                    if destination:
+                        discovered_internal_paths.add(destination)
+        if page is None:
+            continue
+
+        expected_canonical = f"{CANONICAL_ORIGIN}{path}"
+        if page.title_count != 1 or not page.title:
+            errors.append(f"TITLE SITEMAP {path}: attendu 1, trouvé {page.title_count}")
+        else:
+            sitemap_titles.append(page.title)
+        meta_descriptions = page.meta.get("description", [])
+        if len(meta_descriptions) != 1 or not meta_descriptions[0].strip():
+            errors.append(f"META DESCRIPTION SITEMAP {path}: attendu 1")
+        else:
+            sitemap_descriptions.append(meta_descriptions[0].strip())
+        if len(page.h1_values) != 1 or not page.h1_values[0]:
+            errors.append(f"H1 SITEMAP {path}: attendu 1, trouvé {len(page.h1_values)}")
+        if not any(page.h2_values):
+            errors.append(f"H2 SITEMAP absent {path}")
+        if page.canonicals != [expected_canonical]:
+            errors.append(f"CANONICAL SITEMAP {path}: {page.canonicals}")
+        if sorted(page.hreflangs) != sorted([
+            ("en", expected_canonical),
+            ("x-default", expected_canonical),
+        ]):
+            errors.append(f"HREFLANG SITEMAP {path}: {page.hreflangs}")
+        if any("noindex" in value.lower() for value in page.meta.get("robots", [])):
+            errors.append(f"NOINDEX SITEMAP {path}")
+
+        for property_name, expected in (
+            ("og:title", page.title),
+            ("og:description", meta_descriptions[0] if meta_descriptions else ""),
+            ("og:url", expected_canonical),
+        ):
+            values = page.open_graph.get(property_name, [])
+            if values != [expected]:
+                errors.append(f"OPEN GRAPH SITEMAP {path}: {property_name} {values}")
+        for meta_name, expected in (
+            ("twitter:title", page.title),
+            ("twitter:description", meta_descriptions[0] if meta_descriptions else ""),
+        ):
+            values = page.meta.get(meta_name, [])
+            if values != [expected]:
+                errors.append(f"TWITTER SITEMAP {path}: {meta_name} absent, dupliqué ou désaligné")
+        try:
+            schema_types(page)
+        except (json.JSONDecodeError, TypeError) as error:
+            errors.append(f"JSON-LD invalide {path}: {error}")
+
+    duplicate_sitemap_titles = [
+        title for title, count in Counter(sitemap_titles).items() if count > 1
+    ]
+    if duplicate_sitemap_titles:
+        errors.append(
+            f"TITRES DE CANONICALS SITEMAP DUPLIQUÉS: {len(duplicate_sitemap_titles)} valeur(s)"
+        )
+    duplicate_sitemap_descriptions = [
+        description
+        for description, count in Counter(sitemap_descriptions).items()
+        if count > 1
+    ]
+    if duplicate_sitemap_descriptions:
+        errors.append(
+            f"META DESCRIPTIONS DE CANONICALS SITEMAP DUPLIQUÉES: "
+            f"{len(duplicate_sitemap_descriptions)} valeur(s)"
+        )
+
+    robots_status, robots_body = fetch(base_url, "/robots.txt", args.timeout)
+    if robots_status != 200:
+        errors.append(f"ROBOTS.TXT HTTP {robots_status}")
+    elif f"Sitemap: {CANONICAL_ORIGIN}/sitemap.xml" not in robots_body:
+        errors.append("ROBOTS.TXT NE DÉCLARE PAS LE SITEMAP CANONIQUE")
+
+    llms_status, llms_body = fetch(base_url, "/llms.txt", args.timeout)
+    if llms_status != 200:
+        errors.append(f"LLMS.TXT HTTP {llms_status}")
+    elif re.search(r"https?://[^)\s]*(?:onrender\.com|replit\.dev|repl\.co)", llms_body, re.I):
+        errors.append("URL DE STAGING OU REPLIT DANS LLMS.TXT")
+
+    not_found_status, not_found_body = fetch(
+        base_url, "/seo-validation-path-that-does-not-exist", args.timeout
+    )
+    not_found_page = PageParser()
+    if not_found_status != 404:
+        errors.append(f"SOFT 404: HTTP {not_found_status} pour une route inconnue")
+    else:
+        try:
+            not_found_page.feed(not_found_body)
+            not_found_page.close()
+        except Exception as error:  # pragma: no cover - parser failures are reported
+            errors.append(f"HTML 404 illisible: {error}")
+        if not any("noindex" in value.lower() for value in not_found_page.meta.get("robots", [])):
+            errors.append("PAGE 404 SANS NOINDEX")
+        if not_found_page.canonicals:
+            errors.append(f"CANONICAL PRÉSENT SUR LA PAGE 404: {not_found_page.canonicals}")
+        if not_found_page.title != "Page not found | FlowPoint":
+            errors.append(f"TITRE 404 NON ANGLAIS OU INATTENDU: {not_found_page.title}")
+        if not any(not_found_page.h1_values):
+            errors.append("H1 ABSENT SUR LA PAGE 404")
 
     for route in sorted(discovered_internal_paths):
         status, body = fetch(base_url, route, args.timeout)
@@ -505,8 +642,9 @@ def main() -> int:
 
     print(f"Base testée : {base_url}")
     print(f"Articles attendus : {len(article_paths)} (5 clusters)")
-    print(f"Pages principales HTTP 200 : {len(page_parsers)}/{len(page_paths)}")
+    print(f"Pages canoniques HTTP 200 : {len(sitemap_titles)}/{len(sitemap_urls)}")
     print(f"URL du sitemap : {len(sitemap_urls)}")
+    print(f"Pages canoniques du sitemap vérifiées : {len(sitemap_titles)}")
     print(f"Routes internes vérifiées : {len(discovered_internal_paths)}")
     if errors:
         print(f"ÉCHEC : {len(errors)} problème(s)")

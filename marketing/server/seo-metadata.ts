@@ -254,8 +254,8 @@ export const ROUTE_JSON_LD: Record<string, object> = {
 };
 
 export const NOT_FOUND_METADATA: RouteMetadata = {
-  title: "Page introuvable | FlowPoint",
-  description: "Cette page n'existe pas ou a été déplacée.",
+  title: "Page not found | FlowPoint",
+  description: "This page does not exist or may have moved.",
   noindex: true,
 };
 
