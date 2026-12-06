@@ -72708,6 +72708,9 @@ window.FP_PERMISSIONS_API = {
   async createRole(data) {
     return await apiFetch('/api/roles/create', { method:'POST', body: JSON.stringify(data) });
   },
+  async updateRole(id, data) {
+    return await apiFetch(`/api/roles/update/${encodeURIComponent(id)}`, { method:'PATCH', body: JSON.stringify(data) });
+  },
   async deleteRole(id) {
     return await apiFetch(`/api/roles/delete/${id}`, { method:'DELETE' });
   },
@@ -73535,9 +73538,11 @@ function renderPermissions() {
                   ${r.is_system?`<span style="font-size:9px;padding:1px 6px;border-radius:6px;background:var(--fp-track);color:var(--fp-text-faint)">Système</span>`:`<span style="font-size:9px;padding:1px 6px;border-radius:6px;background:rgba(37,99,235,0.12);color:var(--fp-accent)">Personnalisé</span>`}
                 </div>
                 <div style="font-size:11px;color:var(--fp-text-faint)">${escHtml(r.description||'')}</div>
+                <div class="fp-role-perm-summary" style="font-size:10px;color:var(--fp-text-muted);margin-top:3px">${escHtml(_fpRolePermSummary(r))}</div>
               </div>
               <div style="text-align:right;font-size:11px;color:var(--fp-text-muted)">${r.member_count||0} membre${r.member_count!==1?'s':''}</div>
               ${!r.is_system&&isUltra?`
+                <button class="fp-btn fp-btn-ghost fp-btn-sm" style="font-size:10px" onclick="window._showCreateRoleModal('${escHtml(r.id)}')">Modifier</button>
                 <button class="fp-btn fp-btn-ghost fp-btn-sm" style="font-size:10px" onclick="window._showAssignRoleModal('${escHtml(r.id)}','${escHtml(r.name)}')">Attribuer</button>
                 <button class="fp-btn fp-btn-ghost fp-btn-sm" style="font-size:10px;color:var(--fp-danger)" onclick="window.FP_PERMISSIONS_API?.deleteRole('${escHtml(r.id)}').then(()=>{showToast('success','Rôle supprimé');window.FP_PERMISSIONS_API.load();render(STATE.currentSection)})">✕</button>
               `:''}
@@ -73625,28 +73630,57 @@ function renderPermissions() {
       </div>
     `}
 
-    <div id="fp-role-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.75);z-index:1000;align-items:center;justify-content:center">
-      <div class="fp-card" style="width:420px;max-width:92vw;padding:24px">
-        <div style="font-size:16px;font-weight:700;margin-bottom:16px">+ Créer un rôle personnalisé</div>
-        <div style="display:flex;flex-direction:column;gap:10px">
-          <input id="role-name" class="fp-input" placeholder="Nom du rôle (ex: SEO Junior)"/>
-          <input id="role-desc" class="fp-input" placeholder="Description du rôle"/>
-          <input id="role-color" type="color" value="#6b7280" style="height:36px;border-radius:8px;border:1px solid var(--fp-border);background:transparent;cursor:pointer"/>
-        </div>
-        <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px">
-          <button class="fp-btn fp-btn-ghost" onclick="document.getElementById('fp-role-modal').style.display='none'">Annuler</button>
-          <button class="fp-btn fp-btn-primary" onclick="window._submitCreateRole()">Créer</button>
-        </div>
-      </div>
-    </div>
+    <div id="fp-role-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.75);z-index:1000;align-items:center;justify-content:center"></div>
   `;
 }
 
 // ── Permissions modal functions — must live at IIFE global scope (script tags
 // inside innerHTML are inert and never execute).
-window._showCreateRoleModal = function() {
+const _FP_PERM_RES_LABELS = { audits:'Audits', monitors:'Monitors', reports:'Rapports', keywords:'Mots-clés', competitors:'Concurrents', missions:'Missions', automation:'Automatisations', team:'Équipe', billing:'Facturation', integrations:'Intégrations', settings:'Paramètres', ai:'Assistant IA', exports:'Exports', api_keys:'Clés API' };
+const _FP_PERM_ACT_LABELS = { view:'Voir', create:'Créer', update:'Modifier', delete:'Supprimer', export:'Exporter', admin:'Admin' };
+const _FP_PERM_RES_DEFAULT = ['audits','monitors','reports','keywords','competitors','missions','automation','team','billing','integrations','settings','ai','exports','api_keys'];
+const _FP_PERM_ACT_DEFAULT = ['view','create','update','delete','export','admin'];
+function _fpRolePermSummary(r) {
+  const p = (r && r.permissions && typeof r.permissions === 'object' && !Array.isArray(r.permissions)) ? r.permissions : {};
+  const keys = Object.keys(p).filter(k => Array.isArray(p[k]) && p[k].length);
+  if (!keys.length) return 'Aucune permission définie';
+  const n = keys.reduce((t, k) => t + p[k].length, 0);
+  return keys.slice(0, 4).map(k => (_FP_PERM_RES_LABELS[k] || k) + ' : ' + p[k].map(a => (_FP_PERM_ACT_LABELS[a] || a).toLowerCase()).join(', ')).join(' · ')
+    + (keys.length > 4 ? ' · +' + (keys.length - 4) + ' ressource' + (keys.length - 4 > 1 ? 's' : '') : '') + '  (' + n + ' permission' + (n > 1 ? 's' : '') + ')';
+}
+window._showCreateRoleModal = function(roleId) {
   const el = document.getElementById('fp-role-modal');
-  if (el) el.style.display = 'flex';
+  if (!el) return;
+  const permData = (window.FP_DATA && window.FP_DATA.permissions) || {};
+  const resources = (permData.resources && permData.resources.length) ? permData.resources : _FP_PERM_RES_DEFAULT;
+  const actions = (permData.actions && permData.actions.length) ? permData.actions : _FP_PERM_ACT_DEFAULT;
+  const role = roleId ? (permData.roles || []).find(r => r.id === roleId && !(r.is_system ?? r.isSystem)) : null;
+  window._fpRoleEditId = role ? role.id : null;
+  const perms = (role && role.permissions && !Array.isArray(role.permissions)) ? role.permissions : {};
+  const color = (role && /^#[0-9a-fA-F]{6}$/.test(role.color || '')) ? role.color : '#6b7280';
+  el.innerHTML = `
+    <div class="fp-card" style="width:680px;max-width:94vw;max-height:92vh;overflow:auto;padding:24px">
+      <div style="font-size:16px;font-weight:700;margin-bottom:16px">${role ? fpT('Modifier le rôle') : fpT('+ Créer un rôle personnalisé')}</div>
+      <div style="display:flex;flex-direction:column;gap:10px">
+        <input id="role-name" class="fp-input" placeholder="Nom du rôle (ex: SEO Junior)" value="${escHtml(role ? role.name : '')}"/>
+        <input id="role-desc" class="fp-input" placeholder="Description du rôle" value="${escHtml(role ? (role.description || '') : '')}"/>
+        <label style="font-size:11px;color:var(--fp-text-muted)">${fpT('Couleur')}</label>
+        <input id="role-color" type="color" value="${color}" style="height:36px;border-radius:8px;border:1px solid var(--fp-border);background:transparent;cursor:pointer"/>
+        <div style="font-size:12px;font-weight:700;margin-top:6px">${fpT('Permissions par ressource')}</div>
+        <div style="overflow-x:auto;border:1px solid var(--fp-border);border-radius:8px">
+          <table class="fp-data-table" id="role-perm-matrix" style="margin:0">
+            <thead><tr><th>${fpT('Ressource')}</th>${actions.map(a => `<th style="text-align:center">${escHtml(_FP_PERM_ACT_LABELS[a] || a)}</th>`).join('')}</tr></thead>
+            <tbody>${resources.map(r => `<tr><td style="font-size:12px;font-weight:600">${escHtml(_FP_PERM_RES_LABELS[r] || r)}</td>${actions.map(a => `<td style="text-align:center"><input type="checkbox" data-res="${escHtml(r)}" data-act="${escHtml(a)}" aria-label="${escHtml((_FP_PERM_RES_LABELS[r] || r) + ' — ' + (_FP_PERM_ACT_LABELS[a] || a))}" ${Array.isArray(perms[r]) && perms[r].includes(a) ? 'checked' : ''}/></td>`).join('')}</tr>`).join('')}</tbody>
+          </table>
+        </div>
+        <div style="font-size:10px;color:var(--fp-text-faint);line-height:1.5">${fpT('Les permissions sont enregistrées avec le rôle et affichées dans la liste. Leur application automatique aux accès de chaque membre n’est pas encore active : le rôle attribué sert aujourd’hui de référence d’organisation.')}</div>
+      </div>
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px">
+        <button class="fp-btn fp-btn-ghost" onclick="document.getElementById('fp-role-modal').style.display='none'">Annuler</button>
+        <button class="fp-btn fp-btn-primary" id="role-submit" onclick="window._submitCreateRole()">${role ? fpT('Enregistrer') : fpT('Créer')}</button>
+      </div>
+    </div>`;
+  el.style.display = 'flex';
 };
 window._submitCreateRole = async function() {
   const nameEl  = document.getElementById('role-name');
@@ -73656,16 +73690,23 @@ window._submitCreateRole = async function() {
   const desc  = descEl  ? descEl.value.trim()  : '';
   const color = colorEl ? colorEl.value        : '#6b7280';
   if (!name) { showToast('error', fpT('Nom requis')); return; }
+  const permissions = {};
+  document.querySelectorAll('#role-perm-matrix input[type=checkbox][data-res]:checked').forEach(cb => {
+    (permissions[cb.dataset.res] = permissions[cb.dataset.res] || []).push(cb.dataset.act);
+  });
+  const editId = window._fpRoleEditId;
   try {
-    const r = await window.FP_PERMISSIONS_API.createRole({ name, description: desc, color });
+    const payload = { name, description: desc, color, permissions };
+    const r = editId ? await window.FP_PERMISSIONS_API.updateRole(editId, payload) : await window.FP_PERMISSIONS_API.createRole(payload);
     if (r && r.ok) {
       const el = document.getElementById('fp-role-modal');
       if (el) el.style.display = 'none';
-      showToast('success', fpT('Rôle créé !'));
+      window._fpRoleEditId = null;
+      showToast('success', fpT(editId ? 'Rôle modifié !' : 'Rôle créé !'));
       await window.FP_PERMISSIONS_API.load();
       render(STATE.currentSection);
     } else showToast('error', (r && r.error) || 'Erreur');
-  } catch(e) { showToast('error', String(e)); }
+  } catch(e) { showToast('error', (e && e.message) || String(e)); }
 };
 
 // ── Assign members to a custom role ─────────────────────────────────────────
