@@ -28,6 +28,8 @@ export default defineConfig({
       "src/routes/reports-ai-executive.test.ts",
       "src/services/executive-report-facts.test.ts",
       "src/tests/executive-report-ui.test.ts",
+      // F3 : boutons _fpMQ interpoles, traductions EN/ES completes, incoherences residuelles des panneaux.
+      "src/tests/f3-dashboard-final-fixes.test.ts",
       "src/tests/gbp-posting-ui-lifecycle.test.ts",
       "src/tests/stripe-webhook-addon-checkout-guard.test.ts",
       // Conversion B — fp_lid attribution
@@ -101,6 +103,8 @@ export default defineConfig({
       "src/services/market-report-i18n.test.ts",
       // Affichage « Inclus ✓ » du droit acquis keywordDomination (annonce serveur + deux copies de dashboard.js)
       "src/tests/addon-grandfathered-included-ui.test.ts",
+      // Coherence des surfaces commerciales des add-ons : dashboard Billing, pricing.html, devis / panier, /api/plans/catalog
+      "src/tests/addon-surfaces-coherence.test.ts",
       "src/tests/seo-data-panels.test.ts",
       // Lot 1 add-ons : garde prix LIVE (add-on invisible et non achetable sans variable de prix)
       "src/lib/addon-price-gate.test.ts",
@@ -165,6 +169,7 @@ export default defineConfig({
       "src/lib/addon-price-gate-lot2.test.ts",
       // [lot2:agencyPortfolioPriorities]
       "src/routes/agency-portfolio-priorities.test.ts",
+      "src/routes/agency-portfolio-priorities.db.test.ts",
       "src/services/agency-portfolio-priorities.test.ts",
       "src/lib/addon-agency-portfolio-priorities-gate.test.ts",
 
@@ -238,6 +243,9 @@ export default defineConfig({
       // Add-on entitlement: plan inclusion + org_addons gate logic
       "src/routes/addon-entitlement.test.ts",
       "src/routes/permissions-enterprise-gate.test.ts",
+      "src/routes/permissions-roles-validation.test.ts",
+      "src/services/role-permissions.test.ts",
+      "src/services/permissions-roles-db.test.ts",
       // P0 — quantity add-on entitlement expansion + idempotency + deactivation race guard
       "src/routes/addon-entitlement-quantity.test.ts",
       // P0-B — addon-stripe-sync independent subscription certification (21 cases + 5 invariants)
@@ -340,6 +348,8 @@ export default defineConfig({
       "src/services/agency-reporting.test.ts",
       "src/services/agency-report-scheduler.test.ts",
       "src/services/pdf-agency-report.test.ts",
+      // Advanced Webhooks : client sortant anti-SSRF / DNS rebinding / redirections.
+      "src/lib/safe-outbound-fetch.test.ts",
     ],
     environment: "node",
     globals:     false,

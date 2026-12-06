@@ -139,6 +139,7 @@
     .fp-alert { display: none; border-radius: 10px; padding: 13px 16px; font-size: 13px; line-height: 1.5; margin-bottom: 16px; }
     .fp-alert.show { display: block; }
     .fp-alert-error { background: rgba(239,68,68,.1); border: 1px solid rgba(239,68,68,.25); color: #fca5a5; }
+    .fp-alert-info { background: rgba(37,99,235,.08); border: 1px solid rgba(37,99,235,.22); color: var(--text-soft); }
 
     /* ── Spinner ── */
     @keyframes spin { to { transform: rotate(360deg); } }
@@ -211,6 +212,7 @@
 <div class="fp-wrap">
 
   <div id="fp-alert-error" class="fp-alert fp-alert-error" role="alert"></div>
+  <div id="fp-cart-notice" class="fp-alert fp-alert-info" role="status"></div>
 
   <!-- Empty state -->
   <div id="fp-empty" class="fp-empty" style="display:none">
@@ -289,6 +291,24 @@
     if (!a) return;
     a.classList.remove('show');
     a.style.display = 'none';
+  }
+  /* Messages du devis serveur : un code d'erreur du service de devis = une phrase claire
+     (la reponse HTTP ne porte que « Sélection non facturable. » + code). */
+  var QUOTE_ERROR_MESSAGES = {
+    ADDON_REMOVED: 'Cet add-on n\'est plus proposé. Retirez-le du panier.',
+    ADDON_COMING_SOON: 'Cet add-on sera bientôt disponible. Retirez-le du panier.',
+    UNKNOWN_OR_UNBILLABLE_ADDON: 'Cet add-on n\'est pas disponible à l\'achat pour le moment.',
+    INVALID_ADDON_QUANTITY: 'Quantité d\'add-on invalide. Indiquez un nombre entier supérieur à zéro.',
+    ADDON_NOT_ALLOWED_FOR_PLAN: 'Un add-on de votre panier n\'est pas disponible avec ce forfait.',
+    UNKNOWN_PLAN: 'Forfait inconnu. Choisissez un forfait dans la liste.',
+    MISSING_PRICE_ID: 'Ce forfait n\'est pas disponible à l\'achat pour le moment.'
+  };
+  function showNotice(msg) {
+    var n = el('fp-cart-notice');
+    if (!n) return;
+    n.textContent = msg;
+    n.classList.add('show');
+    n.style.display = 'block';
   }
   function saveCart() {
     if (!cart) return;
@@ -503,7 +523,7 @@
     });
     var data;
     try { data = await resp.json(); } catch (e) { throw new Error('Réponse serveur illisible (' + resp.status + ').'); }
-    if (!resp.ok || !data.quote) throw new Error(data.error || 'Devis indisponible (' + resp.status + ').');
+    if (!resp.ok || !data.quote) throw new Error((data.code && QUOTE_ERROR_MESSAGES[data.code]) || data.error || 'Devis indisponible (' + resp.status + ').');
     return data.quote;
   }
 
@@ -572,9 +592,16 @@
     if (cart) {
       if (cart.plan && planIds.indexOf(cart.plan) === -1) cart.plan = null;
       if (cart.addons && typeof cart.addons === 'object') {
+        var dropped = [];
+        var planIncl = (catalog.includedByPlan && cart.plan && catalog.includedByPlan[cart.plan]) || [];
         Object.keys(cart.addons).forEach(function (k) {
-          if (!addonMap[k]) delete cart.addons[k];
+          var d = addonMap[k];
+          /* Inconnu, retiré, bientôt disponible, ou interdit avec le forfait choisi : jamais envoyé au devis. */
+          var blocked = !d || d.comingSoon ||
+            (cart.plan && planIncl.indexOf(k) === -1 && (!d.purchasable || (d.allowedPlans || []).indexOf(cart.plan) === -1));
+          if (blocked) { if (d) dropped.push(d.name); delete cart.addons[k]; }
         });
+        if (dropped.length) showNotice('Retirés du panier (non disponibles avec ce forfait ou bientôt disponibles) : ' + dropped.join(', '));
       } else {
         cart.addons = {};
       }

@@ -2403,6 +2403,17 @@ export async function initDataTables(): Promise<void> {
     await run(client, `CREATE INDEX IF NOT EXISTS local_visibility_scores_org_idx ON local_visibility_scores(org_id, created_at DESC)`);
     await applyTenantRls("local_visibility_scores");
 
+    // Enterprise Permissions : couleur des roles personnalises. Hors du bloc
+    // migre (deja applique en production) ; la table peut ne pas exister encore
+    // sur une base neuve, ou le bloc v3 ajoute la colonne lui-meme.
+    await run(client, `
+      DO $$ BEGIN
+        IF to_regclass('public.roles') IS NOT NULL THEN
+          ALTER TABLE roles ADD COLUMN IF NOT EXISTS color TEXT;
+        END IF;
+      END $$
+    `);
+
     // ── Add-ons du lot 1 : tables additives et idempotentes ───────────────────
     // Hors du bloc `missing-production-tables-v3` : ce bloc est enregistre dans
     // schema_migrations et n'est jamais rejoue sur une base de production deja
@@ -2699,6 +2710,7 @@ export async function initDataTables(): Promise<void> {
           updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
       `);
+      await run(client, `ALTER TABLE roles ADD COLUMN IF NOT EXISTS color TEXT`);
       await run(client, `CREATE INDEX IF NOT EXISTS roles_org_idx ON roles(org_id)`);
       await applyTenantRls("roles");
 
