@@ -165,6 +165,7 @@ export default defineConfig({
       "src/lib/addon-price-gate-lot2.test.ts",
       // [lot2:agencyPortfolioPriorities]
       "src/routes/agency-portfolio-priorities.test.ts",
+      "src/routes/agency-portfolio-priorities.db.test.ts",
       "src/services/agency-portfolio-priorities.test.ts",
       "src/lib/addon-agency-portfolio-priorities-gate.test.ts",
 

@@ -13,8 +13,9 @@
   };
   const priorities = {
     urgent: ["🔴", "Urgent"],
-    focus: ["🟠", "À traiter"],
+    focus: ["🟠", "À surveiller"],
     stable: ["🟢", "Stable"],
+    insufficient: ["⚪", "Données insuffisantes"],
   };
   window.FP_ADDON_RENDERERS = window.FP_ADDON_RENDERERS || {};
   window.FP_ADDON_RENDERERS.agencyPortfolioPriorities = async function renderAgencyPortfolioPriorities(root) {
@@ -32,11 +33,12 @@
         const rows = Array.isArray(data.priorities) ? data.priorities : [];
         state.innerHTML = rows.length ? `<form data-app-settings aria-label="${esc(t("Pondérations de priorité"))}">
           <div class="fp-grid fp-grid-2" role="list">${rows.map(site => {
-            const badge = priorities[site.priority] || priorities.stable;
+            const badge = priorities[site.priority] || priorities.insufficient;
+            const measured = site.currentScore !== null && site.currentScore !== undefined;
             return `<article class="fp-card" role="listitem">
               <h3>${esc(site.domain)}</h3>
-              <p>${badge[0]} ${t(badge[1])} · ${esc(site.currentScore)}/100 ${site.scoreChange === null ? "" : `(${site.scoreChange > 0 ? "+" : ""}${esc(site.scoreChange)})`}</p>
-              <p>${esc(site.criticalIssues)} ${t("problèmes signalés")} · ${site.monthlyOrganicClicks === null ? "—" : esc(site.monthlyOrganicClicks)} ${t("clics GSC / 30 jours")}</p>
+              <p>${badge[0]} ${t(badge[1])}${measured ? ` · ${esc(site.currentScore)}/100 ${site.scoreChange === null || site.scoreChange === undefined ? "" : `(${site.scoreChange > 0 ? "+" : ""}${esc(site.scoreChange)})`}` : ""}</p>
+              <p>${measured ? `${esc(site.issueCount)} ${t("problèmes signalés")} · ` : ""}${site.monthlyOrganicClicks === null || site.monthlyOrganicClicks === undefined ? t("Clics GSC : non disponibles") : `${esc(site.monthlyOrganicClicks)} ${t("clics GSC / 30 jours")}`}</p>
               <ul>${(site.reasons || []).map(reason => `<li>${esc(reason)}</li>`).join("") || `<li>${t("Aucun signal de baisse détecté.")}</li>`}</ul>
               <label>${t("Pondération (1 à 5)")}
                 <select class="fp-input" name="${esc(site.domain)}" aria-label="${esc(t("Pondération pour"))} ${esc(site.domain)}">
