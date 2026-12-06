@@ -1,7 +1,7 @@
 /**
  * Test sur un vrai PostgreSQL (schema jetable) : la requete GSC (fenetres 30j / 30j precedents) et le merge des
  * reglages enregistres (seuils conserves quand seules les ponderations sont reecrites). Isolation par org_id.
- * Necessite PORTFOLIO_PRIORITIES_DATABASE_URL ; ignore sinon.
+ * Utilise PORTFOLIO_PRIORITIES_DATABASE_URL, a defaut DATABASE_URL (schema jetable) ; ignore sans base.
  */
 import express from "express";
 import request from "supertest";
@@ -13,7 +13,7 @@ vi.mock("../middlewares/planGate.js", () => ({ requireAddon: () => (_q: unknown,
 vi.mock("../middlewares/requireRole.js", () => ({ canWrite: (_q: unknown, _s: unknown, n: () => void) => n() }));
 import router from "./agency-portfolio-priorities.js";
 
-const URL = process.env["PORTFOLIO_PRIORITIES_DATABASE_URL"];
+const URL = process.env["PORTFOLIO_PRIORITIES_DATABASE_URL"] ?? process.env["DATABASE_URL"];
 const day = (offset: number) => new Date(Date.now() - offset * 86_400_000).toISOString().slice(0, 10);
 
 describe.skipIf(!URL)("agency-portfolio-priorities sur PostgreSQL réel", () => {
