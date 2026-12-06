@@ -19984,6 +19984,17 @@ function bindGlobalEvents() {
   };
   // ── FP_I18N_EN_EXTRA — auto-generated sweep of previously untranslated FR strings (task: 100% dashboard translation) ──
   var FP_I18N_EN_EXTRA = {
+    "Modifier le rôle": "Edit role",
+    "Couleur": "Color",
+    "Permissions par ressource": "Permissions by resource",
+    "Ressource": "Resource",
+    "Les permissions sont enregistrées avec le rôle et affichées dans la liste. Leur application automatique aux accès de chaque membre n’est pas encore active : le rôle attribué sert aujourd’hui de référence d’organisation.": "Permissions are saved with the role and shown in the list. Their automatic application to each member's access is not active yet: the assigned role currently serves as the organization reference.",
+    "Standard inclus": "Included in Standard",
+    "Enterprise Permissions": "Enterprise Permissions",
+    "Zapier / Make": "Zapier / Make",
+    "Intégration CRM": "CRM integration",
+    "SSO Enterprise": "Enterprise SSO",
+    "Clics GSC : non disponibles": "GSC clicks: not available",
     "Actualiser": "Refresh",
     "Actualiser les packs": "Refresh packs",
     "Au": "To",
@@ -22901,6 +22912,17 @@ function bindGlobalEvents() {
   var FP_I18N = {
     en: FP_I18N_EN,
     es: {
+    "Modifier le rôle": "Editar el rol",
+    "Couleur": "Color",
+    "Permissions par ressource": "Permisos por recurso",
+    "Ressource": "Recurso",
+    "Les permissions sont enregistrées avec le rôle et affichées dans la liste. Leur application automatique aux accès de chaque membre n’est pas encore active : le rôle attribué sert aujourd’hui de référence d’organisation.": "Los permisos se guardan con el rol y se muestran en la lista. Su aplicación automática a los accesos de cada miembro aún no está activa: el rol asignado sirve hoy de referencia de la organización.",
+    "Standard inclus": "Incluido en Standard",
+    "Enterprise Permissions": "Enterprise Permissions",
+    "Zapier / Make": "Zapier / Make",
+    "Intégration CRM": "Integración CRM",
+    "SSO Enterprise": "SSO Enterprise",
+    "Clics GSC : non disponibles": "Clics GSC: no disponibles",
     "Actualiser les packs": "Actualizar los packs",
     "Au": "Al",
     "Aucun monitor Better Stack appartenant à cette organisation.": "Ningún monitor de Better Stack pertenece a esta organización.",
