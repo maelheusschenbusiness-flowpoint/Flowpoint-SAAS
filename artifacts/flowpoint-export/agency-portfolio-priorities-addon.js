@@ -39,7 +39,7 @@
               <h3>${esc(site.domain)}</h3>
               <p>${badge[0]} ${t(badge[1])}${measured ? ` · ${esc(site.currentScore)}/100 ${site.scoreChange === null || site.scoreChange === undefined ? "" : `(${site.scoreChange > 0 ? "+" : ""}${esc(site.scoreChange)})`}` : ""}</p>
               <p>${measured ? `${esc(site.issueCount)} ${t("problèmes signalés")} · ` : ""}${site.monthlyOrganicClicks === null || site.monthlyOrganicClicks === undefined ? t("Clics GSC : non disponibles") : `${esc(site.monthlyOrganicClicks)} ${t("clics GSC / 30 jours")}`}</p>
-              <ul>${(site.reasons || []).map(reason => `<li>${esc(reason)}</li>`).join("") || `<li>${t("Aucun signal de baisse détecté.")}</li>`}</ul>
+              <ul>${(site.reasons || []).map(reason => `<li>${esc(reason)}</li>`).join("") || (site.priority === "insufficient" ? "" : `<li>${t("Aucun signal de baisse détecté.")}</li>`)}</ul>
               <label>${t("Pondération (1 à 5)")}
                 <select class="fp-input" name="${esc(site.domain)}" aria-label="${esc(t("Pondération pour"))} ${esc(site.domain)}">
                   ${[1,2,3,4,5].map(n => `<option value="${n}" ${Number(settings[site.domain] ?? site.priorityWeight) === n ? "selected" : ""}>${n}</option>`).join("")}

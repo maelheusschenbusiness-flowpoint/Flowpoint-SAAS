@@ -22912,6 +22912,7 @@ function bindGlobalEvents() {
   var FP_I18N = {
     en: FP_I18N_EN,
     es: {
+    "Données insuffisantes": "Datos insuficientes",
     "Modifier le rôle": "Editar el rol",
     "Couleur": "Color",
     "Permissions par ressource": "Permisos por recurso",
