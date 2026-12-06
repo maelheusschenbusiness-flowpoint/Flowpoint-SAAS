@@ -22,7 +22,7 @@ import forecastRouter from "./forecast.js";
 
 const app = express();
 app.use(express.json());
-app.use((req, _res, next) => { (req as unknown as { orgContext: unknown }).orgContext = { orgId: "org-1" }; next(); });
+app.use((req, _res, next) => { (req as unknown as { orgContext: unknown }).orgContext = { orgId: "org-1", role: "owner" }; next(); });
 app.use("/api", forecastRouter);
 
 const GSC_ONLY = {

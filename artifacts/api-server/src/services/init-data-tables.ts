@@ -347,6 +347,7 @@ export async function initDataTables(): Promise<void> {
     `).catch(() => { /* non-fatal */ });
     await run(client, `ALTER TABLE reports ADD COLUMN IF NOT EXISTS type TEXT NOT NULL DEFAULT 'PDF';`);
     await run(client, `ALTER TABLE reports ADD COLUMN IF NOT EXISTS template_key TEXT NOT NULL DEFAULT 'seo';`);
+    await run(client, `ALTER TABLE reports ADD COLUMN IF NOT EXISTS generation_metadata_json TEXT NOT NULL DEFAULT '{}';`);
     await run(client, `ALTER TABLE reports ADD COLUMN IF NOT EXISTS pages INTEGER NOT NULL DEFAULT 0;`);
     await run(client, `ALTER TABLE reports ADD COLUMN IF NOT EXISTS shared BOOLEAN NOT NULL DEFAULT false;`);
     await run(client, `ALTER TABLE reports ADD COLUMN IF NOT EXISTS pdf_ready BOOLEAN NOT NULL DEFAULT false;`);
@@ -370,6 +371,79 @@ export async function initDataTables(): Promise<void> {
     `);
     await run(client, `ALTER TABLE share_tokens ADD COLUMN IF NOT EXISTS org_id TEXT NOT NULL DEFAULT 'default';`);
     await run(client, `CREATE INDEX IF NOT EXISTS share_tokens_report_id_idx ON share_tokens(report_id);`);
+
+    // Agency Reporting Packs: org-scoped recurring deliveries and revocable,
+    // read-only customer portals. Portal bearer tokens are SHA-256 hashed.
+    await run(client, `
+      CREATE TABLE IF NOT EXISTS agency_report_schedules (
+        id TEXT PRIMARY KEY,
+        org_id TEXT NOT NULL,
+        client_name TEXT NOT NULL,
+        recipient_email TEXT NOT NULL,
+        audit_ids JSONB NOT NULL,
+        cron_expression TEXT NOT NULL,
+        timezone TEXT NOT NULL DEFAULT 'UTC',
+        enabled BOOLEAN NOT NULL DEFAULT true,
+        last_run_at TIMESTAMPTZ,
+        last_status TEXT,
+        last_error TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+    await run(client, `CREATE INDEX IF NOT EXISTS agency_report_schedules_org_idx ON agency_report_schedules(org_id, enabled)`);
+    await run(client, `
+      CREATE TABLE IF NOT EXISTS agency_report_schedule_runs (
+        id TEXT PRIMARY KEY,
+        schedule_id TEXT NOT NULL,
+        org_id TEXT NOT NULL,
+        slot TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'running',
+        report_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+        error TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE (schedule_id, slot)
+      )
+    `);
+    await run(client, `CREATE INDEX IF NOT EXISTS agency_report_schedule_runs_org_idx ON agency_report_schedule_runs(org_id, created_at DESC)`);
+    await run(client, `
+      CREATE TABLE IF NOT EXISTS agency_customer_portals (
+        id TEXT PRIMARY KEY,
+        org_id TEXT NOT NULL,
+        token_hash TEXT NOT NULL UNIQUE,
+        client_name TEXT NOT NULL,
+        report_ids JSONB NOT NULL,
+        expires_at TIMESTAMPTZ NOT NULL,
+        revoked_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        created_by TEXT
+      )
+    `);
+    await run(client, `CREATE INDEX IF NOT EXISTS agency_customer_portals_org_idx ON agency_customer_portals(org_id, created_at DESC)`);
+    for (const table of ["agency_report_schedules", "agency_report_schedule_runs", "agency_customer_portals"]) {
+      await run(client, `ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`);
+      await run(client, `ALTER TABLE ${table} FORCE ROW LEVEL SECURITY`);
+      await run(client, `
+        DO $$ BEGIN
+          IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename='${table}' AND policyname='${table}_tenant') THEN
+            CREATE POLICY ${table}_tenant ON ${table}
+              USING (org_id = current_setting('app.current_org_id', true))
+              WITH CHECK (org_id = current_setting('app.current_org_id', true));
+          END IF;
+        END $$
+      `);
+    }
+    // Public portal reads prove possession of the one-way token hash inside a
+    // transaction, then switch the same transaction to the portal's org scope.
+    await run(client, `
+      DO $$ BEGIN
+        IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename='agency_customer_portals' AND policyname='agency_portal_bearer_select') THEN
+          CREATE POLICY agency_portal_bearer_select ON agency_customer_portals FOR SELECT
+            USING (token_hash = current_setting('app.agency_portal_token_hash', true));
+        END IF;
+      END $$
+    `);
+
 
     // ── tracked_keywords ─────────────────────────────────────────────────────
     // BUGFIX: production's tracked_keywords table existed but was missing the
@@ -446,6 +520,26 @@ export async function initDataTables(): Promise<void> {
     `);
     await run(client, `ALTER TABLE google_oauth_states ADD COLUMN IF NOT EXISTS org_id TEXT NOT NULL DEFAULT 'default';`);
     await run(client, `CREATE INDEX IF NOT EXISTS google_oauth_states_expires_idx ON google_oauth_states(expires_at);`);
+
+    // ── google_tokens — shared Google OAuth tokens (GBP / GA4 / GSC) ──────────
+    // BUGFIX: table was never created by any migration (it only existed where it
+    // had been created by hand). On a fresh database the OAuth callback failed
+    // with Postgres 42P01 inside saveTokens(), so no Google product could connect.
+    // Schema mirrors the existing production table; IF NOT EXISTS keeps it a no-op there.
+    await run(client, `
+      CREATE TABLE IF NOT EXISTS google_tokens (
+        id            BIGSERIAL   PRIMARY KEY,
+        org_id        TEXT        NOT NULL,
+        account_id    TEXT        NOT NULL,
+        access_token  TEXT,
+        refresh_token TEXT,
+        expires_at    TIMESTAMPTZ,
+        created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+    `);
+    await run(client, `CREATE UNIQUE INDEX IF NOT EXISTS google_tokens_org_account_unique ON google_tokens(org_id, account_id);`);
+    await run(client, `CREATE INDEX IF NOT EXISTS idx_google_tokens_org ON google_tokens(org_id);`);
 
     // ── google_product_connections — per-product disconnect flags ─────────────
     // Stores explicit connect/disconnect state per Google product (gbp/ga4/gsc)
@@ -1803,6 +1897,42 @@ export async function initDataTables(): Promise<void> {
       END $$;
     `);
 
+    // ── sla_targets — cibles SLA par moniteur et par organisation ─────────────
+    await run(client, `
+      CREATE TABLE IF NOT EXISTS sla_targets (
+        org_id TEXT NOT NULL,
+        monitor_id TEXT NOT NULL,
+        target_pct NUMERIC(6,3) NOT NULL CHECK (target_pct >= 90 AND target_pct <= 99.999),
+        updated_by TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (org_id, monitor_id)
+      )
+    `);
+    await run(client, `ALTER TABLE sla_targets ENABLE ROW LEVEL SECURITY`);
+    await run(client, `ALTER TABLE sla_targets FORCE ROW LEVEL SECURITY`);
+    await run(client, `
+      DO $$ BEGIN
+        IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename='sla_targets' AND policyname='sla_targets_tenant_select') THEN
+          CREATE POLICY sla_targets_tenant_select ON sla_targets FOR SELECT
+            USING (org_id = current_setting('app.current_org_id', true));
+        END IF;
+        IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename='sla_targets' AND policyname='sla_targets_tenant_insert') THEN
+          CREATE POLICY sla_targets_tenant_insert ON sla_targets FOR INSERT
+            WITH CHECK (org_id = current_setting('app.current_org_id', true));
+        END IF;
+        IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename='sla_targets' AND policyname='sla_targets_tenant_update') THEN
+          CREATE POLICY sla_targets_tenant_update ON sla_targets FOR UPDATE
+            USING  (org_id = current_setting('app.current_org_id', true))
+            WITH CHECK (org_id = current_setting('app.current_org_id', true));
+        END IF;
+        IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename='sla_targets' AND policyname='sla_targets_tenant_delete') THEN
+          CREATE POLICY sla_targets_tenant_delete ON sla_targets FOR DELETE
+            USING (org_id = current_setting('app.current_org_id', true));
+        END IF;
+      END $$;
+    `);
+
     // ── traffic_losses — FORCE RLS + isolation policy ─────────────────────────
     // RLS was already enabled; add FORCE RLS so superuser connections (pooler)
     // are also subject to the policy, and add the org_id isolation policy.
@@ -2211,6 +2341,28 @@ export async function initDataTables(): Promise<void> {
     await run(client, `CREATE INDEX IF NOT EXISTS gsc_keyword_data_org_idx ON gsc_keyword_data(org_id)`);
     await applyTenantRls("gsc_keyword_data");
 
+    // ── gsc_page_data : absente de la production (meme cause que gsc_keyword_data : le
+    // bloc v3 y est deja enregistre comme applique). Ecrite par gsc-service.ts syncGSCData,
+    // lue par SEO Content Decay Radar, Agency Portfolio Priorities et les mots-cles/pages.
+    // Additif et idempotent ; schema identique a celui du bloc v3.
+    await run(client, `
+      CREATE TABLE IF NOT EXISTS gsc_page_data (
+        id          TEXT        PRIMARY KEY DEFAULT gen_random_uuid()::text,
+        org_id      TEXT        NOT NULL DEFAULT 'default',
+        page        TEXT        NOT NULL DEFAULT '',
+        date        TEXT        NOT NULL DEFAULT '',
+        impressions INTEGER     NOT NULL DEFAULT 0,
+        clicks      INTEGER     NOT NULL DEFAULT 0,
+        ctr         REAL        NOT NULL DEFAULT 0,
+        position    REAL        NOT NULL DEFAULT 0,
+        created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+    await run(client, `CREATE UNIQUE INDEX IF NOT EXISTS gsc_page_data_org_page_date_idx ON gsc_page_data(org_id, page, date)`);
+    await run(client, `CREATE INDEX IF NOT EXISTS gsc_page_data_org_idx ON gsc_page_data(org_id)`);
+    await applyTenantRls("gsc_page_data");
+
     // ── Local Domination Maps : local_opportunities et local_visibility_scores ──
     // Lues par GET /api/local-maps/opportunities et /visibility-scores
     // (SELECT * ... WHERE org_id=$1 ORDER BY score DESC / created_at DESC) et listees dans
@@ -2250,6 +2402,17 @@ export async function initDataTables(): Promise<void> {
     `);
     await run(client, `CREATE INDEX IF NOT EXISTS local_visibility_scores_org_idx ON local_visibility_scores(org_id, created_at DESC)`);
     await applyTenantRls("local_visibility_scores");
+
+    // Enterprise Permissions : couleur des roles personnalises. Hors du bloc
+    // migre (deja applique en production) ; la table peut ne pas exister encore
+    // sur une base neuve, ou le bloc v3 ajoute la colonne lui-meme.
+    await run(client, `
+      DO $$ BEGIN
+        IF to_regclass('public.roles') IS NOT NULL THEN
+          ALTER TABLE roles ADD COLUMN IF NOT EXISTS color TEXT;
+        END IF;
+      END $$
+    `);
 
     // ── Add-ons du lot 1 : tables additives et idempotentes ───────────────────
     // Hors du bloc `missing-production-tables-v3` : ce bloc est enregistre dans
@@ -2309,6 +2472,48 @@ export async function initDataTables(): Promise<void> {
       )
     `);
     await applyTenantRls("conversion_opportunity_settings");
+
+    // ── Add-ons du lot 2 : tables additives et idempotentes (hors bloc v3, comme le lot 1) ──
+    // [lot2:agencyPortfolioPriorities]
+    await run(client, `
+      CREATE TABLE IF NOT EXISTS agency_portfolio_priority_settings (
+        org_id TEXT PRIMARY KEY,
+        settings JSONB NOT NULL DEFAULT '{"priorityWeights":{}}'::jsonb,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+    await run(client, `CREATE INDEX IF NOT EXISTS agency_portfolio_priority_settings_updated_idx ON agency_portfolio_priority_settings(updated_at)`);
+    await applyTenantRls("agency_portfolio_priority_settings");
+
+    // [lot2:localLandingOpportunities]
+    await run(client, `
+      CREATE TABLE IF NOT EXISTS local_landing_opportunity_settings (
+        org_id TEXT PRIMARY KEY,
+        settings JSONB NOT NULL DEFAULT '{"services":[],"locations":[],"minimumImpressions":10,"maximumPosition":30}'::jsonb,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+    await applyTenantRls("local_landing_opportunity_settings");
+
+    // [lot2:localPresenceOptimizer]
+    await run(client, `
+      CREATE TABLE IF NOT EXISTS local_presence_settings (
+        org_id TEXT PRIMARY KEY,
+        settings JSONB NOT NULL DEFAULT '{}'::jsonb,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+    await applyTenantRls("local_presence_settings");
+
+    // [lot2:gbpPerformanceLeads]
+    await run(client, `
+      CREATE TABLE IF NOT EXISTS gbp_performance_settings (
+        org_id TEXT PRIMARY KEY,
+        settings JSONB NOT NULL DEFAULT '{"locationId":null,"periodDays":30,"goals":{},"alertDropPercent":20}'::jsonb,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+    await applyTenantRls("gbp_performance_settings");
 
     if (!await hasMigration("missing-production-tables-v3")) {
       // Supersede v1 and v2 (v2 had wrong schemas + FORCE RLS for raw-pool services)
@@ -2505,6 +2710,7 @@ export async function initDataTables(): Promise<void> {
           updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
       `);
+      await run(client, `ALTER TABLE roles ADD COLUMN IF NOT EXISTS color TEXT`);
       await run(client, `CREATE INDEX IF NOT EXISTS roles_org_idx ON roles(org_id)`);
       await applyTenantRls("roles");
 
@@ -3058,6 +3264,8 @@ export async function initDataTables(): Promise<void> {
       "gbp_posts","dataforseo_quota","roles","gsc_sites","reviews","crm_sync_logs",
       "automation_templates","local_heatmaps","login_audits","crm_integrations",
       "google_locations","org_auth_config","google_accounts","sso_providers","ga4_properties",
+      // Lot 2 : routes/gbp-performance.ts lit et ecrit gbp_performance_settings via pool.query() brut.
+      "gbp_performance_settings",
     ]) {
       await run(client, `ALTER TABLE "${_t}" ENABLE ROW LEVEL SECURITY`);
       await run(client, `ALTER TABLE "${_t}" NO FORCE ROW LEVEL SECURITY`);

@@ -3,9 +3,17 @@ import { safeErrMsg } from "../lib/safe-error.js";
 const errStatus = (err: unknown): number => (err && typeof err === "object" && typeof (err as { statusCode?: unknown }).statusCode === "number") ? (err as { statusCode: number }).statusCode : 500;
 const errMsg = (err: unknown): string => errStatus(err) === 500 ? safeErrMsg(err) : (err instanceof Error ? err.message : String(err));
 import { requireAdmin } from "../middlewares/requireAdmin.js";
+import { requireAddon } from "../middlewares/planGate.js";
+import { validateRolePermissions, validateRoleColor } from "../services/role-permissions.js";
 import { getRoles, createRole, updateRole, deleteRole, assignRole, getPermissionLogs, getAccessAudits, logAccess, getPermissionsStats, ALL_RESOURCES, ALL_ACTIONS } from "../services/permissions-service.js";
 
 const router = Router();
+// Droit inclus Pro/Ultra (PLAN_INCLUDED_ADDONS), non vendable : garde serveur independante de l'affichage.
+// Passent : plans inclus, orgs grandfathered, ligne org_addons active (droit explicite/legacy).
+// Standard/Free sans droit : 402 { code: "ADDON_REQUIRED", addonKey } (meme forme que requireAddon).
+// Ne gate QUE les roles personnalises ; liste des roles, attribution d'un role, journaux d'acces
+// et retrait de membre restent ouverts a tout admin (gestion de base presente dans tous les plans).
+const requireEnterprisePermissions = requireAddon("enterprisePermissions", "Enterprise Permissions");
 const org  = (req: import("express").Request) => req.orgId ?? "default";
 const plan = (req: import("express").Request) => ((req as unknown as { me?: { plan?: string } }).me?.plan ?? "Pro");
 
@@ -23,30 +31,36 @@ router.get("/permissions/roles", requireAdmin, async (req, res) => {
   } catch (err) { res.status(errStatus(err)).json({ error: errMsg(err) }); }
 });
 
-router.post("/roles/create", requireAdmin, async (req, res) => {
-  const { name, description, color, permissions, parentRoleId } = req.body as {
-    name?: string; description?: string; color?: string; permissions?: string[]; parentRoleId?: string;
+router.post("/roles/create", requireAdmin, requireEnterprisePermissions, async (req, res) => {
+  const { name, description, color, permissions, parentRoleId } = (req.body ?? {}) as {
+    name?: string; description?: string; color?: string; permissions?: string[] | Record<string, string[]>; parentRoleId?: string;
   };
-  if (!name) { res.status(400).json({ error: "name requis" }); return; }
+  if (typeof name !== "string" || !name.trim()) { res.status(400).json({ error: "name requis" }); return; }
   try {
-    const role = await createRole(org(req), plan(req), { name, description, color, permissions, parentRoleId });
+    // Validation stricte avant toute ecriture : ressource/action inconnue ou couleur invalide -> 400.
+    const cleanPerms = validateRolePermissions(permissions);
+    const cleanColor = validateRoleColor(color);
+    const role = await createRole(org(req), plan(req), { name: name.trim(), description, color: cleanColor, permissions: cleanPerms as Record<string, string[]>, parentRoleId });
     await logAccess(org(req), 'system', 'role.created', 'permissions', { roleId: role.id, name });
     res.status(201).json({ ok: true, role });
-  } catch (err) {
-    const msg = safeErrMsg(err);
-    res.status(msg.includes("requis") ? 403 : 500).json({ error: msg });
-  }
-});
-
-router.patch("/roles/update/:id", requireAdmin, async (req, res) => {
-  try {
-    await updateRole(org(req), req.params["id"] as string, req.body as Partial<{ name: string; description: string; color: string; permissions: string[] }>);
-    await logAccess(org(req), 'system', 'role.updated', 'permissions', { roleId: req.params["id"] as string });
-    res.json({ ok: true });
   } catch (err) { res.status(errStatus(err)).json({ error: errMsg(err) }); }
 });
 
-router.delete("/roles/delete/:id", requireAdmin, async (req, res) => {
+router.patch("/roles/update/:id", requireAdmin, requireEnterprisePermissions, async (req, res) => {
+  try {
+    const body = (req.body ?? {}) as Partial<{ name: string; description: string; color: string; permissions: string[] | Record<string, string[]> }>;
+    const patch: typeof body = {};
+    if (body.name !== undefined) patch.name = body.name;
+    if (body.description !== undefined) patch.description = body.description;
+    if (body.color !== undefined) { validateRoleColor(body.color); patch.color = body.color; }
+    if (body.permissions !== undefined) patch.permissions = validateRolePermissions(body.permissions) as Record<string, string[]>;
+    const role = await updateRole(org(req), req.params["id"] as string, patch);
+    await logAccess(org(req), 'system', 'role.updated', 'permissions', { roleId: req.params["id"] as string });
+    res.json({ ok: true, role });
+  } catch (err) { res.status(errStatus(err)).json({ error: errMsg(err) }); }
+});
+
+router.delete("/roles/delete/:id", requireAdmin, requireEnterprisePermissions, async (req, res) => {
   try {
     await deleteRole(org(req), req.params["id"] as string);
     await logAccess(org(req), 'system', 'role.deleted', 'permissions', { roleId: req.params["id"] as string });

@@ -9,6 +9,8 @@ vi.mock("../middlewares/planGate.js", () => ({
 vi.mock("../middlewares/requireRole.js", () => ({
   canWrite: (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
+const { gscStatus } = vi.hoisted(() => ({ gscStatus: vi.fn() }));
+vi.mock("../services/gsc-service.js", () => ({ getGSCStatus: gscStatus }));
 import router from "./organic-campaign-tracker.js";
 
 function appFor(orgId: string) {
@@ -55,6 +57,24 @@ describe("organic-campaign-tracker routes", () => {
     });
     expect(dbCalls).toHaveLength(2);
     expect(dbCalls.every(call => call.values[0] === "org-a" && call.sql.includes("org_id=$1"))).toBe(true);
+  });
+
+  it("signale Search Console non connecté quand aucune donnée GSC n'existe", async () => {
+    gscStatus.mockResolvedValue({ connected: false });
+    const app = express();
+    app.use((req, _res, next) => {
+      Object.assign(req, { orgId: "org-c", orgDb: async (sql: string) => ({
+        rows: sql.includes("gsc_keyword_data") ? [] : [{ id: "c1", keyword: "plombier", target_position: 5, minimum_clicks: 1 }],
+      }) });
+      next();
+    });
+    app.use(router);
+    const off = await request(app).get("/organic-campaign-tracker").expect(200);
+    expect(off.body).toMatchObject({ state: "gsc_not_connected", gscConnected: false });
+    expect(off.body.campaigns[0].status).toBe("no_data");
+    gscStatus.mockResolvedValue({ connected: true });
+    const on = await request(app).get("/organic-campaign-tracker").expect(200);
+    expect(on.body.state).toBe("no_data");
   });
 
   it("persists a validated campaign goal within the active organization", async () => {

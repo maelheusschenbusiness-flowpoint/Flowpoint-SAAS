@@ -1,5 +1,6 @@
 import { pool } from "@workspace/db";
 import { stableId } from "../lib/stable-id.js";
+import { getGA4ForecastHistory } from "./ga4-service.js";
 
 export interface ForecastData {
   siteUrl: string;
@@ -11,7 +12,7 @@ export interface ForecastData {
    */
   conversionsAvailable: boolean;
   revenueAvailable: boolean;
-  source: "gsc" | "stored" | "none";
+  source: "gsc" | "gsc+ga4" | "stored" | "none";
   reason?: string;
   summary: {
     expectedTrafficIn30d: number;
@@ -29,8 +30,29 @@ export interface ForecastData {
  * `source='gsc'` stockent 0 (colonnes NOT NULL DEFAULT 0, conservees pour ne pas migrer) qui ne signifie pas "mesure a zero".
  * La disponibilite est donc derivee de la source, pas de la valeur stockee.
  */
-const CONVERSION_MEASURED_SOURCES: readonly string[] = [];
-const REVENUE_MEASURED_SOURCES: readonly string[] = [];
+const CONVERSION_MEASURED_SOURCES: readonly string[] = ["gsc+ga4"];
+const REVENUE_MEASURED_SOURCES: readonly string[] = ["gsc+ga4"];
+
+/** Minimum of valid GA4 days (sessions/conversions/revenue all measured) to project conversions and revenue. */
+export const MINIMUM_GA4_DAYS = 14;
+
+/**
+ * Projects a GA4 daily metric (conversions or revenue) from its last 14 measured days with the same
+ * bounded trend as the traffic baseline. Returns null (never 0) when the history is too short or
+ * holds a non-measured value.
+ */
+export function projectGA4DailyMetric(values: number[], day: number, multiplier: number, precision = 0): number | null {
+  if (values.length < MINIMUM_GA4_DAYS || values.some(v => !Number.isFinite(v) || v < 0)) return null;
+  const average = (series: number[]) => series.length ? series.reduce((a, b) => a + b, 0) / series.length : 0;
+  const baseline = average(values.slice(-14));
+  const previous = values.slice(-28, -14);
+  const previousAverage = average(previous);
+  const trend = previous.length
+    ? Math.max(-0.05, Math.min(0.05, (baseline - previousAverage) / Math.max(previousAverage, 1) / 14))
+    : 0;
+  const scale = 10 ** precision;
+  return Math.max(0, Math.round(baseline * Math.pow(1 + trend, day) * multiplier * scale) / scale);
+}
 
 export interface ForecastPoint {
   date: string;
@@ -81,14 +103,29 @@ export function toIsoDay(value: unknown): string {
   return String(value ?? "").slice(0, 10);
 }
 
+/**
+ * Sans siteUrl explicite, la lecture porte sur le site Search Console actif de l'organisation (celui pour lequel
+ * /forecast/generate ecrit). L'ancien repli sur « default » ne correspondait a aucune ligne : le panneau restait
+ * vide meme apres une generation reussie.
+ */
+async function resolveForecastSite(orgId: string, siteUrl?: string): Promise<string> {
+  if (siteUrl) return siteUrl;
+  try {
+    const r = await pool.query(`SELECT site_url FROM gsc_sites WHERE org_id=$1 AND is_active=true LIMIT 1`, [orgId]);
+    const active = String(r.rows[0]?.site_url ?? "");
+    if (active) return active;
+  } catch { /* repli ci-dessous */ }
+  return "default";
+}
+
 export async function getForecastData({ orgId, siteUrl }: GetForecastParams): Promise<ForecastData> {
-  const url = siteUrl ?? "default";
+  const url = await resolveForecastSite(orgId, siteUrl);
   try {
     const client = await pool.connect();
     try {
       const res = await client.query(
         `SELECT * FROM seo_forecasts
-         WHERE org_id=$1 AND site_url=$2 AND source='gsc'
+         WHERE org_id=$1 AND site_url=$2 AND source IN ('gsc','gsc+ga4')
          AND forecast_date >= (NOW() AT TIME ZONE 'UTC')::date
          ORDER BY forecast_date ASC, scenario ASC LIMIT 270`,
         [orgId, url]
@@ -197,6 +234,22 @@ export async function generateForecasts(orgId: string, siteUrl: string): Promise
     const previousAverage = previous.length ? previous.reduce((sum, value) => sum + value, 0) / previous.length : baseline;
     const dailyTrend = Math.max(-0.05, Math.min(0.05, (baseline - previousAverage) / Math.max(previousAverage, 1) / 14));
     const confidence = Math.min(85, 45 + history.rows.length);
+    // Conversions / revenue are projected ONLY from measured GA4 days (>= 14 valid days); otherwise null.
+    const ga4Rows = await getGA4ForecastHistory(orgId, "35daysAgo", "yesterday").catch(() => null);
+    const ga4ByDay = new Map<string, { conversions: number; revenue: number }>();
+    for (const row of ga4Rows ?? []) {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(row.date)
+        && typeof row.conversions === "number" && Number.isFinite(row.conversions)
+        && typeof row.revenue === "number" && Number.isFinite(row.revenue)
+        && typeof row.sessions === "number" && Number.isFinite(row.sessions)) {
+        ga4ByDay.set(row.date, { conversions: row.conversions, revenue: row.revenue });
+      }
+    }
+    const ga4Days = [...ga4ByDay.keys()].sort();
+    const ga4Measured = ga4Days.length >= MINIMUM_GA4_DAYS;
+    const ga4Conversions = ga4Days.map(d => ga4ByDay.get(d)!.conversions);
+    const ga4Revenue = ga4Days.map(d => ga4ByDay.get(d)!.revenue);
+    const rowSource = ga4Measured ? "gsc+ga4" : "gsc";
     const forecasts: ForecastPoint[] = [];
     const multipliers = { pessimistic: 0.9, realistic: 1, optimistic: 1.1 } as const;
     for (let day = 1; day <= 90; day++) {
@@ -205,7 +258,9 @@ export async function generateForecasts(orgId: string, siteUrl: string): Promise
       for (const scenario of Object.keys(multipliers) as ForecastPoint["scenario"][]) {
         const traffic = Math.max(0, Math.round(baseline * Math.pow(1 + dailyTrend, day) * multipliers[scenario]));
         forecasts.push({ date: date.toISOString().slice(0, 10), predictedTraffic: traffic,
-          predictedConversions: null, predictedRevenue: null, confidence, scenario });
+          predictedConversions: ga4Measured ? projectGA4DailyMetric(ga4Conversions, day, multipliers[scenario]) : null,
+          predictedRevenue: ga4Measured ? projectGA4DailyMetric(ga4Revenue, day, multipliers[scenario], 2) : null,
+          confidence, scenario });
       }
     }
     // All-or-nothing: 270 rows written in one transaction. The id is a fixed-length hash of
@@ -218,11 +273,12 @@ export async function generateForecasts(orgId: string, siteUrl: string): Promise
       for (const f of forecasts) {
         await client.query(
           `INSERT INTO seo_forecasts (id, org_id, site_url, forecast_date, predicted_traffic, predicted_conversions, predicted_revenue, confidence, scenario, source, generated_at)
-             VALUES ($1,$2,$3,$4,$5,0,0,$6,$7,'gsc',NOW())
+             VALUES ($1,$2,$3,$4,$5,$8,$9,$6,$7,$10,NOW())
            ON CONFLICT (org_id, site_url, forecast_date, scenario) DO UPDATE SET
-             predicted_traffic=$5, predicted_conversions=0, predicted_revenue=0, confidence=$6, source='gsc', generated_at=NOW()`,
+             predicted_traffic=$5, predicted_conversions=$8, predicted_revenue=$9, confidence=$6, source=$10, generated_at=NOW()`,
           [forecastRowId(orgId, siteUrl, f.date, f.scenario),
-            orgId, siteUrl, f.date, f.predictedTraffic, f.confidence, f.scenario]
+            orgId, siteUrl, f.date, f.predictedTraffic, f.confidence, f.scenario,
+            f.predictedConversions ?? 0, f.predictedRevenue ?? 0, rowSource]
         );
       }
       await client.query("COMMIT");
@@ -232,6 +288,11 @@ export async function generateForecasts(orgId: string, siteUrl: string): Promise
       throw error;
     }
     const data = await getForecastData({ orgId, siteUrl });
-    return { ...data, available: true, source: "gsc", reason: "Trafic projeté à partir des clics Google Search Console. Conversion et revenu nécessitent GA4." };
+    return {
+      ...data, available: true, source: rowSource,
+      reason: ga4Measured
+        ? "Trafic projeté depuis les clics Google Search Console ; conversions et revenu projetés depuis les jours GA4 mesurés."
+        : "Trafic projeté à partir des clics Google Search Console. Conversion et revenu nécessitent GA4 (au moins 14 jours mesurés).",
+    };
   } finally { client.release(); }
 }

@@ -1,6 +1,7 @@
 import { env } from "./lib/env.js";
 import { logger } from "./lib/logger.js";
 import { getStripeKey } from "./services/stripe-factory.js";
+import { attestResolvedPool, isCertTestService } from "./services/db-startup-attestation.js";
 import app from "./app.js";
 import { pool, probeAppUserRole } from "@workspace/db";
 import { initMissionsTables } from "./services/init-missions.js";
@@ -10,6 +11,7 @@ import { initDataTables } from "./services/init-data-tables.js";
 import { initMarketIntelTables } from "./services/init-market-intel-tables.js";
 import { initRlsSetup } from "./services/init-rls-setup.js";
 import { runRlsMigrationIfNeeded } from "./services/init-rls-migration.js";
+import { ensureBsOwnershipSchema } from "./services/init-bs-ownership.js";
 import { initAiMigration } from "./services/init-ai-migration.js";
 import { initPhase1Users } from "./services/init-phase1-users.js";
 import { initAgentTables } from "./services/init-agent-tables.js";
@@ -61,6 +63,19 @@ async function main() {
     }
     if (serverKey && browserKey && serverKey === browserKey) {
       logger.warn("[Maps] GOOGLE_MAPS_API_KEY and GOOGLE_MAPS_PUBLIC_KEY are identical — the server key must be a separate, non-referer-restricted credential");
+    }
+  }
+
+  // ── 0 bis. La base visee est-elle bien la base de TEST de ce service ? ─────
+  // Garde ajoutee pour la certification sur Flowpoint-Test : avant toute migration
+  // ou ecriture, l'identite de la base resolue est attestee (empreinte du projet).
+  // N'agit que sur le service `flowpoint-test` ; sans effet sur la production.
+  if (isCertTestService()) {
+    const attestation = await attestResolvedPool(pool);
+    process.stdout.write(`${JSON.stringify(attestation)}\n`);
+    if (attestation.status !== "PASS") {
+      logger.fatal("[Base] FATAL : la base resolue n'est pas celle du service de test. Arret avant toute migration.");
+      process.exit(1);
     }
   }
 
@@ -289,6 +304,14 @@ async function main() {
         // token_hash (SHA256 of Stripe session ID) must never be accessible via PostgREST.
         await client.query(`ALTER TABLE checkout_post_tokens ENABLE ROW LEVEL SECURITY`);
         await client.query(`ALTER TABLE checkout_post_tokens FORCE ROW LEVEL SECURITY`);
+        // Appartenance des moniteurs Better Stack (isolation multi-locataire du compte partage).
+        // Best-effort : si la table manque, le service Better Stack refuse toute operation client.
+        try {
+          await ensureBsOwnershipSchema(client);
+          logger.info("[startup] bs_monitor_ownership ensured");
+        } catch (err: unknown) {
+          logger.error({ err }, "[startup] bs_monitor_ownership ABSENTE — Better Stack refusera toute operation client");
+        }
         logger.info("[startup] new-signup-schema ensured (pending_signups, checkout_post_tokens, postal_code, vat)");
       } finally { client.release(); }
     }).catch((err: unknown) => {
@@ -456,6 +479,9 @@ async function main() {
   const server = app.listen(PORT, () => {
     logger.info(`FlowPoint API listening on port ${PORT} (${env.NODE_ENV})`);
     startMonitorCron();
+    import("./services/agency-report-scheduler.js")
+      .then(({ startAgencyReportScheduler }) => startAgencyReportScheduler())
+      .catch(err => logger.warn({ err }, "[agency-report-scheduler] not started"));
 
     // GBP Posting : publication des posts programmes echus (appel Google reel, jamais simule).
     import("./services/gbp-posting-service.js")

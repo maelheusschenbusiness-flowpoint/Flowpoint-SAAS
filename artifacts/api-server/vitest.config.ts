@@ -13,6 +13,8 @@ export default defineConfig({
     // Run only files that are self-contained (pure functions / no live DB required)
     include: [
       "src/routes/billing-verify-plan-guard.test.ts",
+      // GBP : Business Information API, pagination, erreurs typees, mapping google_locations.
+      "src/services/google-service-gbp.test.ts",
       // AI GBP Posting : tables, publication reelle (jamais simulee), isolation, generation.
       "src/services/gbp-posting-tables-db.test.ts",
       "src/routes/gbp-posts.test.ts",
@@ -23,6 +25,12 @@ export default defineConfig({
       "src/services/gbp-posting-generation.test.ts",
       "src/services/gbp-posting-publish.test.ts",
       "src/services/gbp-publish-honesty.test.ts",
+      "src/routes/reports-ai-executive.test.ts",
+      "src/services/executive-report-facts.test.ts",
+      "src/tests/executive-report-ui.test.ts",
+      // F3 : boutons _fpMQ interpoles, traductions EN/ES completes, incoherences residuelles des panneaux.
+      "src/tests/f3-dashboard-final-fixes.test.ts",
+      "src/tests/gbp-posting-ui-lifecycle.test.ts",
       "src/tests/stripe-webhook-addon-checkout-guard.test.ts",
       // Conversion B — fp_lid attribution
       "src/tests/conversion-b-fp-lid.test.ts",
@@ -85,8 +93,19 @@ export default defineConfig({
       "src/routes/addon-ai-workspace-launch-removed.test.ts",
       // Droits acquis : keywordDomination Ultra conserve pour les organisations anterieures a la matrice
       "src/lib/addon-grandfathering.test.ts",
+      // Groupe C SEO : Keyword Domination, Advanced SEO Lab, Backlink Intelligence (parametres obligatoires, quota rembourse, 503 sans donnee)
+      "src/services/keyword-domination.test.ts",
+      "src/routes/advanced-seo-lab.test.ts",
+      "src/routes/seo-required-params.test.ts",
+      "src/services/dataforseo-backlinks.test.ts",
+      "src/services/backlink-intel.test.ts",
+      "src/services/keyword-engine-sync.test.ts",
+      "src/services/market-report-i18n.test.ts",
       // Affichage « Inclus ✓ » du droit acquis keywordDomination (annonce serveur + deux copies de dashboard.js)
       "src/tests/addon-grandfathered-included-ui.test.ts",
+      // Coherence des surfaces commerciales des add-ons : dashboard Billing, pricing.html, devis / panier, /api/plans/catalog
+      "src/tests/addon-surfaces-coherence.test.ts",
+      "src/tests/seo-data-panels.test.ts",
       // Lot 1 add-ons : garde prix LIVE (add-on invisible et non achetable sans variable de prix)
       "src/lib/addon-price-gate.test.ts",
       // Separation stricte des prix Stripe TEST / LIVE : chaque add-on facture et chaque plan
@@ -95,6 +114,10 @@ export default defineConfig({
       "src/lib/addon-market-intelligence-test-price.test.ts",
       // gsc_keyword_data creee hors du bloc v3 (absente de la production)
       "src/services/gsc-keyword-data-schema-db.test.ts",
+      // gsc_page_data creee hors du bloc v3 (absente de la production)
+      "src/services/gsc-page-data-schema-db.test.ts",
+      // gsc_page_data creee hors du bloc v3 (absente de la production) + synchro 56 jours
+      "src/services/gsc-page-data-schema.test.ts",
       // Local Domination Maps : local_opportunities / local_visibility_scores (absentes)
       "src/services/local-maps-tables-db.test.ts",
       // Behavioral AI / AI CRO / Revenue Leak : tables, ingestion par jeton de site, analyses
@@ -142,6 +165,36 @@ export default defineConfig({
       "src/routes/conversion-opportunity-engine.test.ts",
       "src/services/conversion-opportunity-engine.test.ts",
       "src/lib/addon-conversion-opportunity-engine-gate.test.ts",
+      // Lot 2 add-ons : garde prix
+      "src/lib/addon-price-gate-lot2.test.ts",
+      // [lot2:agencyPortfolioPriorities]
+      "src/routes/agency-portfolio-priorities.test.ts",
+      "src/routes/agency-portfolio-priorities.db.test.ts",
+      "src/services/agency-portfolio-priorities.test.ts",
+      "src/lib/addon-agency-portfolio-priorities-gate.test.ts",
+
+      // [lot2:localLandingOpportunities]
+      "src/routes/local-landing-opportunities.test.ts",
+      "src/services/local-landing-opportunities.test.ts",
+      "src/lib/addon-local-landing-opportunities-gate.test.ts",
+
+      // [lot2:localPresenceOptimizer]
+      "src/routes/local-presence-optimizer.test.ts",
+      "src/services/local-presence-optimizer.test.ts",
+      "src/lib/addon-local-presence-optimizer-gate.test.ts",
+
+      // [lot2:gbpPerformanceLeads]
+      "src/routes/gbp-performance.test.ts",
+      "src/routes/gbp-performance-postgres.test.ts",
+      "src/services/gbp-performance-addon.test.ts",
+      "src/services/gbp-performance-api.test.ts",
+      "src/lib/addon-gbp-performance-leads-gate.test.ts",
+
+      // [portage:seoContentDecayRadar]
+      "src/routes/seo-content-decay-radar.test.ts",
+      "src/services/content-decay.test.ts",
+      "src/services/content-decay-strategy.test.ts",
+      "src/lib/addon-seo-content-decay-radar-gate.test.ts",
       "src/services/billing-quote.test.ts",
       "src/services/billing-schedule.test.ts",
       "src/routes/white-label.test.ts",
@@ -152,8 +205,11 @@ export default defineConfig({
       "src/routes/addon-activate-quantity.test.ts",
       "src/routes/gsc-site-ownership.test.ts",
       "src/services/gsc-sync-ownership.test.ts",
+      "src/services/gsc-search-analytics-pagination.test.ts",
       // AI Forecasting — stored forecast summary (growth sign, stale rows; PR #496)
-      "src/services/forecasting-service.test.ts",
+      "src/services/forecasting-service.test.ts", "src/routes/forecast.test.ts", "src/tests/forecast-addon-panel.test.ts",
+      // Lot V1 : panneaux IA & analytics (droits add-on, site actif, etats honnetes)
+      "src/tests/ai-analytics-panels-v1.test.ts",
       "src/services/ga4-property-discovery.test.ts",
       "src/routes/chat-notifications.test.ts",
       "src/routes/team-chat-reliability.test.ts",
@@ -186,6 +242,10 @@ export default defineConfig({
       "src/routes/me-entitlement.test.ts",
       // Add-on entitlement: plan inclusion + org_addons gate logic
       "src/routes/addon-entitlement.test.ts",
+      "src/routes/permissions-enterprise-gate.test.ts",
+      "src/routes/permissions-roles-validation.test.ts",
+      "src/services/role-permissions.test.ts",
+      "src/services/permissions-roles-db.test.ts",
       // P0 — quantity add-on entitlement expansion + idempotency + deactivation race guard
       "src/routes/addon-entitlement-quantity.test.ts",
       // P0-B — addon-stripe-sync independent subscription certification (21 cases + 5 invariants)
@@ -247,9 +307,15 @@ export default defineConfig({
       // Checkout abandonné — gardes contre les mutations prématurées
       "src/tests/checkout-abandon-guards.test.ts",
       "src/tests/public-pages-fpsource.test.ts",
+      "src/lib/env-database-url.test.ts",
+      "src/services/db-startup-attestation.test.ts",
+      "src/services/cert-db-bootstrap.test.ts",
       "src/services/stripe-factory-securite.test.ts",
       "src/lib/addon-masquage-temporaire.test.ts",
       "src/routes/integrations-connections-guard.test.ts",
+      // Lot V3 : webhooks avances (garde + SSRF), roles systeme, honnetete des panneaux (deux dashboard.js).
+      "src/routes/v3-webhooks-guard.test.ts",
+      "src/services/permissions-roles-system.test.ts",
       // automation_integrations.provider NOT NULL sans defaut : INSERT explicite + DEFAULT additif
       "src/services/integrations-provider-db.test.ts",
       "src/tests/auth-login-verify-stripe-mode.test.ts",
@@ -260,6 +326,30 @@ export default defineConfig({
       "src/tests/stripe-webhook-delivery.test.ts",
       // Prevision : requete d historique GSC (colonne date TEXT) et jour ISO.
       "src/services/forecasting-generate-sql.test.ts",
+      // Groupe D : CRM Hub, Global Monitoring, SLA Monitoring.
+      "src/tests/crm-hub-ui.test.ts",
+      // Lot V4 : garde d'acces des panneaux d'add-ons, cache d'ecriture, etats honnetes (deux copies de dashboard.js).
+      "src/tests/v4-addon-panels-ui.test.ts",
+      "src/services/sla-compliance.test.ts",
+      "src/services/global-monitoring.test.ts",
+      "src/services/global-monitoring-postgres.test.ts",
+      "src/services/betterstack-service-tenancy.test.ts",
+      "src/services/betterstack-tenancy-db.test.ts",
+      "src/services/betterstack-creation-guards-db.test.ts",
+      "src/services/sla-targets-db.test.ts",
+      "src/routes/betterstack-sla-route.test.ts",
+      "src/routes/sla-addon-gate.test.ts",
+      "src/routes/monitors-create-uptime-honest.test.ts",
+      "src/tests/monitoring-agency-frontend-honesty.test.ts",
+      // Groupe D : Agency Reporting Packs.
+      "src/routes/agency-packs.test.ts",
+      "src/routes/agency-portal.test.ts",
+      "src/routes/agency-packs-postgres.test.ts",
+      "src/services/agency-reporting.test.ts",
+      "src/services/agency-report-scheduler.test.ts",
+      "src/services/pdf-agency-report.test.ts",
+      // Advanced Webhooks : client sortant anti-SSRF / DNS rebinding / redirections.
+      "src/lib/safe-outbound-fetch.test.ts",
     ],
     environment: "node",
     globals:     false,
