@@ -1,4 +1,5 @@
 import { webhookUrlError } from "../lib/webhook-url.js";
+import { safeOutboundFetch, SafeFetchError, publicOutboundError } from "../lib/safe-outbound-fetch.js";
 import { pool, withOrgDb } from "@workspace/db";
 import { logger } from "../lib/logger.js";
 import crypto from "crypto";
@@ -199,12 +200,19 @@ async function _deliverWebhook(
   const customHeaders = parseJson<Record<string, string>>(intg["headers"] as string, {});
   Object.assign(headers, customHeaders);
 
-  const response = await fetch(endpointUrl, {
-    method: "POST",
-    headers,
-    body,
-    signal: AbortSignal.timeout(timeoutMs),
-  });
+  let response;
+  try {
+    response = await safeOutboundFetch(endpointUrl, {
+      method: "POST",
+      headers,
+      body,
+      timeoutMs: Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.min(timeoutMs, 30000) : 10000,
+      allowHttp: !["custom", "webhook"].includes(platform.trim().toLowerCase()),
+    });
+  } catch (err) {
+    if (err instanceof SafeFetchError) logger.warn({ platform, event, code: err.code, detail: err.detail }, "[integrations] webhook blocked/failed");
+    return { ok: false, error: publicOutboundError(err) };
+  }
 
   logger.info({ platform, event, status: response.status, url: endpointUrl }, "[integrations] webhook delivered");
   return { ok: response.ok, statusCode: response.status, error: response.ok ? undefined : `HTTP ${response.status}` };
@@ -332,16 +340,19 @@ export async function testIntegration(
           .digest("hex")}`;
       }
 
-      const response = await fetch(endpointUrl, {
+      const response = await safeOutboundFetch(endpointUrl, {
         method: "POST",
         headers,
         body,
-        signal: AbortSignal.timeout(10000),
+        timeoutMs: 10000,
+        allowHttp: !["custom", "webhook"].includes(platform.trim().toLowerCase()),
       });
       ok = response.ok;
       httpStatus = response.status;
     } catch (err) {
-      deliveryError = err instanceof Error ? err.message : "Request failed";
+      if (err instanceof SafeFetchError) logger.warn({ id, code: err.code, detail: err.detail }, "[integrations] test webhook blocked/failed");
+      deliveryError = err instanceof SafeFetchError ? err.message
+        : (err instanceof Error && /^(No endpoint URL configured|URL |Adresse|Port|HTTPS|Protocole|Identifiants)/.test(err.message) ? err.message : "Request failed");
     }
 
     const durationMs = Date.now() - t0;

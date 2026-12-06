@@ -337,6 +337,8 @@ export default defineConfig({
       "src/services/agency-reporting.test.ts",
       "src/services/agency-report-scheduler.test.ts",
       "src/services/pdf-agency-report.test.ts",
+      // Advanced Webhooks : client sortant anti-SSRF / DNS rebinding / redirections.
+      "src/lib/safe-outbound-fetch.test.ts",
     ],
     environment: "node",
     globals:     false,

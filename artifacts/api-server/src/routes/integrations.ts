@@ -1,4 +1,5 @@
 import { webhookUrlError } from "../lib/webhook-url.js";
+import { safeOutboundFetch, publicOutboundError } from "../lib/safe-outbound-fetch.js";
 import { Router, type Request } from "express";
 import { safeErrMsg } from "../lib/safe-error.js";
 import crypto from "crypto";
@@ -313,19 +314,15 @@ router.post("/integrations/webhooks/test", requireAddon("advancedWebhooks", "Adv
   const urlErr = webhookUrlError(url, { httpsOnly: true });
   if (urlErr) { res.status(400).json({ error: urlErr }); return; }
   try {
-    const ac = new AbortController();
-    const to = setTimeout(() => ac.abort(), 8_000);
-    const r = await fetch(url, {
+    const r = await safeOutboundFetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json", "User-Agent": "FlowPoint-Webhook-Test/1.0" },
       body: JSON.stringify({ event: "ping", ts: Date.now(), source: "flowpoint-test" }),
-      signal: ac.signal,
-      redirect: "error",
+      timeoutMs: 8_000,
     });
-    clearTimeout(to);
     res.json({ ok: r.ok, url, statusCode: r.status, durationMs: 0, note: r.ok ? "Ping OK" : "Endpoint a renvoyé une erreur" });
   } catch (err) {
-    res.json({ ok: false, url, error: safeErrMsg(err), note: "Test indisponible — enregistrez le webhook" });
+    res.json({ ok: false, url, error: publicOutboundError(err), note: "Test indisponible — enregistrez le webhook" });
   }
 });
 
