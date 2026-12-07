@@ -54,6 +54,10 @@ interface RefEntry {
   validatedPlansIncluded?: string[];
   grandfatheredIncluded?: string[];
   deviationReason?: string;
+  showAsCard: boolean;
+  section: string | null;
+  inclusionOnly?: boolean;
+  cardGroup?: string;
 }
 
 interface UiExpectation {
@@ -64,7 +68,15 @@ interface UiExpectation {
   >;
   noBillingCard: Record<string, string>;
   notCardsBecauseNotInBranch: string[];
+  expectedCardsBySection: Record<"priceGateOpen" | "priceGateClosed", Record<string, number>>;
+  commercialSections: Array<{ id: string; name: string; cards: string[] }>;
+  usagePacksCard: { id: string; name: string; section: string; items: string[] };
+  inclusionOnly: Record<string, string>;
+  retiredNoCard: Record<string, string>;
 }
+
+/** Carte regroupée « Additional Usage Packs » : pas une clé d'add-on (les quatre packs sont des clés, sans carte propre). */
+const USAGE_CARD = "additionalUsagePacks";
 
 const reference = JSON.parse(
   readFileSync(fileURLToPath(new URL("./addon-catalog.reference.json", import.meta.url)), "utf8"),
@@ -232,10 +244,10 @@ describe("catalogue d'add-ons : listes du front (Billing / pricing)", () => {
       const names = [...block.matchAll(/\{\s*key:\s*'[^']+'[^}]*?\bname:\s*'([^']+)'/g)].map((m) =>
         (m[1] as string).trim().toLowerCase(),
       );
-      expect(keys.length, `${name} : cartes trouvees`).toBeGreaterThan(20);
+      expect(keys.length, `${name} : cartes trouvees`).toBe(reference.ui.expectedCards.priceGateOpen);
       expect(new Set(keys).size, `${name} : cle en double`).toBe(keys.length);
       expect(new Set(names).size, `${name} : libelle en double`).toBe(names.length);
-      const unknown = keys.filter((k) => !refByKey.has(k) || !refByKey.get(k)?.inBranch);
+      const unknown = keys.filter((k) => k !== USAGE_CARD && (!refByKey.has(k) || !refByKey.get(k)?.inBranch));
       expect(unknown, `${name} : cles du front absentes de la reference`).toEqual([]);
       const hidden = keys.filter((k) => ["removed", "retired"].includes(refByKey.get(k)?.status ?? ""));
       expect(hidden, `${name} : add-ons retires affiches comme cartes vendables`).toEqual([]);
@@ -272,7 +284,9 @@ function cardsOf(text: string): Array<{ key: string; gated: boolean }> {
 type CardState = "included" | "soon" | "enable" | "planUnavailable";
 
 /** Etat d'une carte pour un plan, derive UNIQUEMENT de la reference (jamais d'une liste locale). */
-function cardState(e: RefEntry, plan: string): CardState {
+function cardState(e: RefEntry | undefined, plan: string): CardState {
+  // Carte regroupée : les quatre packs de quotas sont achetables sur tous les forfaits.
+  if (!e) return "enable";
   if (e.status === "coming_soon") return "soon";
   if (e.plansIncluded.includes(plan)) return "included";
   if (e.plansAllowed.includes(plan)) return "enable";
@@ -309,7 +323,9 @@ describe("catalogue d'add-ons : cartes Billing reellement affichees", () => {
     for (const e of buyable) {
       if (cardKeys.has(e.key)) continue;
       expect(e.key in exempt, `${e.key} est achetable mais n'a AUCUNE carte Billing (ni exception documentee)`).toBe(true);
-      expect(e.type, `${e.key} : exception reservee aux packs de credits IA`).toBe("ai-credits");
+      // Exceptions : packs de credits IA (interface d'achat separee) et packs de quotas (interface « Additional Usage Packs »).
+      expect(["ai-credits", "capacity"], `${e.key} : exception reservee aux credits IA et aux packs de quotas`).toContain(e.type);
+      if (e.type === "capacity") expect(e.cardGroup, `${e.key} : pack regroupe`).toBe(USAGE_CARD);
       expect(pricingHtml, `${e.key} doit etre achetable depuis pricing.html`).toContain(`'${e.key}'`);
     }
     for (const [k, why] of Object.entries(exempt)) {
@@ -320,6 +336,16 @@ describe("catalogue d'add-ons : cartes Billing reellement affichees", () => {
     const notPorted = reference.addons.filter((e) => !e.inBranch).map((e) => e.key).sort();
     expect([...reference.ui.notCardsBecauseNotInBranch].sort()).toEqual(notPorted);
     for (const k of notPorted) expect(cardKeys.has(k), `${k} non porte : pas de carte`).toBe(false);
+    // Fonctionnalites exclusivement incluses : jamais une carte (cle, garde serveur et droits intacts).
+    for (const k of Object.keys(reference.ui.inclusionOnly)) {
+      expect(cardKeys.has(k), `${k} (inclusion seule) ne doit pas etre une carte`).toBe(false);
+      expect(refByKey.get(k)?.showAsCard, `${k} showAsCard`).toBe(false);
+      expect(refByKey.get(k)?.inclusionOnly, `${k} inclusionOnly`).toBe(true);
+    }
+    for (const k of Object.keys(reference.ui.retiredNoCard)) {
+      expect(cardKeys.has(k), `${k} (remplacee) ne doit pas etre une carte`).toBe(false);
+      expect(refByKey.get(k)?.status, `${k} statut`).toBe("retired");
+    }
     // Les cles retirees n'ont pas de carte.
     for (const e of inBranch.filter((x) => x.status === "removed" || x.status === "retired")) {
       expect(cardKeys.has(e.key), `${e.key} (${e.status}) ne doit pas avoir de carte`).toBe(false);
@@ -334,7 +360,7 @@ describe("catalogue d'add-ons : cartes Billing reellement affichees", () => {
     ] as const) {
       for (const plan of PLANS) {
         const counts = { included: 0, soon: 0, enable: 0, planUnavailable: 0 };
-        for (const c of cards) counts[cardState(refByKey.get(c.key) as RefEntry, plan)]++;
+        for (const c of cards) counts[cardState(refByKey.get(c.key), plan)]++;
         expect(counts, `${gateMode} / ${plan}`).toEqual(reference.ui.expectedByPlan[gateMode][plan]);
         expect(counts.included + counts.soon + counts.enable + counts.planUnavailable).toBe(cards.length);
       }
@@ -395,10 +421,16 @@ describe("catalogue d'add-ons : matrice officielle des inclusions et droits acqu
     }
   });
 
-  it("retention90d : incluse Pro, heritee par Ultra, achetable Standard", () => {
+  it("retention90d : achat Standard seulement, incluse Pro et Ultra (aucun achat inutile)", () => {
     const r = refByKey.get("retention90d") as RefEntry;
     expect(r.plansIncluded).toEqual(["pro", "ultra"]);
-    expect(r.plansAllowed).toEqual(["standard", "pro", "ultra"]);
+    expect(r.plansAllowed).toEqual(["standard"]);
+  });
+
+  it("retention365d : achat Standard et Pro, incluse Ultra", () => {
+    const r = refByKey.get("retention365d") as RefEntry;
+    expect(r.plansIncluded).toEqual(["ultra"]);
+    expect(r.plansAllowed).toEqual(["standard", "pro"]);
   });
 });
 

@@ -10215,78 +10215,59 @@ function renderBilling() {
   if (sub === 'addons') {
     // includedFrom: 'pro' = included in Pro & Ultra | 'ultra' = Ultra only | null = always paid
     const allAddons = [
+      // Catalogue commercial cible : 8 sections / 32 cartes principales (ordre = ordre d'affichage).
+      // Les 5 fonctionnalités exclusivement incluses (advancedSeoLab, backlinkIntelligence, whiteLabel,
+      // enterprisePermissions, advancedWebhooks) et les 4 anciennes clés remplacées n'ont plus de carte ;
+      // les 4 packs de quotas sont regroupés dans la carte « Additional Usage Packs » (usagePackDefs).
       // ── Monitoring ──
       { key:'monitorsPack10', cat:'Monitoring', name:'+10 Monitors', icon:'📡', color:'#f59e0b', active: !!(me.addons?.monitorsPack10),  tag:'Starter',         roi:'10 sites couverts',    desc:'Étendez votre surveillance uptime avec 10 monitors supplémentaires. Cumulable sans limite.', features:['10 monitors simultanés','Vérification toutes les minutes','Alertes email instantanées','Historique uptime complet','Cumulable avec les autres packs'] },
       { key:'monitorsPack50', cat:'Monitoring', name:'+50 Monitors', icon:'📡', color:'#f59e0b', active: !!(me.addons?.monitorsPack50),  tag:'Best value',      roi:'50 sites couverts',    desc:'Pack monitoring massif pour agences. Alertes avancées, SLA, et rapport disponibilité.', features:['50 monitors simultanés','Alertes SMS — bientôt disponible','Tableau de bord SLA automatique','Rapport PDF disponibilité mensuel','Escalade automatique par équipe'] },
       { key:'globalMonitoring', cat:'Monitoring', name:'Global Monitoring', icon:'🌍', color:'#f59e0b', active:!!(me.addons?.globalMonitoring), tag:'Ultra',      roi:'Monitoring 15 régions',    desc:'Surveillez depuis 15 régions mondiales. Latence, CDN, et géo-disponibilité.', features:['15 régions de monitoring (EU, US, APAC…)','Latence par région en temps réel','Détection CDN et cache edge','Alertes géo-localisées','Rapport géo-disponibilité PDF'] },
       { key:'slaMonitoring', cat:'Monitoring', name:'SLA Monitoring Avancé', icon:'🛡️', color:'#f59e0b', active:!!(me.addons?.slaMonitoring), tag:'Pro',             roi:'Rapports SLA mesurés',    desc:'Rapports SLA automatiques, incidents, et analytics disponibilité avancés.', features:['SLA tracking automatique par client','Rapport incidents horodaté','Score disponibilité mensuel','Alertes seuils SLA personnalisables','Export PDF pour vos clients'] },
       // ── SEO ──
-      { key:'advancedSeoLab', openFn:'fpOpenAdvancedSeoLab', cat:'SEO',        name:'Advanced SEO Lab', icon:'🔬', color:'#2563EB', active:!!(me.addons?.advancedSeoLab), tag:'Pro inclus',      roi:'Missions SEO issues de vos mots-clés GSC',    desc:'Génère des missions SEO à partir de vos mots-clés Google Search Console récents, avec difficulté et volume mesurés par DataForSEO.', features:['Mots-clés issus de Google Search Console','Difficulté et volume mesurés par DataForSEO','Plan d\'actions par mot-clé','Création de missions en un clic','Aucune mission sans données réelles'] },
-      { key:'keywordDomination', openFn:'fpOpenKeywordDomination', cat:'SEO',        name:'Keyword Domination Engine', icon:'🚀', color:'#2563EB', active:!!(me.addons?.keywordDomination), tag:'Pro / Ultra',           roi:'Jusqu\'à 10 000 mots-clés suivis', desc:'Suivez jusqu\'à 10 000 mots-clés et priorisez ceux en distance de frappe ou en perte de position.', features:['Jusqu\'à 10 000 mots-clés suivis','Priorisation des mots-clés en positions 4 à 20','Détection des pertes de position','Score de priorité (aide au tri, pas une prévision)','Création de missions en un clic'] },
-      { key:'backlinkIntelligence', openFn:'fpOpenBacklinkIntelligence', cat:'SEO',        name:'Backlink Intelligence', icon:'🔗', color:'#2563EB', active:!!(me.addons?.backlinkIntelligence), tag:'Pro inclus',      roi:'Synthèse du profil de liens',    desc:'Synthèse du profil de liens d\'un domaine (backlinks, domaines référents, rang) fournie par DataForSEO.', features:['Nombre de backlinks et de domaines référents','Rang du domaine','Liens dofollow','Données fournies par DataForSEO','Indisponible sans fournisseur configuré, jamais estimé'] },
-      { key:'aiContentStrategist', cat:'SEO',        name:'AI Content Strategist', icon:'✍️', color:'#2563EB', active:!!(me.addons?.aiContentStrategist), tag:'IA',              roi:'Plans de contenu assistés par IA',    desc:'Stratégie de contenu IA. Briefs automatiques, SERP gap, et calendrier éditorial.', features:['Briefs SEO générés automatiquement par IA','Calendrier éditorial IA sur 3 mois','SERP gap par article ciblé','Score de pertinence avant publication','Intégration WordPress / Webflow'] },
-      // [lot1:organicCampaignTracker]
-      { key:'organicCampaignTracker', gated:true, openFn:'fpOpenOrganicCampaignTracker', cat:'SEO', name:'Organic Campaign Tracker', icon:'🎯', color:'#2563EB', active:!!(me.addons?.organicCampaignTracker), tag:'GSC', roi:'Suivi des objectifs de campagnes organiques', desc:'Suivez les objectifs de clics et de position à partir des données GSC mesurées.', features:['Objectifs configurables par mot-clé','Clics et position moyenne sur 28 jours','Statuts fondés sur les données GSC','Aucune performance estimée'] },
-
-      // [lot1:technicalSeoFixVerification]
-      { key:'technicalSeoFixVerification', gated:true, openFn:'fpOpenTechnicalSEOFixVerification', cat:'SEO', name:'Technical SEO Fix Verification', icon:'🛠️', color:'#2563EB', active:!!(me.addons?.technicalSeoFixVerification), tag:'Audits', roi:'Vérification mesurée après correction', desc:'Comparez le nombre total de problèmes entre deux audits terminés de la même URL.', features:['Comparaison de deux audits distincts','Nombre de problèmes avant et après','Historique des vérifications sauvegardé','Limite affichée : les audits ne détaillent pas les règles'] },
-
-      // [lot1:seoChangeImpact]
+      { key:'keywordDomination', openFn:'fpOpenKeywordDomination', cat:'SEO', name:'Keyword Domination Engine', icon:'🚀', color:'#2563EB', active:!!(me.addons?.keywordDomination), tag:'Pro / Ultra',           roi:'Jusqu\'à 10 000 mots-clés suivis', desc:'Suivez jusqu\'à 10 000 mots-clés et priorisez ceux en distance de frappe ou en perte de position.', features:['Jusqu\'à 10 000 mots-clés suivis','Priorisation des mots-clés en positions 4 à 20','Détection des pertes de position','Score de priorité (aide au tri, pas une prévision)','Création de missions en un clic'] },
+      { key:'aiContentStrategist', cat:'SEO', name:'AI Content Strategist', icon:'✍️', color:'#2563EB', active:!!(me.addons?.aiContentStrategist), tag:'IA',              roi:'Plans de contenu assistés par IA',    desc:'Stratégie de contenu IA. Briefs automatiques, SERP gap, et calendrier éditorial.', features:['Briefs SEO générés automatiquement par IA','Calendrier éditorial IA sur 3 mois','SERP gap par article ciblé','Score de pertinence avant publication','Intégration WordPress / Webflow'] },
+      { key:'seoContentDecayRadar', gated:true, openFn:'fpOpenSeoContentDecayRadar', cat:'SEO', name:'SEO Content Decay Radar', icon:'📉', color:'#2563EB', active:!!(me.addons?.seoContentDecayRadar), tag:'GSC', roi:'Détection des baisses de performance', desc:'Repère les baisses de clics, de positions et les CTR faibles par rapport aux pages GSC comparables.', features:['Comparaison de périodes GSC','Détection des pertes de clics et de positions','Détection des CTR faibles par position moyenne','Priorisation selon les données observées','Recommandations IA à la demande par page (quota IA), jamais de chiffres inventés'] },
       { key:'seoChangeImpact', gated:true, openFn:'fpOpenSEOChangeImpact', cat:'SEO', name:'SEO Change Impact', icon:'↕️', color:'#2563EB', active:!!(me.addons?.seoChangeImpact), tag:'Audits', roi:'Impact mesuré entre deux audits', desc:'Comparez les variations réellement mesurées entre audits SEO terminés.', features:['Évolution du score SEO','Évolution des problèmes critiques','Évolution du score de vitesse','Paramètres de période et de seuil enregistrés'] },
-
+      { key:'technicalSeoFixVerification', gated:true, openFn:'fpOpenTechnicalSEOFixVerification', cat:'SEO', name:'Technical SEO Fix Verification', icon:'🛠️', color:'#2563EB', active:!!(me.addons?.technicalSeoFixVerification), tag:'Audits', roi:'Vérification mesurée après correction', desc:'Comparez le nombre total de problèmes entre deux audits terminés de la même URL.', features:['Comparaison de deux audits distincts','Nombre de problèmes avant et après','Historique des vérifications sauvegardé','Limite affichée : les audits ne détaillent pas les règles'] },
+      { key:'organicCampaignTracker', gated:true, openFn:'fpOpenOrganicCampaignTracker', cat:'SEO', name:'Organic Campaign Tracker', icon:'🎯', color:'#2563EB', active:!!(me.addons?.organicCampaignTracker), tag:'GSC', roi:'Suivi des objectifs de campagnes organiques', desc:'Suivez les objectifs de clics et de position à partir des données GSC mesurées.', features:['Objectifs configurables par mot-clé','Clics et position moyenne sur 28 jours','Statuts fondés sur les données GSC','Aucune performance estimée'] },
       // ── Local SEO ──
-      { key:'gbpSlots10', cat:'Local SEO',  name:'+10 Emplacements GBP', icon:'📍', color:'#22c55e', active:!!(me.addons?.gbpSlots10), tag:'Local',           roi:'10 fiches GBP optimisées',    desc:'Gérez 10 fiches Google Business Profile supplémentaires avec automatisation IA.', features:['10 fiches GBP gérées depuis FlowPoint','Publication de posts GBP automatisée','Synchronisation horaires et infos NAP','Alertes avis non répondus','Score complétude fiche en temps réel'] },
-      { key:'aiGbpPosting', openFn:'fpOpenAiGbpPosting', cat:'Local SEO',  name:'AI GBP Posting', icon:'🤖', color:'#22c55e', active:!!(me.addons?.aiGbpPosting), tag:'IA Auto',         roi:'Brouillons de posts assistés par IA',    desc:'Brouillons de posts Google Business Profile assistés par IA, avec calendrier de programmation. La publication sur Google exige une fiche connectée et l’accès API Google Business Profile (non ouvert à la vente pour le moment).', features:['Brouillons de posts rédigés avec l’IA','Calendrier de programmation','Publication sur Google uniquement si l’API est accessible : sinon échec explicite, jamais marqué publié','Posts non programmés conservés en brouillon'] },
-      { key:'reviewIntelligence', cat:'Local SEO',  name:'Review Intelligence', icon:'⭐', color:'#22c55e', active:!!(me.addons?.reviewIntelligence), tag:'Sentiment IA',    roi:'Analyse et réponses aux avis',    desc:'IA de sentiment sur vos avis Google. Réponses automatiques et alertes critiques.', features:['Analyse sentiment de chaque avis','Réponses IA personnalisées en 1 clic','Alertes avis négatifs en temps réel','Rapport tendance note mensuel','Score réputation par établissement'] },
-      { key:'localDominationMaps', cat:'Local SEO',  name:'Local Domination Maps', icon:'🗺️', color:'#22c55e', active:!!(me.addons?.localDominationMaps), tag:'Heatmap',         roi:'Visibilité Maps 360°',    desc:'Heatmaps de visibilité locale. Analysez votre présence dans le Local Pack par zone.', features:['Heatmap de visibilité Maps par zone','Analyse du Local Pack position par position','Comparaison vs concurrents sur la carte','Alertes perte de position Maps','Rapport visibilité locale hebdomadaire'] },
-      // [lot2:localLandingOpportunities]
-      { key:'localLandingOpportunities', gated:true, openFn:'fpOpenLocalLandingOpportunities', cat:'Local SEO', name:'Local Landing Opportunities', icon:'🗺️', color:'#22c55e', active:!!(me.addons?.localLandingOpportunities), tag:'Local SEO', roi:'Recherches locales propices à une page', desc:'Repérez les recherches locales réelles qui justifient une page de service ou de zone.', features:['Opportunités fondées sur les recherches disponibles','Pages de service ou de zone à examiner','Priorisation par opportunité locale'] },
-
-      // [lot2:localPresenceOptimizer]
-      { key:'localPresenceOptimizer', gated:true, openFn:'fpOpenLocalPresenceOptimizer', cat:'Local SEO', name:'Local Presence Optimizer', icon:'📍', color:'#22c55e', active:!!(me.addons?.localPresenceOptimizer), tag:'GBP', roi:'Informations de fiches à compléter', desc:'Priorisez les informations manquantes ou incomplètes sur vos fiches Google Business Profile.', features:['État de complétude des fiches','Priorités fondées sur les données disponibles','Recommandations par établissement'] },
-
-      // [lot2:gbpPerformanceLeads]
+      { key:'localDominationMaps', cat:'Local SEO', name:'Local Domination Maps', icon:'🗺️', color:'#22c55e', active:!!(me.addons?.localDominationMaps), tag:'Heatmap',         roi:'Visibilité Maps 360°',    desc:'Heatmaps de visibilité locale. Analysez votre présence dans le Local Pack par zone.', features:['Heatmap de visibilité Maps par zone','Analyse du Local Pack position par position','Comparaison vs concurrents sur la carte','Alertes perte de position Maps','Rapport visibilité locale hebdomadaire'] },
       { key:'gbpPerformanceLeads', gated:true, openFn:'fpOpenGbpPerformanceLeads', cat:'Local SEO', name:'GBP Performance & Leads', icon:'📊', color:'#22c55e', active:!!(me.addons?.gbpPerformanceLeads), tag:'GBP', roi:'Performances et objectifs locaux mesurés', desc:'Suivez les performances réelles de vos fiches Google Business Profile, définissez des objectifs et repérez les baisses d’actions locales.', features:['Statistiques GBP réellement disponibles','Objectifs configurables','Alertes de baisse des actions locales'] },
-
+      { key:'localLandingOpportunities', gated:true, openFn:'fpOpenLocalLandingOpportunities', cat:'Local SEO', name:'Local Landing Opportunities', icon:'🗺️', color:'#22c55e', active:!!(me.addons?.localLandingOpportunities), tag:'Local SEO', roi:'Recherches locales propices à une page', desc:'Repérez les recherches locales réelles qui justifient une page de service ou de zone.', features:['Opportunités fondées sur les recherches disponibles','Pages de service ou de zone à examiner','Priorisation par opportunité locale'] },
+      { key:'localPresenceOptimizer', gated:true, openFn:'fpOpenLocalPresenceOptimizer', cat:'Local SEO', name:'Local Presence Optimizer', icon:'📍', color:'#22c55e', active:!!(me.addons?.localPresenceOptimizer), tag:'GBP', roi:'Informations de fiches à compléter', desc:'Priorisez les informations manquantes ou incomplètes sur vos fiches Google Business Profile.', features:['État de complétude des fiches','Priorités fondées sur les données disponibles','Recommandations par établissement'] },
+      { key:'aiGbpPosting', openFn:'fpOpenAiGbpPosting', cat:'Local SEO', name:'AI GBP Posting', icon:'🤖', color:'#22c55e', active:!!(me.addons?.aiGbpPosting), tag:'IA Auto',         roi:'Brouillons de posts assistés par IA',    desc:'Brouillons de posts Google Business Profile assistés par IA, avec calendrier de programmation. La publication sur Google exige une fiche connectée et l’accès API Google Business Profile (non ouvert à la vente pour le moment).', features:['Brouillons de posts rédigés avec l’IA','Calendrier de programmation','Publication sur Google uniquement si l’API est accessible : sinon échec explicite, jamais marqué publié','Posts non programmés conservés en brouillon'] },
       // ── Conversion ──
       { key:'aiCro', openFn:'fpOpenAiCro', cat:'Conversion', name:'AI CRO Strategist', icon:'📈', color:'#f97316', active:!!(me.addons?.aiCro), tag:'IA',              roi:'Recommandations fondées sur vos événements',    desc:'Recommandations CRO issues des événements réellement collectés (snippet Behavioral requis) et de l’analyse de la page, avec suivi de statut et expériences A/B.', features:['Signaux de friction mesurés sur vos visiteurs','Analyse de la page (titres, formulaires, appels à l’action)','Statut de chaque recommandation (à traiter, en cours, appliquée)','Expériences A/B avec lecture statistique','Aucun gain financier estimé sans conversion reliée'] },
+      { key:'conversionOpportunityEngine', gated:true, openFn:'fpOpenConversionOpportunityEngine', cat:'Conversion', name:'Conversion Opportunity Engine', icon:'📈', color:'#f97316', active:!!(me.addons?.conversionOpportunityEngine), tag:'GA4', roi:'Pages avec faible conversion observée', desc:'Priorisez les pages à optimiser à partir des sessions et conversions GA4 réellement mesurées.', features:['Sessions et conversions GA4 mesurées','Seuils de sessions configurables','Taux de conversion maximal configurable','Aucune estimation de revenus non mesurés'] },
       { key:'behavioralAI', openFn:'fpOpenBehavioralAI', cat:'Conversion', name:'Behavioral AI', icon:'🧠', color:'#f97316', active:!!(me.addons?.behavioralAI), tag:'Ultra',           roi:'Analyse du comportement réel des visiteurs', desc:'Collecte par snippet (après consentement du visiteur) : pages vues, clics, rage clicks, scroll, formulaires. Parcours, friction et segments appareils sont calculés sur les événements reçus.', features:['Snippet de collecte à installer sur votre site','Collecte uniquement après consentement du visiteur','Parcours, abandons de formulaire et friction observés','Segments par appareil','Recommandations IA fondées sur les événements (si l’IA est configurée)'] },
       { key:'revenueLeak', openFn:'fpOpenRevenueLeak', cat:'Conversion', name:'Revenue Leak AI', icon:'💸', color:'#f97316', active:!!(me.addons?.revenueLeak), tag:'ROI',             roi:'Repère les frictions de conversion observées',    desc:'Repère les pages où des abandons et frictions sont observés dans vos événements. Le revenu GA4 est affiché s’il est connecté ; aucune perte en euros n’est estimée sans donnée reliée.', features:['Opportunités classées par événements observés','Confiance indiquée pour chaque signal','Revenu GA4 affiché séparément quand disponible','Marquage « résolu » par opportunité','Aucune perte financière inventée'] },
-      { key:'abTestingAI', cat:'Conversion', name:'AB Testing IA', icon:'🔀', color:'#f97316', active:!!(me.addons?.abTestingAI), tag:'Expérimentation', roi:'Tests de variantes orientés conversion',    desc:'Tests A/B automatisés par IA. Hypothèses générées, variantes créées, et gagnant sélectionné automatiquement.', features:['Hypothèses A/B générées par IA','Création automatique des variantes','Sélection du gagnant statistiquement validée','Calcul de significativité en temps réel','Rapport impact par test'] },
-      // [lot1:conversionOpportunityEngine]
-      { key:'conversionOpportunityEngine', gated:true, openFn:'fpOpenConversionOpportunityEngine', cat:'Conversion', name:'Conversion Opportunity Engine', icon:'📈', color:'#f97316', active:!!(me.addons?.conversionOpportunityEngine), tag:'GA4', roi:'Pages avec faible conversion observée', desc:'Priorisez les pages à optimiser à partir des sessions et conversions GA4 réellement mesurées.', features:['Sessions et conversions GA4 mesurées','Seuils de sessions configurables','Taux de conversion maximal configurable','Aucune estimation de revenus non mesurés'] },
-      // [portage:seoContentDecayRadar]
-      { key:'seoContentDecayRadar', gated:true, openFn:'fpOpenSeoContentDecayRadar', cat:'SEO', name:'SEO Content Decay Radar', icon:'📉', color:'#2563EB', active:!!(me.addons?.seoContentDecayRadar), tag:'GSC', roi:'Détection des baisses de performance', desc:'Repère les baisses de clics, de positions et les CTR faibles par rapport aux pages GSC comparables.', features:['Comparaison de périodes GSC','Détection des pertes de clics et de positions','Détection des CTR faibles par position moyenne','Priorisation selon les données observées','Recommandations IA à la demande par page (quota IA), jamais de chiffres inventés'] },
-
       // ── Reporting ──
-      { key:'whiteLabel', cat:'Reporting',  name:'White-Label Exports', icon:'🎨', color:'#eab308', active:me.addons?.whiteLabel, tag:'Standard inclus', roi:'Rapports à votre marque', desc:'Rapports PDF 100% white-label. Logo, couleurs, et domaine personnalisés.', features:['Logo et couleurs de votre agence','Suppression de la marque FlowPoint','URL de rapport personnalisée','Templates PDF premium inclus','Livraison automatique aux clients'] },
-      { key:'agencyPacks', cat:'Reporting',  name:'Agency Reporting Packs', icon:'📦', color:'#eab308', active:!!(me.addons?.agencyPacks), tag:'Agence',          roi:'12 templates pro inclus',    desc:'Bibliothèque de 12 templates agence premium. Rapports Executive, KPI, et Local SEO.', features:['12 templates premium (Executive, Local, SEO…)','Personnalisation par client','Envoi automatique PDF mensuel','Rapports multi-sites consolidés','Tableau de bord client dédié'] },
-      { key:'aiExecutiveReport', openFn:'fpOpenAiExecutiveReport', cat:'Reporting',  name:'AI Executive Reporting', icon:'📊', color:'#eab308', active:!!(me.addons?.aiExecutiveReport), tag:'IA Auto',         roi:'Synthèse exécutive à la demande',    desc:'Génère à la demande une synthèse IA fondée sur les audits, monitors et données GA4/Search Console réellement connectés, puis la sauvegarde dans Rapports (consultation et PDF). Sans email, Slack ni planning automatique.', features:['Synthèse IA à partir des seules données mesurées','Sujet libre (angle du rapport), 120 caractères maximum','Sauvegarde persistante dans Rapports + PDF','Mesures non disponibles affichées comme telles','Quota de rapports et de crédits IA appliqué'] },
-      // [lot2:agencyPortfolioPriorities]
+      { key:'agencyPacks', cat:'Reporting', name:'Agency Reporting Packs', icon:'📦', color:'#eab308', active:!!(me.addons?.agencyPacks), tag:'Agence',          roi:'12 templates pro inclus',    desc:'Bibliothèque de 12 templates agence premium. Rapports Executive, KPI, et Local SEO.', features:['12 templates premium (Executive, Local, SEO…)','Personnalisation par client','Envoi automatique PDF mensuel','Rapports multi-sites consolidés','Tableau de bord client dédié'] },
+      { key:'aiExecutiveReport', openFn:'fpOpenAiExecutiveReport', cat:'Reporting', name:'AI Executive Reporting', icon:'📊', color:'#eab308', active:!!(me.addons?.aiExecutiveReport), tag:'IA Auto',         roi:'Synthèse exécutive à la demande',    desc:'Génère à la demande une synthèse IA fondée sur les audits, monitors et données GA4/Search Console réellement connectés, puis la sauvegarde dans Rapports (consultation et PDF). Sans email, Slack ni planning automatique.', features:['Synthèse IA à partir des seules données mesurées','Sujet libre (angle du rapport), 120 caractères maximum','Sauvegarde persistante dans Rapports + PDF','Mesures non disponibles affichées comme telles','Quota de rapports et de crédits IA appliqué'] },
       { key:'agencyPortfolioPriorities', gated:true, openFn:'fpOpenAgencyPortfolioPriorities', cat:'Reporting', name:'Agency Portfolio Priorities', icon:'🗂️', color:'#eab308', active:!!(me.addons?.agencyPortfolioPriorities), tag:'Agence', roi:'Priorisation mesurée des sites clients', desc:'Classez les sites clients selon les audits SEO et les clics organiques GSC réellement mesurés.', features:['Scores et problèmes critiques issus des audits','Clics GSC mesurés sur 30 jours','Pondération de priorité configurable par domaine','Aucune donnée de trafic inventée'] },
+      // ── AI Intelligence ──
+      { key:'aiForecasting', openFn:'fpOpenAiForecasting', cat:'AI Intelligence', name:'AI Forecasting Engine', icon:'🔮', color:'#8b5cf6', active:!!(me.addons?.aiForecasting), tag:'Prédictif',       roi:'Projection de trafic à partir de Search Console', desc:'Projection statistique du trafic (clics Search Console) sur 90 jours en trois scénarios. Conversions et revenu projetés uniquement avec au moins 14 jours GA4 mesurés.', features:['Trafic projeté à 30 et 90 jours','Scénarios prudent, réaliste et ambitieux','Conversion et revenu uniquement si GA4 est mesuré','Indice de confiance affiché','Nécessite Search Console connecté (14 jours minimum)'] },
+      { key:'marketIntelligence', openFn:'fpOpenMarketIntelligence', cat:'AI Intelligence', name:'AI Market Intelligence', icon:'🌐', color:'#8b5cf6', active:!!(me.addons?.marketIntelligence), tag:'Intelligence',    roi:'Tendances mesurées sur vos données GSC',    desc:'Tendances de recherche mesurées sur vos données Google Search Console, mouvements de concurrents observés et rapports enregistrés.', features:['Tendances calculées depuis Google Search Console','Mouvements des concurrents suivis','Opportunités calculées sur vos données','Rapports enregistrés à la demande','Aucune donnée sans source mesurée'] },
+      // ── Capacity & Storage ──
+      { key:'extraSeats', cat:'Capacity & Storage', name:'+5 Sièges', icon:'👥', color:'#06b6d4', active:me.addons?.extraSeats > 0, tag:'Collaboration', roi:'5 utilisateurs suppl.', desc:'Ajoutez 5 membres d\'équipe avec rôles et permissions granulaires.', features:['5 sièges supplémentaires immédiats','Rôles Admin / Editor / Viewer','Invitations par email en 1 clic','Permissions granulaires par workspace','Historique d\'activité par membre'] },
+      { key:'retention90d', cat:'Capacity & Storage', name:'Rétention 90 jours',  icon:'🗄️', color:'#ef4444', active:!!(me.addons?.retention90d), tag:'Pro inclus',      roi:'3 mois d\'historique',    desc:'Conservez 90 jours d\'historique pour tous vos audits, monitors, et rapports.', features:['90 jours d\'historique audits','Historique monitors et alertes','Export CSV de toutes les données','Comparaisons temporelles dans le dashboard','Aucune perte de données garantie'] },
+      { key:'retention365d', cat:'Capacity & Storage', name:'Rétention 365 jours', icon:'🗄️', color:'#ef4444', active:!!(me.addons?.retention365d), tag:'Ultra inclus',    roi:'1 an d\'historique complet',    desc:'365 jours d\'historique. Analyses long-terme et tendances annuelles.', features:['1 an d\'historique complet','Analyses de tendances annuelles','Rapport d\'évolution YoY automatique','Export illimité CSV / JSON','Archivage automatique certifié'] },
+      { key:'additionalUsagePacks', usagePacks:true, cat:'Capacity & Storage', name:'Additional Usage Packs', icon:'📦', color:'#ef4444', active:false, tag:'Capacité', roi:'4 packs de quotas à la carte', desc:'Étendez vos quotas mensuels d\'audits, de rapports PDF et d\'exports avec des packs cumulables, choisis dans une liste unique.', features:['Packs d\'audits +200 et +1 000','Pack PDF +200','Pack exports +1 000','Cumulables (jusqu\'à 20 packs)','Annulables à tout moment'] },
+      // ── Integrations & Enterprise ──
+      { key:'zapierIntegration', cat:'Integrations & Enterprise', name:'Zapier / Make', icon:'⚙️', color:'#14b8a6', active:!!(me.addons?.zapierIntegration), tag:'No-code',         roi:'1000+ intégrations',    desc:'Connectez FlowPoint à 1000+ applications. CRM, Slack, Notion, HubSpot, et plus.', features:['1000+ apps disponibles (Zapier + Make)','Triggers sur audits, alertes, rapports','Actions : créer tâche, envoyer email, notifier','Templates de zaps prêts à l\'emploi','Support no-code dédié'] },
+      { key:'crmIntegration', cat:'Integrations & Enterprise', name:'Intégration CRM', icon:'🏢', color:'#14b8a6', active:!!(me.addons?.crmIntegration), availability:'coming_soon', tag:'Bientôt disponible', roi:'Bientôt disponible', desc:'Connexion HubSpot en lecture seule (contacts). Les autres CRM ne sont pas encore disponibles.', features:['Connexion HubSpot par OAuth (lecture seule)','Synchronisation manuelle des contacts','Mise à jour via webhooks HubSpot signés','Salesforce, Pipedrive, Zoho, Monday, Airtable, Notion, Close : bientôt'] },
+      { key:'customDomain', cat:'Integrations & Enterprise', name:'Custom Domain',  icon:'🌐', color:'#6366f1', active:me.addons?.customDomain, tag:'Ultra inclus', roi:'portal.votreagence.fr', desc:'Portail client sur votre propre domaine. SSL via votre hébergeur/proxy (Cloudflare, Caddy, Nginx).', features:['Sous-domaine personnalisé (portal.votreagence.fr)','Vérification DNS TXT incluse','Page de connexion aux couleurs de votre agence','URL partageable pour vos clients','SSL via Cloudflare, Caddy ou Let\'s Encrypt (configuration manuelle)'] },
+      { key:'ssoEnterprise', cat:'Integrations & Enterprise', name:'SSO Enterprise', icon:'🔑', color:'#6366f1', active:!!(me.addons?.ssoEnterprise), tag:'Enterprise',     roi:'SAML 2.0 / OIDC', desc:'Single Sign-On enterprise. Compatible SAML 2.0, OIDC, Azure AD, et Okta.', features:['SSO SAML 2.0 et OIDC natif','Compatible Azure AD, Okta, Google Workspace','Provisioning/déprovisioning automatique (SCIM)','Logs de connexion centralisés','Support dédié configuration SSO'] },
+    ];
 
-      // ── IA ──
-      { key:'aiForecasting', openFn:'fpOpenAiForecasting', cat:'IA',         name:'AI Forecasting Engine', icon:'🔮', color:'#8b5cf6', active:!!(me.addons?.aiForecasting), tag:'Prédictif',       roi:'Projection de trafic à partir de Search Console', desc:'Projection statistique du trafic (clics Search Console) sur 90 jours en trois scénarios. Conversions et revenu projetés uniquement avec au moins 14 jours GA4 mesurés.', features:['Trafic projeté à 30 et 90 jours','Scénarios prudent, réaliste et ambitieux','Conversion et revenu uniquement si GA4 est mesuré','Indice de confiance affiché','Nécessite Search Console connecté (14 jours minimum)'] },
-      { key:'marketIntelligence', openFn:'fpOpenMarketIntelligence', cat:'IA',         name:'AI Market Intelligence', icon:'🌐', color:'#8b5cf6', active:!!(me.addons?.marketIntelligence), tag:'Intelligence',    roi:'Tendances mesurées sur vos données GSC',    desc:'Tendances de recherche mesurées sur vos données Google Search Console, mouvements de concurrents observés et rapports enregistrés.', features:['Tendances calculées depuis Google Search Console','Mouvements des concurrents suivis','Opportunités calculées sur vos données','Rapports enregistrés à la demande','Aucune donnée sans source mesurée'] },
-      { key:'aiWorkflows', cat:'IA',         name:'AI Automation Workflows', icon:'⚡', color:'#8b5cf6', active:!!(me.addons?.aiWorkflows), tag:'Automation',      roi:'Économise 6h/semaine',    desc:'Workflows d\'automatisation IA. Audits, rapports, et alertes entièrement automatisés.', features:['Workflows no-code drag-and-drop','Audits automatiques planifiés','Rapports envoyés sans intervention','Alertes conditionnelles avancées','Économie estimée 6h/semaine par agence'] },
-      // ── Team ──
-      { key:'extraSeats', cat:'Équipe',     name:'+5 Sièges', icon:'👥', color:'#06b6d4', active:me.addons?.extraSeats > 0, tag:'Collaboration', roi:'5 utilisateurs suppl.', desc:'Ajoutez 5 membres d\'équipe avec rôles et permissions granulaires.', features:['5 sièges supplémentaires immédiats','Rôles Admin / Editor / Viewer','Invitations par email en 1 clic','Permissions granulaires par workspace','Historique d\'activité par membre'] },
-      { key:'enterprisePermissions', cat:'Équipe',     name:'Enterprise Permissions', icon:'🔐', color:'#06b6d4', active:!!(me.addons?.enterprisePermissions), tag:'Pro inclus',        roi:'Accès par rôle',    desc:'Contrôle d\'accès par rôle : rôles personnalisés, permissions par section et journal d\'accès. Inclus avec Pro et Ultra.', features:['Rôles personnalisés avec permissions par section','Rôles par défaut : Administrateur, Membre, Observateur','Attribution d\'un rôle à chaque membre de l\'équipe','Journal d\'accès des actions sur les rôles','Statistiques de contrôle d\'accès'] },
-      // ── Storage ──
-      { key:'retention90d', cat:'Storage',    name:'Rétention 90 jours',  icon:'🗄️', color:'#ef4444', active:!!(me.addons?.retention90d), tag:'Pro inclus',      roi:'3 mois d\'historique',    desc:'Conservez 90 jours d\'historique pour tous vos audits, monitors, et rapports.', features:['90 jours d\'historique audits','Historique monitors et alertes','Export CSV de toutes les données','Comparaisons temporelles dans le dashboard','Aucune perte de données garantie'] },
-      { key:'retention365d', cat:'Storage',    name:'Rétention 365 jours', icon:'🗄️', color:'#ef4444', active:!!(me.addons?.retention365d), tag:'Ultra inclus',    roi:'1 an d\'historique complet',    desc:'365 jours d\'historique. Analyses long-terme et tendances annuelles.', features:['1 an d\'historique complet','Analyses de tendances annuelles','Rapport d\'évolution YoY automatique','Export illimité CSV / JSON','Archivage automatique certifié'] },
-      // ── Packs de capacité (validés #524, vendables) : carte Billing alignée sur le catalogue backend ──
-      { key:'auditsPack200', cat:'SEO', name:'Pack audits +200', icon:'🔍', color:'#2563EB', active:!!(me.addons?.auditsPack200), tag:'Capacité', roi:'+200 audits mensuels', desc:'Ajoutez 200 audits par mois. Cumulable : chaque pack ajoute sa capacité.', features:['+200 audits mensuels par pack','Cumulable (jusqu\'à 20 packs)','Activation immédiate','Annulable à tout moment'] },
-      { key:'auditsPack1000', cat:'SEO', name:'Pack audits +1 000', icon:'🔍', color:'#2563EB', active:!!(me.addons?.auditsPack1000), tag:'Capacité', roi:'+1 000 audits mensuels', desc:'Ajoutez 1 000 audits par mois pour les gros portefeuilles. Cumulable.', features:['+1 000 audits mensuels par pack','Cumulable (jusqu\'à 20 packs)','Activation immédiate','Annulable à tout moment'] },
-      { key:'pdfPack200', cat:'Reporting', name:'Pack PDF +200', icon:'📄', color:'#eab308', active:!!(me.addons?.pdfPack200), tag:'Capacité', roi:'+200 exports PDF', desc:'Ajoutez 200 exports PDF par mois. Cumulable.', features:['+200 exports PDF par pack','Cumulable (jusqu\'à 20 packs)','Activation immédiate','Annulable à tout moment'] },
-      { key:'exportsPack1000', cat:'Reporting', name:'Pack exports +1 000', icon:'📤', color:'#eab308', active:!!(me.addons?.exportsPack1000), tag:'Capacité', roi:'+1 000 exports', desc:'Ajoutez 1 000 exports par mois. Cumulable.', features:['+1 000 exports par pack','Cumulable (jusqu\'à 20 packs)','Activation immédiate','Annulable à tout moment'] },
-      // ── API ──
-      { key:'advancedWebhooks', cat:'API',        name:'Webhooks Avancés', icon:'🔔', color:'#14b8a6', active:!!(me.addons?.advancedWebhooks), tag:'Pro inclus',      roi:'Alertes vers vos outils',    desc:'Webhooks sortants vers vos propres endpoints : enregistrement d\'URL avec filtre d\'événements, en-têtes personnalisés et test d\'envoi. Inclus avec Pro et Ultra.', features:['Webhooks sortants vers vos endpoints HTTPS','Filtre par type d\'événement','En-têtes personnalisés par webhook','Test d\'envoi (ping) avant mise en service','Liste de vos webhooks enregistrés'] },
-      { key:'zapierIntegration', cat:'API',        name:'Zapier / Make', icon:'⚙️', color:'#14b8a6', active:!!(me.addons?.zapierIntegration), tag:'No-code',         roi:'1000+ intégrations',    desc:'Connectez FlowPoint à 1000+ applications. CRM, Slack, Notion, HubSpot, et plus.', features:['1000+ apps disponibles (Zapier + Make)','Triggers sur audits, alertes, rapports','Actions : créer tâche, envoyer email, notifier','Templates de zaps prêts à l\'emploi','Support no-code dédié'] },
-      { key:'crmIntegration', cat:'API',        name:'Intégration CRM', icon:'🏢', color:'#14b8a6', active:!!(me.addons?.crmIntegration), availability:'coming_soon', tag:'Bientôt disponible', roi:'Bientôt disponible', desc:'Connexion HubSpot en lecture seule (contacts). Les autres CRM ne sont pas encore disponibles.', features:['Connexion HubSpot par OAuth (lecture seule)','Synchronisation manuelle des contacts','Mise à jour via webhooks HubSpot signés','Salesforce, Pipedrive, Zoho, Monday, Airtable, Notion, Close : bientôt'] },
-      // ── Enterprise ──
-      { key:'customDomain', cat:'Ultra', name:'Custom Domain',  icon:'🌐', color:'#6366f1', active:me.addons?.customDomain, tag:'Ultra inclus', roi:'portal.votreagence.fr', desc:'Portail client sur votre propre domaine. SSL via votre hébergeur/proxy (Cloudflare, Caddy, Nginx).', features:['Sous-domaine personnalisé (portal.votreagence.fr)','Vérification DNS TXT incluse','Page de connexion aux couleurs de votre agence','URL partageable pour vos clients','SSL via Cloudflare, Caddy ou Let\'s Encrypt (configuration manuelle)'] },
-      { key:'ssoEnterprise', cat:'Ultra', name:'SSO Enterprise', icon:'🔑', color:'#6366f1', active:!!(me.addons?.ssoEnterprise), tag:'Enterprise',     roi:'SAML 2.0 / OIDC', desc:'Single Sign-On enterprise. Compatible SAML 2.0, OIDC, Azure AD, et Okta.', features:['SSO SAML 2.0 et OIDC natif','Compatible Azure AD, Okta, Google Workspace','Provisioning/déprovisioning automatique (SCIM)','Logs de connexion centralisés','Support dédié configuration SSO'] },
+    // ── Additional Usage Packs : les 4 packs de quotas existants (mêmes clés, prix et droits), listés dans
+    //    l'interface ouverte par la carte « Additional Usage Packs » — jamais des cartes individuelles. ──
+    const usagePackDefs = [
+      { key:'auditsPack200', cat:'Capacity & Storage', name:'Pack audits +200', icon:'🔍', color:'#2563EB', active:!!(me.addons?.auditsPack200), tag:'Capacité', roi:'+200 audits mensuels', desc:'Ajoutez 200 audits par mois. Cumulable : chaque pack ajoute sa capacité.', features:['+200 audits mensuels par pack','Cumulable (jusqu\'à 20 packs)','Activation immédiate','Annulable à tout moment'] },
+      { key:'auditsPack1000', cat:'Capacity & Storage', name:'Pack audits +1 000', icon:'🔍', color:'#2563EB', active:!!(me.addons?.auditsPack1000), tag:'Capacité', roi:'+1 000 audits mensuels', desc:'Ajoutez 1 000 audits par mois pour les gros portefeuilles. Cumulable.', features:['+1 000 audits mensuels par pack','Cumulable (jusqu\'à 20 packs)','Activation immédiate','Annulable à tout moment'] },
+      { key:'pdfPack200', cat:'Capacity & Storage', name:'Pack PDF +200', icon:'📄', color:'#eab308', active:!!(me.addons?.pdfPack200), tag:'Capacité', roi:'+200 exports PDF', desc:'Ajoutez 200 exports PDF par mois. Cumulable.', features:['+200 exports PDF par pack','Cumulable (jusqu\'à 20 packs)','Activation immédiate','Annulable à tout moment'] },
+      { key:'exportsPack1000', cat:'Capacity & Storage', name:'Pack exports +1 000', icon:'📤', color:'#eab308', active:!!(me.addons?.exportsPack1000), tag:'Capacité', roi:'+1 000 exports', desc:'Ajoutez 1 000 exports par mois. Cumulable.', features:['+1 000 exports par pack','Cumulable (jusqu\'à 20 packs)','Activation immédiate','Annulable à tout moment'] },
     ];
 
     // ── Money and bundling are injected from the server catalogue; this file
@@ -10301,7 +10282,8 @@ function renderBilling() {
     //    all come from STATE.billingCatalog (fed by GET /api/plans/catalog which
     //    reads lib/plans.ts ADDON_DEFINITIONS + COMING_SOON_ADDONS + BETA_ADDONS).
     //    No hardcoded availability sets anywhere in the frontend. ──
-    allAddons.forEach(a => {
+    allAddons.concat(usagePackDefs).forEach(a => {
+      if (a.usagePacks) return; // carte regroupée : état dérivé de ses quatre packs (ci-dessous)
       const d = _fpCat ? _fpCat.addonsByKey[a.key] : null;
       a.catalogMissing = !d;
       a.priceMinor     = d ? d.priceMinor : null;
@@ -10328,8 +10310,22 @@ function renderBilling() {
     //    La disponibilité vient UNIQUEMENT du catalogue serveur (lib/plans.ts). Si le
     //    catalogue n'a pas pu être chargé, aucun add-on n'est activable (jamais « Activer »
     //    deviné) : il s'affiche « Bientôt disponible » jusqu'au rechargement. ──
-    allAddons.forEach(a => {
+    allAddons.concat(usagePackDefs).forEach(a => {
       if (a.catalogMissing) a.availability = 'coming_soon';
+    });
+    // ── Carte « Additional Usage Packs » : état et prix d'appel dérivés des quatre packs du catalogue
+    //    serveur (aucun prix local, aucun nouveau produit) ; « Dès X€ » = le plus bas des quatre prix. ──
+    allAddons.filter(a => a.usagePacks).forEach(a => {
+      const _live = usagePackDefs.filter(p => !p.catalogMissing);
+      a.catalogMissing = _live.length === 0;
+      a.availability   = a.catalogMissing ? 'coming_soon' : 'available';
+      const _min = _live.reduce((m, p) => (m === null ? p.priceMinor : Math.min(m, p.priceMinor)), null);
+      a.priceMinor     = _min;
+      a.price          = _min === null ? '—' : fpT('Dès') + ' ' + _fpEurMinor(_min) + '/mois';
+      a.allowedPlans   = Array.from(new Set(_live.reduce((acc, p) => acc.concat(p.allowedPlans || []), [])));
+      a.includedFrom   = null;
+      a.includedOnly   = false;
+      a.active         = usagePackDefs.some(p => p.active);
     });
 
     const currentPlan = ((STATE.billing && STATE.billing.plan) || me.plan || '').toLowerCase();
@@ -10350,7 +10346,7 @@ function renderBilling() {
 
     // Name -> canonical catalogue key, derived from the array above so the
     // mapping can never drift from it.
-    const _ADDON_STRIPE_KEYS = Object.fromEntries(allAddons.map(a => [a.name, a.key]));
+    const _ADDON_STRIPE_KEYS = Object.fromEntries(allAddons.concat(usagePackDefs).map(a => [a.name, a.key]));
     window._fpAddonStripeKeys = _ADDON_STRIPE_KEYS;
 
     // ── Billing lifecycle: upgrade / downgrade / cancel / reactivate ──────────
@@ -10541,9 +10537,57 @@ function renderBilling() {
         : (window.FP_ADDONS_API && window.FP_ADDONS_API.deactivate(key));
     };
     window._fpAllAddons = allAddons;
+    // ── Additional Usage Packs : un seul bouton ouvre la liste des quatre packs de quotas existants.
+    //    Même parcours que toute carte add-on : panier pré-rempli -> pricing.html -> checkout.html -> devis
+    //    serveur (billing-quote). Aucun nouveau prix, produit Stripe ni droit (QTY_ADDON_GRANTS inchangés). ──
+    window.fpOpenUsagePacks = function() {
+      const _rows = usagePackDefs.map(p => {
+        const _n = typeof (me.addons && me.addons[p.key]) === 'number' ? me.addons[p.key] : (p.active ? 1 : 0);
+        const _blocked = p.catalogMissing || p.availability === 'coming_soon' || p.includedOnly || isPlanBlocked(p);
+        const _qty = `<div style="display:flex;align-items:center;gap:4px" title="${fpT('Nombre de packs')}"><button onclick="window._fpAddonQtyStep('${p.key}',-1)" style="width:26px;height:26px;border:1px solid var(--fp-border);background:transparent;border-radius:6px;cursor:pointer;font-size:14px;font-weight:700;color:var(--fp-text)">−</button><input id="fp-addon-qty-${p.key}" type="number" value="1" min="1" max="20" readonly style="width:38px;text-align:center;border:1px solid var(--fp-border);border-radius:6px;padding:3px 4px;font-size:13px;background:transparent;color:var(--fp-text)"><button onclick="window._fpAddonQtyStep('${p.key}',1)" style="width:26px;height:26px;border:1px solid var(--fp-border);background:transparent;border-radius:6px;cursor:pointer;font-size:14px;font-weight:700;color:var(--fp-text)">+</button></div>`;
+        const _buy = _blocked
+          ? `<button class="fp-btn fp-btn-ghost fp-btn-sm" disabled style="opacity:0.6;cursor:not-allowed">${fpT('Non disponible avec votre forfait')}</button>`
+          : `${_qty}<button class="fp-btn fp-btn-primary fp-btn-sm" data-usage-pack-buy="${p.key}" onclick="window.fpActivateUsagePack('${p.key}')">${fpT('Ajouter au panier →')}</button>`;
+        const _off = (p.active && !_blocked)
+          ? `<button class="fp-btn fp-btn-ghost fp-btn-sm" style="font-size:10px;border-color:rgba(239,68,68,0.3);color:#ef4444" data-addon-name="${escHtml(p.name)}" onclick="closeFloatPanel&&closeFloatPanel();window.fpDeactivateAddonByName(this.dataset.addonName)">${fpT('Désactiver')}</button>`
+          : '';
+        return `<div class="fp-usage-pack-row" data-usage-pack="${p.key}" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 0;border-bottom:1px solid var(--fp-border)">
+          <div style="flex:1;min-width:160px">
+            <div style="font-size:13px;font-weight:700;color:var(--fp-text)">${p.icon} ${escHtml(p.name)}${_n > 0 ? ` <span style="font-size:10px;font-weight:700;padding:2px 8px;border-radius:20px;background:rgba(34,197,94,0.12);color:#22c55e">${fpT('Actif')}${_n > 1 ? ' ×' + _n : ''}</span>` : ''}</div>
+            <div style="font-size:11px;color:var(--fp-text-muted);margin-top:2px">${escHtml(fpT(p.roi))}</div>
+          </div>
+          <div data-usage-pack-price style="font-size:14px;font-weight:800;color:var(--fp-text)">${escHtml(p.price)}</div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">${_buy}${_off}</div>
+        </div>`;
+      }).join('');
+      openFloatPanel('📦 ' + fpT('Additional Usage Packs'),
+        `<div style="padding:20px;display:flex;flex-direction:column;gap:12px" data-usage-packs-panel>
+          <p style="font-size:13px;color:var(--fp-text-soft);line-height:1.6;margin:0">${fpT('Choisissez un pack de quotas, la quantité, puis ajoutez-le au panier : le paiement passe par le tunnel standard.')}</p>
+          <div>${_rows}</div>
+        </div>`);
+    };
+    window.fpActivateUsagePack = function(key) {
+      const _p = usagePackDefs.find(x => x.key === key);
+      if (!_p) { fpGoToPricing(); return; }
+      // Même garde que fpActivateAddon : jamais de panier pour un pack indisponible ou non autorisé.
+      if (_p.catalogMissing || _p.availability === 'coming_soon' || _p.includedOnly || isPlanBlocked(_p)) {
+        showToast('info', fpT('Add-on non disponible à l’achat'));
+        return;
+      }
+      const _qty = window._fpAddonQtyRead(key);
+      closeFloatPanel && closeFloatPanel();
+      showToast('info', fpT('Ouverture du panier…'));
+      try {
+        const cart = { plan: null, addons: {}, fromDashboard: true };
+        cart.addons[key] = _qty;
+        localStorage.setItem('fp_cart', JSON.stringify(cart));
+        window.location.href = '/pricing.html?from=dashboard&addon=' + encodeURIComponent(key);
+      } catch(e) { showToast('error', 'Erreur : ' + ((e && e.message) || 'activation impossible')); }
+    };
     window.fpShowAddonDetail = function(idx) {
       const a = window._fpAllAddons[idx];
       if (!a) return;
+      if (a.usagePacks) { window.fpOpenUsagePacks(); return; }
       const inc = isIncluded(a);
       // currentPlan is already lowercase (set at line ~7766); comparisons must be lowercase too
       const planLvl = currentPlan === 'ultra' ? 2 : currentPlan === 'pro' ? 1 : 0;
@@ -10617,18 +10661,49 @@ function renderBilling() {
       );
     };
 
-    const cats = ['Tous', 'Monitoring', 'SEO', 'Local SEO', 'Conversion', 'Reporting', 'IA', 'Équipe', 'Storage', 'API', 'Ultra'];
+    const cats = ['Tous', 'Monitoring', 'SEO', 'Local SEO', 'Conversion', 'Reporting', 'AI Intelligence', 'Capacity & Storage', 'Integrations & Enterprise'];
     // Count includes: hardcoded isIncluded() + backend includedInPlan:true items from billing API
     const _backendIncluded = Array.isArray(STATE.billing?.addons)
       ? STATE.billing.addons.filter(a => a.includedInPlan).length : 0;
     const _frontendIncluded = allAddons.filter(a => isIncluded(a)).length;
-    const includedCount = Math.max(_frontendIncluded, _backendIncluded);
+    // Les fonctionnalités exclusivement incluses n'ont plus de carte : le catalogue serveur (includedByPlan) les compte toujours.
+    const _catalogIncluded = (_fpCat && _fpCat.raw && _fpCat.raw.includedByPlan && Array.isArray(_fpCat.raw.includedByPlan[currentPlan])) ? _fpCat.raw.includedByPlan[currentPlan].length : 0;
+    const includedCount = Math.max(_frontendIncluded, _backendIncluded, _catalogIncluded);
     // "Active" derives from the canonical plan catalogue: a plan-included add-on is
     // active for that plan even with no manual purchase. With no extra add-ons an
     // Ultra workspace therefore shows exactly its 10 included = 10 active.
-    const activeCount = allAddons.filter(a => a.active || isIncluded(a)).length;
-    // Manual (paid) extras only — never counts plan-included ones twice.
-    const manualActiveCount = allAddons.filter(a => a.active && !isIncluded(a)).length;
+    // Manual (paid) extras only — never counts plan-included ones twice. Les packs de quotas (modale) comptent.
+    const manualActiveCount = allAddons.filter(a => !a.usagePacks && a.active && !isIncluded(a)).length + usagePackDefs.filter(a => a.active).length;
+    const activeCount = manualActiveCount + includedCount;
+
+    // Carte regroupée « Additional Usage Packs » : UN seul bouton qui ouvre la liste des 4 packs de quotas.
+    const _fpUsagePacksCardHtml = (a, _rc) => {
+        // Carte regroupée « Additional Usage Packs » : UN seul bouton qui ouvre la liste des 4 packs de quotas.
+        const _ud = document.documentElement.getAttribute('data-theme') !== 'light';
+        const _upOk = !a.catalogMissing && !isPlanBlocked(a);
+        const _upRoi = escHtml(fpT(a.roi));
+        return `
+      <div data-addon-card="additionalUsagePacks" onclick="window.fpOpenUsagePacks()" style="border-radius:14px;border:1px solid ${a.active ? _rc + '88' : _ud ? _rc + '33' : _rc + '44'};background:${_ud ? 'rgba(8,13,27,0.92)' : _rc + '08'};padding:16px;position:relative;overflow:hidden;cursor:pointer;display:flex;flex-direction:column">
+        <div style="display:flex;align-items:flex-start;gap:10px;margin-bottom:10px">
+          <div style="font-size:20px;flex-shrink:0">${a.icon}</div>
+          <div style="flex:1;min-width:0">
+            <div style="font-size:12px;font-weight:700;color:var(--fp-text);line-height:1.3">${escHtml(a.name)}</div>
+            <div style="display:flex;align-items:center;gap:4px;margin-top:3px;flex-wrap:wrap">${badge(a.cat, '#475569')}${badge(a.tag, _rc)}</div>
+          </div>
+        </div>
+        <div style="font-size:10px;color:var(--fp-text-muted);line-height:1.5;margin-bottom:10px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${escHtml(a.desc)}</div>
+        <div style="font-size:10px;color:${_rc};font-weight:600;margin-bottom:10px">✦ ${_upRoi}</div>
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-top:auto;padding-top:6px" onclick="event.stopPropagation()">
+          <span style="font-size:12px;font-weight:800;color:var(--fp-text)">${escHtml(a.price)}</span>
+          ${_upOk
+            ? `<button class="fp-btn fp-btn-primary fp-btn-sm" data-usage-packs-open style="font-size:10px;background:${_rc};border-color:${_rc}" onclick="window.fpOpenUsagePacks()">${fpT('Voir les packs →')}</button>`
+            : a.catalogMissing
+              ? `<button class="fp-btn fp-btn-ghost fp-btn-sm" disabled style="font-size:10px;opacity:0.55;cursor:not-allowed">⏳ Bientôt</button>`
+              : `<button class="fp-btn fp-btn-ghost fp-btn-sm" disabled style="font-size:10px;opacity:0.55;cursor:not-allowed">${fpT('Non disponible avec votre forfait')}</button>`}
+        </div>
+      </div>`;
+      
+    };
 
     return `
       ${aiBlock(
@@ -10639,7 +10714,7 @@ function renderBilling() {
       <div class="fp-stat-row fp-mb-20">
         ${statCard('Add-ons actifs', String(activeCount), manualActiveCount > 0 ? manualActiveCount + ' extra(s) + ' + includedCount + ' inclus' : 'inclus dans votre plan', activeCount > 0 ? 'up' : 'neutral')}
         ${statCard('Add-ons inclus dans le plan', String(includedCount), 'sans coût additionnel', includedCount > 0 ? 'up' : 'neutral')}
-        ${statCard('Modules IA dispo', String(allAddons.filter(a => a.cat === 'IA').length), 'modules d\'intelligence', 'up')}
+        ${statCard('Modules IA dispo', String(allAddons.filter(a => a.cat === 'AI Intelligence').length), 'modules d\'intelligence', 'up')}
       </div>
 
       <!-- CATEGORY FILTER -->
@@ -10652,12 +10727,13 @@ function renderBilling() {
         const _af = STATE.addonsFilter || 'Tous';
         const _visibleAddons = _af === 'Tous' ? allAddons : allAddons.filter(a => a.cat === _af);
         if (!_visibleAddons.length) return `<div style="padding:24px;text-align:center;color:var(--fp-text-muted);font-size:13px">${fpT('Aucun add-on dans cette catégorie.')}</div>`;
-        return `<div class="fp-addon-grid" style="display:grid;grid-template-columns:repeat(4,1fr);gap:12px">
-        ${_visibleAddons.map((a, _i) => {
+        // Rendu par SECTION du catalogue cible (8 sections) : un titre + une grille par section.
+        const _fpCardHtml = (a, _i) => {
           const _rc = ['#f59e0b','#2563EB','#22c55e','#ef4444'][Math.floor(_i / 4) % 4];
           // Index dans la liste COMPLETE : le panneau de détail et l'activation lisent _fpAllAddons[idx],
           // jamais l'index de la liste filtrée (sinon une carte ouvrirait/achèterait un autre add-on).
           const _gi = allAddons.indexOf(a);
+          if (a.usagePacks) return _fpUsagePacksCardHtml(a, _rc);
           const inc = isIncluded(a);
           const cardAccent = _rc;
           const _addonDark = document.documentElement.getAttribute('data-theme') !== 'light';
@@ -10700,8 +10776,13 @@ function renderBilling() {
               }
             </div>
           </div>`;
-        }).join('')}
-      </div>`;
+        };
+        const _fpGridHtml = list => `<div class="fp-addon-grid" style="display:grid;grid-template-columns:repeat(4,1fr);gap:12px">${list.map(a => _fpCardHtml(a, _visibleAddons.indexOf(a))).join('')}</div>`;
+        return (_af === 'Tous' ? cats.slice(1) : [_af]).map(_sec => {
+          const _list = _visibleAddons.filter(a => a.cat === _sec);
+          if (!_list.length) return '';
+          return `<div class="fp-addon-section" data-section="${escHtml(_sec)}" style="margin-bottom:24px"><div class="fp-addon-section-title" style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:800;color:var(--fp-text);margin:0 0 10px">${escHtml(fpT(_sec))}<span style="font-size:10px;font-weight:700;padding:2px 8px;border-radius:20px;background:rgba(255,255,255,0.07);color:var(--fp-text-muted)">${_list.length}</span></div>${_fpGridHtml(_list)}</div>`;
+        }).join('');
       })()}
     `;
   }
@@ -22904,6 +22985,19 @@ function bindGlobalEvents() {
     "Audit après la correction": "Audit after the fix",
     "Comparer les audits": "Compare the audits",
     "Comparaisons enregistrées": "Saved comparisons",
+    "Dès": "From",
+    "Ajouter au panier →": "Add to cart →",
+    "Additional Usage Packs": "Additional Usage Packs",
+    "Choisissez un pack de quotas, la quantité, puis ajoutez-le au panier : le paiement passe par le tunnel standard.": "Choose a quota pack and a quantity, then add it to your cart: payment goes through the standard checkout.",
+    "Voir les packs →": "View packs →",
+    "AI Intelligence": "AI Intelligence",
+    "Capacity & Storage": "Capacity & Storage",
+    "Integrations & Enterprise": "Integrations & Enterprise",
+    "4 packs de quotas à la carte": "4 à-la-carte quota packs",
+    "Étendez vos quotas mensuels d'audits, de rapports PDF et d'exports avec des packs cumulables, choisis dans une liste unique.": "Extend your monthly audit, PDF report and export quotas with stackable packs, chosen from a single list.",
+    "Packs d'audits +200 et +1 000": "+200 and +1,000 audit packs",
+    "Cumulables (jusqu'à 20 packs)": "Stackable (up to 20 packs)",
+    "Annulables à tout moment": "Cancel anytime",
   };
   // Merge without overriding curated entries above
   Object.keys(FP_I18N_EN_EXTRA).forEach(function(k) {
@@ -26986,6 +27080,19 @@ function bindGlobalEvents() {
     "Comparer les audits": "Comparar las auditorías",
     "Comparaisons enregistrées": "Comparaciones guardadas",
     "Aucun audit plus récent pour cette URL": "Ninguna auditoría más reciente para esta URL",
+    "Dès": "Desde",
+    "Ajouter au panier →": "Añadir al carrito →",
+    "Additional Usage Packs": "Additional Usage Packs",
+    "Choisissez un pack de quotas, la quantité, puis ajoutez-le au panier : le paiement passe par le tunnel standard.": "Elige un pack de cuotas y la cantidad, y añádelo al carrito: el pago pasa por el proceso de pago estándar.",
+    "Voir les packs →": "Ver los packs →",
+    "AI Intelligence": "Inteligencia artificial",
+    "Capacity & Storage": "Capacidad y almacenamiento",
+    "Integrations & Enterprise": "Integraciones y Enterprise",
+    "4 packs de quotas à la carte": "4 packs de cuotas a la carta",
+    "Étendez vos quotas mensuels d'audits, de rapports PDF et d'exports avec des packs cumulables, choisis dans une liste unique.": "Amplía tus cuotas mensuales de auditorías, informes PDF y exportaciones con packs acumulables, elegidos en una única lista.",
+    "Packs d'audits +200 et +1 000": "Packs de auditorías +200 y +1 000",
+    "Cumulables (jusqu'à 20 packs)": "Acumulables (hasta 20 packs)",
+    "Annulables à tout moment": "Cancelables en cualquier momento",
     },
     de: {
     "Cette intégration CRM n’est pas encore disponible.": "Diese CRM-Integration ist noch nicht verfügbar.",

@@ -50,12 +50,17 @@ const PLANS = ["standard", "pro", "ultra"] as const;
 type PlanId = (typeof PLANS)[number];
 const PLAN_LABEL: Record<PlanId, string> = { standard: "Standard", pro: "Pro", ultra: "Ultra" };
 const REMOVED = ["aiWorkspaceLaunch", "prioritySupport"];
+/** Anciennes clés remplacées par le catalogue cible : ni carte, ni pricing, ni API publique de vente (droits acquis conservés côté serveur). */
+const RETIRED = ["gbpSlots10", "reviewIntelligence", "abTestingAI", "aiWorkflows"];
+const INCLUSION_ONLY = ["advancedSeoLab", "backlinkIntelligence", "whiteLabel", "enterprisePermissions", "advancedWebhooks"];
+const USAGE_PACKS = ["auditsPack200", "auditsPack1000", "pdfPack200", "exportsPack1000"];
 const CREDIT_KEYS = ["aiCreditsPack50k", "aiCreditsPack200k", "aiCreditsPack500k"];
 
 interface CatalogAddon {
   key: string; name: string; priceEur: number; priceMinor: number; oneTime: boolean; quantity: boolean;
   availability: string; comingSoon: boolean; beta: boolean; allowedPlans: string[];
   includedOnly: boolean; purchasable: boolean; includedByPlan: Record<string, boolean>;
+  showAsCard: boolean; inclusionOnly: boolean; section: string | null; cardGroup: string | null;
 }
 interface Catalog { addons: CatalogAddon[]; includedByPlan: Record<string, string[]> }
 
@@ -116,8 +121,19 @@ describe("(d) /api/plans/catalog : invariants", () => {
     for (const k of ["enterprisePermissions", "advancedWebhooks", "whiteLabel", "advancedSeoLab", "backlinkIntelligence"]) {
       expect(open.addons.find((a) => a.key === k)?.includedOnly, k).toBe(true);
     }
-    for (const k of ["globalMonitoring", "slaMonitoring", "agencyPacks", "crmIntegration", "aiGbpPosting", "aiContentStrategist", "abTestingAI", "aiExecutiveReport", "aiWorkflows", "ssoEnterprise", "gbpSlots10", "reviewIntelligence", "customDomain"]) {
+    for (const k of ["globalMonitoring", "slaMonitoring", "agencyPacks", "crmIntegration", "aiGbpPosting", "aiContentStrategist", "aiExecutiveReport", "ssoEnterprise", "customDomain"]) {
       expect(open.addons.find((a) => a.key === k)?.comingSoon, k).toBe(true);
+    }
+  });
+  it("anciennes clés remplacées : jamais publiées par l'API (ni garde fermée, ni ouverte), ni vendables", () => {
+    for (const cat of [closed, open]) {
+      const keys = cat.addons.map((a) => a.key);
+      for (const k of RETIRED) expect(keys, `${k} publié`).not.toContain(k);
+    }
+    for (const k of RETIRED) {
+      expect(plans.RETIRED_ADDONS.has(k), `${k} dans RETIRED_ADDONS`).toBe(true);
+      expect(plans.ADDON_DEFINITIONS[k], `${k} garde sa définition (droits acquis)`).toBeDefined();
+      expect(() => createBillingQuote({ plan: "pro", addons: { [k]: true } }), k).toThrow(/ADDON_(COMING_SOON|RETIRED)/);
     }
   });
   it("garde prix : les add-ons garde prix sont absents du catalogue sans variable, publies et achetables avec", () => {
@@ -143,10 +159,10 @@ interface PricingCard {
   buy: string[] | null; incl: string[] | null; raw: string;
 }
 function pricingCards(): PricingCard[] {
-  const start = pricing.indexOf('<div class="fp-addons-grid"');
-  const end = pricing.indexOf('<div class="fp-show-more-wrap">', start);
+  const start = pricing.indexOf('<div class="fp-addons-sections"');
+  const end = pricing.indexOf("</section>", start);
   const grid = pricing.slice(start, end);
-  return grid.split('<div class="fp-addon-card').slice(1).map((raw) => {
+  return grid.split('<div class="fp-addon-card').slice(1).filter((raw) => /data-addon-key="/.test(raw.slice(0, raw.indexOf(">")))).map((raw) => {
     const head = raw.slice(0, raw.indexOf(">"));
     const attr = (n: string) => new RegExp(`${n}="([^"]*)"`).exec(head)?.[1] ?? "";
     const price = /<div class="fp-addon-price">([\s\S]*?)<\/div>/.exec(raw);
@@ -173,8 +189,14 @@ describe("(b) pricing.html : cartes d'add-ons = catalogue", () => {
   const cards = pricingCards();
   const byKey = new Map(cards.map((c) => [c.key, c]));
 
-  it("chaque carte a une cle unique du catalogue (garde prix ouverte), jamais une cle retiree", () => {
+  it("chaque carte a une cle unique du catalogue (garde prix ouverte), jamais une cle retiree, remplacee ou incluse seulement", () => {
     expect(cards.every((c) => c.key), "data-addon-key manquant").toBe(true);
+    for (const c of cards) {
+      expect(INCLUSION_ONLY, `${c.key} : fonctionnalité incluse, pas une carte`).not.toContain(c.key);
+      expect(RETIRED, `${c.key} : clé remplacée`).not.toContain(c.key);
+      expect(USAGE_PACKS, `${c.key} : pack regroupé dans « Additional Usage Packs »`).not.toContain(c.key);
+    }
+    expect(pricing).not.toContain("fp-addon-hidden\" data-addon-key");
     expect(new Set(cards.map((c) => c.key)).size).toBe(cards.length);
     const known = new Set(open.addons.map((a) => a.key));
     for (const c of cards) expect(known.has(c.key), `${c.key} absent du catalogue`).toBe(true);
@@ -182,10 +204,10 @@ describe("(b) pricing.html : cartes d'add-ons = catalogue", () => {
     expect(pricing).not.toMatch(/AI Workspace Launch/i);
   });
 
-  it("tout add-on achetable, bientot disponible ou inclus uniquement a sa carte (hors packs de credits)", () => {
+  it("tout add-on du catalogue marqué showAsCard a sa carte ; les autres n'en ont pas (hors packs de credits)", () => {
     for (const a of open.addons) {
       if (CREDIT_KEYS.includes(a.key)) continue;
-      expect(byKey.has(a.key), `${a.key} sans carte sur pricing.html`).toBe(true);
+      expect(byKey.has(a.key), `${a.key} (showAsCard=${a.showAsCard}) sur pricing.html`).toBe(a.showAsCard);
     }
   });
 
@@ -303,8 +325,9 @@ describe("(b) pricing.html : tableau comparatif = catalogue, plan par plan", () 
   });
 
   it("les libelles de comptage (« N de plus ») sont exacts", () => {
-    const addonHidden = pricingCards().filter((c) => c.raw.includes("fp-addon-hidden") && !c.hidden).length;
-    expect(pricing).toContain(`Voir tous les add-ons (${addonHidden} de plus)`);
+    // Plus de bouton « Voir tous les add-ons » : les 32 cartes sont toutes visibles, groupées par section.
+    expect(pricing).not.toContain("fp-addon-toggle");
+    expect(pricingCards().filter((c) => c.raw.includes("fp-addon-hidden")), "carte masquée par défaut").toEqual([]);
     const trs = table.match(/<tr[^>]*>/g) ?? [];
     const cmpHidden = trs.filter((t) => /fp-cmp-hidden/.test(t) && !/data-addon-gated/.test(t)).length;
     expect(pricing).toContain(`Voir toutes les fonctionnalités (${cmpHidden} de plus)`);
@@ -355,8 +378,12 @@ describe.each(dashboards)("(a) dashboard Billing > Add-ons (%s)", (_file, src) =
 
   it("meme nom que le catalogue ; aucune cle retiree ; cle garde prix <=> gated:true", () => {
     const names = new Map(open.addons.map((a) => [a.key, a.name]));
+    names.set("additionalUsagePacks", "Additional Usage Packs"); // carte regroupée : pas une clé d'add-on
     for (const c of cards) {
       expect(REMOVED, `${c.key} retire`).not.toContain(c.key);
+      expect(RETIRED, `${c.key} remplacee`).not.toContain(c.key);
+      expect(INCLUSION_ONLY, `${c.key} fonctionnalité incluse : pas une carte`).not.toContain(c.key);
+      expect(USAGE_PACKS, `${c.key} pack regroupé`).not.toContain(c.key);
       expect(names.get(c.key), `${c.key} absent du catalogue`).toBeDefined();
       expect(c.name, `nom ${c.key}`).toBe(names.get(c.key));
       expect(c.gated, `${c.key} gated`).toBe(gatedKeys.includes(c.key));
@@ -364,12 +391,13 @@ describe.each(dashboards)("(a) dashboard Billing > Add-ons (%s)", (_file, src) =
     expect(src).not.toMatch(/AI Workspace Launch/i);
   });
 
-  it("une carte pour tout add-on achetable, bientot disponible ou inclus uniquement (hors credits)", () => {
+  it("une carte pour tout add-on marqué showAsCard par le catalogue ; aucune pour les autres (hors credits)", () => {
     const have = new Set(cards.map((c) => c.key));
     for (const a of open.addons) {
       if (CREDIT_KEYS.includes(a.key)) continue;
-      expect(have.has(a.key), `${a.key} sans carte Billing`).toBe(true);
+      expect(have.has(a.key), `${a.key} (showAsCard=${a.showAsCard}) dans la grille Billing`).toBe(a.showAsCard);
     }
+    expect(have.has("additionalUsagePacks"), "carte regroupée Additional Usage Packs").toBe(true);
   });
 
   it("la surcharge locale coming_soon ne porte que sur des add-ons coming_soon du catalogue", () => {
@@ -538,14 +566,18 @@ describe("(c) checkout.html : panier en francais ET en anglais", () => {
       "Non disponible avec votre forfait", "Cet add-on n'est pas disponible à l'achat", "Bientôt", "Tous les forfaits",
       "Achat : Standard · Pro · Ultra", "Achat : Pro · Ultra", "Achat : Ultra", "Inclus : Pro · Ultra", "Inclus : Ultra",
       "Inclus : Tous les forfaits", "✓ Inclus avec Pro · Ultra", "✓ Inclus dans tous les forfaits", "✓ Inclus avec Ultra",
-      "Inclus · Bientôt", "Add-ons à la carte", `Voir tous les add-ons (${pricingCards().filter((c) => c.raw.includes("fp-addon-hidden") && !c.hidden).length} de plus)`,
+      "Inclus · Bientôt", "Add-ons à la carte", "Voir les packs →", "Dès 12€",
       "Retirés du panier (non disponibles avec ce forfait ou bientôt disponibles) : Pack PDF +200",
     ];
     const missing = needed.filter((n) => !t(n));
     expect(missing).toEqual([]);
     // Les descriptions des cartes ajoutees (packs, garde prix) sont traduites.
     const descs = pricingCards().map((c) => strip(/<div class="fp-addon-desc">([\s\S]*?)<\/div>/.exec(c.raw)![1]!));
-    const undescribed = descs.filter((d) => !t(d));
+    const usageDesc = strip(/data-addon-card="additionalUsagePacks"[\s\S]*?<div class="fp-addon-desc">([\s\S]*?)<\/div>/.exec(pricing)![1]!);
+    const modalSub = strip(/<p class="fp-modal-sub">([\s\S]*?)<\/p>/.exec(pricing)![1]!);
+    const packDescs = [...pricing.matchAll(/<div class="fp-pack-desc">([\s\S]*?)<\/div>/g)].map((m) => strip(m[1]!));
+    expect(packDescs).toHaveLength(4);
+    const undescribed = [...descs, usageDesc, modalSub, ...packDescs].filter((d) => !t(d));
     expect(undescribed, "descriptions de cartes sans traduction anglaise").toEqual([]);
   });
 });

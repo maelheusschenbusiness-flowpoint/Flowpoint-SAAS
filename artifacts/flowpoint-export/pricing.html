@@ -207,6 +207,25 @@
     .fp-addon-card[hidden] { display: none !important; }
     .fp-addon-card.fp-addon-hidden { display: none; }
     .fp-addon-card.fp-addon-hidden.visible { display: flex; }
+    /* Catalogue cible : 8 sections (titre + grille) ; la carte « Additional Usage Packs » ouvre une modale. */
+    .fp-addons-sections { display: flex; flex-direction: column; gap: 32px; }
+    .fp-addon-section-title { font-size: 16px; font-weight: 800; margin: 0 0 12px; letter-spacing: -0.2px; }
+    .fp-modal-overlay { position: fixed; inset: 0; z-index: 1000; background: rgba(15,23,42,0.55); display: flex; align-items: center; justify-content: center; padding: 16px; }
+    .fp-modal-overlay[hidden] { display: none !important; }
+    .fp-modal-box { position: relative; width: 100%; max-width: 640px; max-height: 90vh; overflow-y: auto; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 14px; padding: 24px; box-shadow: var(--shadow); }
+    .fp-modal-close { position: absolute; top: 10px; right: 12px; width: 32px; height: 32px; border: 1px solid var(--border); background: var(--bg); color: var(--text); border-radius: 8px; font-size: 18px; line-height: 1; cursor: pointer; }
+    .fp-modal-title { font-size: 18px; font-weight: 800; margin: 0 0 6px; padding-right: 40px; }
+    .fp-modal-sub { font-size: 13px; color: var(--text-soft); margin: 0 0 16px; line-height: 1.5; }
+    .fp-pack-list { display: flex; flex-direction: column; }
+    .fp-pack-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; padding: 14px 0; border-top: 1px solid var(--border); }
+    .fp-pack-row[hidden] { display: none !important; }
+    .fp-pack-info { flex: 1; min-width: 180px; }
+    .fp-pack-name { font-size: 13px; font-weight: 700; }
+    .fp-pack-desc { font-size: 12px; color: var(--text-soft); line-height: 1.45; margin-top: 2px; }
+    .fp-pack-buy { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .fp-pack-price { font-size: 15px; font-weight: 800; color: var(--blue); white-space: nowrap; }
+    .fp-pack-price span { font-size: 11px; font-weight: 400; color: var(--text-muted); }
+    .fp-pack-buy .fp-addon-actions { width: auto; }
     .fp-addon-top { display: flex; align-items: center; gap: 10px; }
     .fp-addon-icon { font-size: 20px; line-height: 1; flex-shrink: 0; }
     .fp-addon-name { font-size: 13px; font-weight: 700; line-height: 1.3; }
@@ -475,7 +494,11 @@
   <h2 class="fp-section-title">Personnalisez avec des add-ons</h2>
   <p class="fp-section-sub">Activez uniquement ce dont vous avez besoin — facturé immédiatement par Stripe, annulable à tout moment.</p>
 
-  <div class="fp-addons-grid" id="fp-addons-grid">
+  <div class="fp-addons-sections" id="fp-addons-grid">
+
+    <div class="fp-addon-section" id="fp-addon-sec-monitoring" data-section="Monitoring">
+      <h3 class="fp-addon-section-title">Monitoring</h3>
+      <div class="fp-addons-grid">
 
     <div class="fp-addon-card" data-addon-key="monitorsPack10" data-addon-state="available">
       <div class="fp-addon-top"><span class="fp-addon-icon">📡</span><div class="fp-addon-name">+10 Monitors</div></div>
@@ -527,14 +550,12 @@
       </div>
     </div>
 
-    <div class="fp-addon-card" data-addon-key="advancedSeoLab" data-addon-state="included_only">
-      <div class="fp-addon-top"><span class="fp-addon-icon">🔍</span><div class="fp-addon-name">Advanced SEO Lab</div></div>
-      <div class="fp-addon-desc">Analyses SEO approfondies, audit de structure, détection d'erreurs techniques avancées et recommandations priorisées par impact.</div>
-      <div class="fp-addon-plans"><span class="fp-ap-incl">Inclus : Pro · Ultra</span></div>
-      <div class="fp-addon-bottom">
-        <div class="fp-addon-price-incl">✓ Inclus avec Pro · Ultra</div>
       </div>
     </div>
+
+    <div class="fp-addon-section" id="fp-addon-sec-seo" data-section="SEO">
+      <h3 class="fp-addon-section-title">SEO</h3>
+      <div class="fp-addons-grid">
 
     <div class="fp-addon-card" data-addon-key="keywordDomination" data-addon-state="available">
       <div class="fp-addon-top"><span class="fp-addon-icon">🎯</span><div class="fp-addon-name">Keyword Domination Engine</div></div>
@@ -543,16 +564,6 @@
       <div class="fp-addon-bottom">
         <div class="fp-addon-price">39€<span> / mois</span></div>
         <div class="fp-addon-actions"><button class="fp-addon-btn" onclick="addToCart(this,'keywordDomination',false)">Activer →</button></div>
-      </div>
-    </div>
-
-    <div class="fp-addon-card" data-addon-key="backlinkIntelligence" data-addon-state="included_only">
-      <div class="fp-addon-top"><span class="fp-addon-icon">🔗</span><div class="fp-addon-name">Backlink Intelligence</div></div>
-      <div class="fp-addon-desc">Analysez votre profil de backlinks, détectez les liens toxiques, suivez les nouveaux liens et explorez les opportunités de netlinking.</div>
-      <div class="fp-addon-plans"><span class="fp-ap-incl">Inclus : Pro · Ultra</span></div>
-      <span class="fp-beta-badge" style="display:block;font-size:11px;font-weight:600;color:#f59e0b;margin-bottom:4px">🧪 Bêta</span>
-      <div class="fp-addon-bottom">
-        <div class="fp-addon-price-incl">✓ Inclus avec Pro · Ultra</div>
       </div>
     </div>
 
@@ -565,34 +576,54 @@
       </div>
     </div>
 
-    <div class="fp-addon-card fp-addon-hidden" data-addon-key="gbpSlots10" data-addon-state="coming_soon">
-      <div class="fp-addon-top"><span class="fp-addon-icon">📍</span><div class="fp-addon-name">+10 Emplacements GBP</div></div>
-      <div class="fp-addon-desc">Gérez 10 établissements Google Business Profile supplémentaires : fiches, horaires, photos et avis depuis une interface centralisée.</div>
+    <div class="fp-addon-card" data-addon-key="seoContentDecayRadar" data-addon-state="available" data-addon-gated="1" hidden>
+      <div class="fp-addon-top"><span class="fp-addon-icon">📉</span><div class="fp-addon-name">SEO Content Decay Radar</div></div>
+      <div class="fp-addon-desc">Repère les baisses de clics, de position et les CTR faibles par rapport aux pages GSC comparables.</div>
+      <div class="fp-addon-plans"><span class="fp-ap-buy">Achat : Tous les forfaits</span></div>
       <div class="fp-addon-bottom">
-        <div class="fp-addon-price">19€<span> / pack / mois</span></div>
-        <div class="fp-addon-actions"><button class="fp-addon-btn fp-addon-btn-soon" disabled title="Bientôt disponible" style="opacity:0.6;cursor:not-allowed;background:rgba(148,163,184,0.15);color:#94a3b8;border:1px solid rgba(148,163,184,0.3)">🚧 Bientôt disponible</button></div>
+        <div class="fp-addon-price">12€<span> / mois</span></div>
+        <div class="fp-addon-actions"><button class="fp-addon-btn" onclick="addToCart(this,'seoContentDecayRadar',false)">Activer →</button></div>
       </div>
     </div>
 
-    <div class="fp-addon-card fp-addon-hidden" data-addon-key="aiGbpPosting" data-addon-state="coming_soon">
-      <div class="fp-addon-top"><span class="fp-addon-icon">📝</span><div class="fp-addon-name">AI GBP Posting</div></div>
-      <div class="fp-addon-desc">Publication automatique de posts Google Business Profile générés par l'IA : actualités, offres, événements — programmés et optimisés.</div>
+    <div class="fp-addon-card" data-addon-key="seoChangeImpact" data-addon-state="available" data-addon-gated="1" hidden>
+      <div class="fp-addon-top"><span class="fp-addon-icon">↕️</span><div class="fp-addon-name">SEO Change Impact</div></div>
+      <div class="fp-addon-desc">Comparez les variations réellement mesurées entre audits SEO terminés.</div>
+      <div class="fp-addon-plans"><span class="fp-ap-buy">Achat : Tous les forfaits</span></div>
       <div class="fp-addon-bottom">
-        <div class="fp-addon-price">29€<span> / mois</span></div>
-        <div class="fp-addon-actions"><button class="fp-addon-btn fp-addon-btn-soon" disabled title="Bientôt disponible" style="opacity:0.6;cursor:not-allowed;background:rgba(148,163,184,0.15);color:#94a3b8;border:1px solid rgba(148,163,184,0.3)">🚧 Bientôt disponible</button></div>
+        <div class="fp-addon-price">15€<span> / mois</span></div>
+        <div class="fp-addon-actions"><button class="fp-addon-btn" onclick="addToCart(this,'seoChangeImpact',false)">Activer →</button></div>
       </div>
     </div>
 
-    <div class="fp-addon-card fp-addon-hidden" data-addon-key="reviewIntelligence" data-addon-state="coming_soon">
-      <div class="fp-addon-top"><span class="fp-addon-icon">⭐</span><div class="fp-addon-name">Review Intelligence</div></div>
-      <div class="fp-addon-desc">Transformez vos avis Google en levier de croissance. L'IA analyse la sémantique, identifie les thèmes récurrents et suggère des réponses prioritaires.</div>
+    <div class="fp-addon-card" data-addon-key="technicalSeoFixVerification" data-addon-state="available" data-addon-gated="1" hidden>
+      <div class="fp-addon-top"><span class="fp-addon-icon">🛠️</span><div class="fp-addon-name">Technical SEO Fix Verification</div></div>
+      <div class="fp-addon-desc">Comparez le nombre de problèmes signalés entre deux audits de la même URL.</div>
+      <div class="fp-addon-plans"><span class="fp-ap-buy">Achat : Tous les forfaits</span></div>
       <div class="fp-addon-bottom">
         <div class="fp-addon-price">19€<span> / mois</span></div>
-        <div class="fp-addon-actions"><button class="fp-addon-btn fp-addon-btn-soon" disabled title="Bientôt disponible" style="opacity:0.6;cursor:not-allowed;background:rgba(148,163,184,0.15);color:#94a3b8;border:1px solid rgba(148,163,184,0.3)">🚧 Bientôt disponible</button></div>
+        <div class="fp-addon-actions"><button class="fp-addon-btn" onclick="addToCart(this,'technicalSeoFixVerification',false)">Activer →</button></div>
       </div>
     </div>
 
-    <div class="fp-addon-card fp-addon-hidden" data-addon-key="localDominationMaps" data-addon-state="available">
+    <div class="fp-addon-card" data-addon-key="organicCampaignTracker" data-addon-state="available" data-addon-gated="1" hidden>
+      <div class="fp-addon-top"><span class="fp-addon-icon">🎯</span><div class="fp-addon-name">Organic Campaign Tracker</div></div>
+      <div class="fp-addon-desc">Suivez les objectifs de clics et de position à partir des données GSC mesurées.</div>
+      <div class="fp-addon-plans"><span class="fp-ap-buy">Achat : Tous les forfaits</span></div>
+      <div class="fp-addon-bottom">
+        <div class="fp-addon-price">12€<span> / mois</span></div>
+        <div class="fp-addon-actions"><button class="fp-addon-btn" onclick="addToCart(this,'organicCampaignTracker',false)">Activer →</button></div>
+      </div>
+    </div>
+
+      </div>
+    </div>
+
+    <div class="fp-addon-section" id="fp-addon-sec-local-seo" data-section="Local SEO">
+      <h3 class="fp-addon-section-title">Local SEO</h3>
+      <div class="fp-addons-grid">
+
+    <div class="fp-addon-card" data-addon-key="localDominationMaps" data-addon-state="available">
       <div class="fp-addon-top"><span class="fp-addon-icon">🗺️</span><div class="fp-addon-name">Local Domination Maps</div></div>
       <div class="fp-addon-desc">Heatmaps de visibilité locale, analyse de la présence dans le pack local Google et stratégie pour dominer les recherches "près de moi".</div>
       <div class="fp-addon-plans"><span class="fp-ap-buy">Achat : Pro · Ultra</span></div>
@@ -602,7 +633,53 @@
       </div>
     </div>
 
-    <div class="fp-addon-card fp-addon-hidden" data-addon-key="aiCro" data-addon-state="beta">
+    <div class="fp-addon-card" data-addon-key="gbpPerformanceLeads" data-addon-state="available" data-addon-gated="1" hidden>
+      <div class="fp-addon-top"><span class="fp-addon-icon">📊</span><div class="fp-addon-name">GBP Performance & Leads</div></div>
+      <div class="fp-addon-desc">Performances GBP réelles, objectifs configurables et alertes de baisse des actions locales.</div>
+      <div class="fp-addon-plans"><span class="fp-ap-buy">Achat : Tous les forfaits</span></div>
+      <div class="fp-addon-bottom">
+        <div class="fp-addon-price">15€<span> / mois</span></div>
+        <div class="fp-addon-actions"><button class="fp-addon-btn" onclick="addToCart(this,'gbpPerformanceLeads',false)">Activer →</button></div>
+      </div>
+    </div>
+
+    <div class="fp-addon-card" data-addon-key="localLandingOpportunities" data-addon-state="available" data-addon-gated="1" hidden>
+      <div class="fp-addon-top"><span class="fp-addon-icon">🗺️</span><div class="fp-addon-name">Local Landing Opportunities</div></div>
+      <div class="fp-addon-desc">Repérez les recherches locales réelles qui justifient une page de service ou de zone.</div>
+      <div class="fp-addon-plans"><span class="fp-ap-buy">Achat : Tous les forfaits</span></div>
+      <div class="fp-addon-bottom">
+        <div class="fp-addon-price">15€<span> / mois</span></div>
+        <div class="fp-addon-actions"><button class="fp-addon-btn" onclick="addToCart(this,'localLandingOpportunities',false)">Activer →</button></div>
+      </div>
+    </div>
+
+    <div class="fp-addon-card" data-addon-key="localPresenceOptimizer" data-addon-state="available" data-addon-gated="1" hidden>
+      <div class="fp-addon-top"><span class="fp-addon-icon">📍</span><div class="fp-addon-name">Local Presence Optimizer</div></div>
+      <div class="fp-addon-desc">Priorisation des informations manquantes sur vos fiches GBP</div>
+      <div class="fp-addon-plans"><span class="fp-ap-buy">Achat : Pro · Ultra</span></div>
+      <div class="fp-addon-bottom">
+        <div class="fp-addon-price">9€<span> / mois</span></div>
+        <div class="fp-addon-actions"><button class="fp-addon-btn" onclick="addToCart(this,'localPresenceOptimizer',false)">Activer →</button></div>
+      </div>
+    </div>
+
+    <div class="fp-addon-card" data-addon-key="aiGbpPosting" data-addon-state="coming_soon">
+      <div class="fp-addon-top"><span class="fp-addon-icon">📝</span><div class="fp-addon-name">AI GBP Posting</div></div>
+      <div class="fp-addon-desc">Publication automatique de posts Google Business Profile générés par l'IA : actualités, offres, événements — programmés et optimisés.</div>
+      <div class="fp-addon-bottom">
+        <div class="fp-addon-price">29€<span> / mois</span></div>
+        <div class="fp-addon-actions"><button class="fp-addon-btn fp-addon-btn-soon" disabled title="Bientôt disponible" style="opacity:0.6;cursor:not-allowed;background:rgba(148,163,184,0.15);color:#94a3b8;border:1px solid rgba(148,163,184,0.3)">🚧 Bientôt disponible</button></div>
+      </div>
+    </div>
+
+      </div>
+    </div>
+
+    <div class="fp-addon-section" id="fp-addon-sec-conversion" data-section="Conversion">
+      <h3 class="fp-addon-section-title">Conversion</h3>
+      <div class="fp-addons-grid">
+
+    <div class="fp-addon-card" data-addon-key="aiCro" data-addon-state="beta">
       <div class="fp-addon-top"><span class="fp-addon-icon">🎯</span><div class="fp-addon-name">AI CRO Strategist</div></div>
       <div class="fp-addon-desc">Recommandations d'optimisation de conversion priorisées par impact estimé — moins de tests hasardeux, plus de résultats concrets et mesurables.</div>
       <div class="fp-addon-plans"><span class="fp-ap-buy">Achat : Pro · Ultra</span></div>
@@ -613,7 +690,17 @@
       </div>
     </div>
 
-    <div class="fp-addon-card fp-addon-hidden" data-addon-key="behavioralAI" data-addon-state="beta">
+    <div class="fp-addon-card" data-addon-key="conversionOpportunityEngine" data-addon-state="available" data-addon-gated="1" hidden>
+      <div class="fp-addon-top"><span class="fp-addon-icon">📈</span><div class="fp-addon-name">Conversion Opportunity Engine</div></div>
+      <div class="fp-addon-desc">Repérez les pages à optimiser à partir des sessions et conversions GA4 mesurées.</div>
+      <div class="fp-addon-plans"><span class="fp-ap-buy">Achat : Tous les forfaits</span></div>
+      <div class="fp-addon-bottom">
+        <div class="fp-addon-price">12€<span> / mois</span></div>
+        <div class="fp-addon-actions"><button class="fp-addon-btn" onclick="addToCart(this,'conversionOpportunityEngine',false)">Activer →</button></div>
+      </div>
+    </div>
+
+    <div class="fp-addon-card" data-addon-key="behavioralAI" data-addon-state="beta">
       <div class="fp-addon-top"><span class="fp-addon-icon">🧠</span><div class="fp-addon-name">Behavioral AI</div></div>
       <div class="fp-addon-desc">Comprenez le comportement réel de vos visiteurs. Parcours, hésitations, abandons — l'IA comportementale traduit chaque signal en insight actionable.</div>
       <div class="fp-addon-plans"><span class="fp-ap-buy">Achat : Pro · Ultra</span><span class="fp-ap-incl">Inclus : Ultra</span></div>
@@ -624,7 +711,7 @@
       </div>
     </div>
 
-    <div class="fp-addon-card fp-addon-hidden" data-addon-key="revenueLeak" data-addon-state="beta">
+    <div class="fp-addon-card" data-addon-key="revenueLeak" data-addon-state="beta">
       <div class="fp-addon-top"><span class="fp-addon-icon">💸</span><div class="fp-addon-name">Revenue Leak AI</div></div>
       <div class="fp-addon-desc">Trouvez l'argent que vous perdez sans le savoir. L'IA identifie les pages qui freinent les conversions et chiffre l'impact financier de chaque fuite.</div>
       <div class="fp-addon-plans"><span class="fp-ap-buy">Achat : Pro · Ultra</span></div>
@@ -635,25 +722,14 @@
       </div>
     </div>
 
-    <div class="fp-addon-card fp-addon-hidden" data-addon-key="abTestingAI" data-addon-state="coming_soon">
-      <div class="fp-addon-top"><span class="fp-addon-icon">🔬</span><div class="fp-addon-name">AB Testing IA</div></div>
-      <div class="fp-addon-desc">Tests A/B guidés par l'IA : hypothèses automatiques, segmentation intelligente et analyse statistique des résultats sans expertise technique.</div>
-      <div class="fp-addon-bottom">
-        <div class="fp-addon-price">24€<span> / mois</span></div>
-        <div class="fp-addon-actions"><button class="fp-addon-btn fp-addon-btn-soon" disabled title="Bientôt disponible" style="opacity:0.6;cursor:not-allowed;background:rgba(148,163,184,0.15);color:#94a3b8;border:1px solid rgba(148,163,184,0.3)">🚧 Bientôt disponible</button></div>
       </div>
     </div>
 
-    <div class="fp-addon-card fp-addon-hidden" data-addon-key="whiteLabel" data-addon-state="included_only">
-      <div class="fp-addon-top"><span class="fp-addon-icon">🏷️</span><div class="fp-addon-name">White-Label Exports</div></div>
-      <div class="fp-addon-desc">Rapports et exports entièrement brandés à votre image. Logo, couleurs, domaine client — vos clients voient votre agence, pas FlowPoint.</div>
-      <div class="fp-addon-plans"><span class="fp-ap-incl">Inclus : Tous les forfaits</span></div>
-      <div class="fp-addon-bottom">
-        <div class="fp-addon-price-incl">✓ Inclus dans tous les forfaits</div>
-      </div>
-    </div>
+    <div class="fp-addon-section" id="fp-addon-sec-reporting" data-section="Reporting">
+      <h3 class="fp-addon-section-title">Reporting</h3>
+      <div class="fp-addons-grid">
 
-    <div class="fp-addon-card fp-addon-hidden" data-addon-key="agencyPacks" data-addon-state="coming_soon">
+    <div class="fp-addon-card" data-addon-key="agencyPacks" data-addon-state="coming_soon">
       <div class="fp-addon-top"><span class="fp-addon-icon">📦</span><div class="fp-addon-name">Agency Reporting Packs</div></div>
       <div class="fp-addon-desc">Le bundle reporting ultime pour les agences : templates multi-clients, rapports automatisés et distribution planifiée en marque blanche.</div>
       <div class="fp-addon-bottom">
@@ -662,7 +738,7 @@
       </div>
     </div>
 
-    <div class="fp-addon-card fp-addon-hidden" data-addon-key="aiExecutiveReport" data-addon-state="coming_soon">
+    <div class="fp-addon-card" data-addon-key="aiExecutiveReport" data-addon-state="coming_soon">
       <div class="fp-addon-top"><span class="fp-addon-icon">📊</span><div class="fp-addon-name">AI Executive Reporting</div></div>
       <div class="fp-addon-desc">Chaque semaine, l'IA génère une synthèse C-level prête à partager : performances SEO, alertes critiques, opportunités prioritaires.</div>
       <div class="fp-addon-bottom">
@@ -671,7 +747,24 @@
       </div>
     </div>
 
-    <div class="fp-addon-card fp-addon-hidden" data-addon-key="aiForecasting" data-addon-state="beta">
+    <div class="fp-addon-card" data-addon-key="agencyPortfolioPriorities" data-addon-state="available" data-addon-gated="1" hidden>
+      <div class="fp-addon-top"><span class="fp-addon-icon">🗂️</span><div class="fp-addon-name">Agency Portfolio Priorities</div></div>
+      <div class="fp-addon-desc">Priorisez les sites clients selon les audits SEO et les clics organiques réellement mesurés.</div>
+      <div class="fp-addon-plans"><span class="fp-ap-buy">Achat : Tous les forfaits</span></div>
+      <div class="fp-addon-bottom">
+        <div class="fp-addon-price">19€<span> / mois</span></div>
+        <div class="fp-addon-actions"><button class="fp-addon-btn" onclick="addToCart(this,'agencyPortfolioPriorities',false)">Activer →</button></div>
+      </div>
+    </div>
+
+      </div>
+    </div>
+
+    <div class="fp-addon-section" id="fp-addon-sec-ai-intelligence" data-section="AI Intelligence">
+      <h3 class="fp-addon-section-title">AI Intelligence</h3>
+      <div class="fp-addons-grid">
+
+    <div class="fp-addon-card" data-addon-key="aiForecasting" data-addon-state="beta">
       <div class="fp-addon-top"><span class="fp-addon-icon">📈</span><div class="fp-addon-name">AI Forecasting Engine</div></div>
       <div class="fp-addon-desc">Anticipez l'avenir avec des modèles prédictifs entraînés sur vos données réelles. Trafic, conversions, revenus — les 90 prochains jours projetés.</div>
       <div class="fp-addon-plans"><span class="fp-ap-buy">Achat : Pro · Ultra</span><span class="fp-ap-incl">Inclus : Ultra</span></div>
@@ -682,7 +775,7 @@
       </div>
     </div>
 
-    <div class="fp-addon-card fp-addon-hidden" data-addon-key="marketIntelligence" data-addon-state="beta">
+    <div class="fp-addon-card" data-addon-key="marketIntelligence" data-addon-state="beta">
       <div class="fp-addon-top"><span class="fp-addon-icon">🌐</span><div class="fp-addon-name">AI Market Intelligence</div></div>
       <div class="fp-addon-desc">Surveillez votre marché en temps réel : positions concurrentes, tendances de requêtes, opportunités émergentes — soyez premier à agir.</div>
       <div class="fp-addon-plans"><span class="fp-ap-buy">Achat : Pro · Ultra</span></div>
@@ -693,16 +786,14 @@
       </div>
     </div>
 
-    <div class="fp-addon-card fp-addon-hidden" data-addon-key="aiWorkflows" data-addon-state="coming_soon">
-      <div class="fp-addon-top"><span class="fp-addon-icon">⚙️</span><div class="fp-addon-name">AI Automation Workflows</div></div>
-      <div class="fp-addon-desc">Automatisez votre veille et vos alertes sur mesure. Des workflows pilotés par l'IA déclenchent des actions automatiquement — Slack, email, tâche CRM.</div>
-      <div class="fp-addon-bottom">
-        <div class="fp-addon-price">34€<span> / mois</span></div>
-        <div class="fp-addon-actions"><button class="fp-addon-btn fp-addon-btn-soon" disabled title="Bientôt disponible" style="opacity:0.6;cursor:not-allowed;background:rgba(148,163,184,0.15);color:#94a3b8;border:1px solid rgba(148,163,184,0.3)">🚧 Bientôt disponible</button></div>
       </div>
     </div>
 
-    <div class="fp-addon-card fp-addon-hidden" data-addon-key="extraSeats" data-addon-state="available">
+    <div class="fp-addon-section" id="fp-addon-sec-capacity-storage" data-section="Capacity & Storage">
+      <h3 class="fp-addon-section-title">Capacity & Storage</h3>
+      <div class="fp-addons-grid">
+
+    <div class="fp-addon-card" data-addon-key="extraSeats" data-addon-state="available">
       <div class="fp-addon-top"><span class="fp-addon-icon">👥</span><div class="fp-addon-name">+5 Sièges</div></div>
       <div class="fp-addon-desc">Invitez 5 collaborateurs supplémentaires avec rôles et permissions adaptés. Idéal pour les agences qui grandissent ou les équipes mixtes.</div>
       <div class="fp-addon-plans"><span class="fp-ap-buy">Achat : Tous les forfaits</span></div>
@@ -718,27 +809,44 @@
       </div>
     </div>
 
-    <div class="fp-addon-card fp-addon-hidden" data-addon-key="retention90d" data-addon-state="available">
+    <div class="fp-addon-card" data-addon-key="retention90d" data-addon-state="available">
       <div class="fp-addon-top"><span class="fp-addon-icon">🗄️</span><div class="fp-addon-name">Rétention 90 jours</div></div>
       <div class="fp-addon-desc">Comparez vos performances sur 3 mois complets. Identifiez les tendances de fond et détectez les régressions avant qu'elles coûtent cher.</div>
-      <div class="fp-addon-plans"><span class="fp-ap-buy">Achat : Tous les forfaits</span><span class="fp-ap-incl">Inclus : Pro · Ultra</span></div>
+      <div class="fp-addon-plans"><span class="fp-ap-buy">Achat : Standard</span><span class="fp-ap-incl">Inclus : Pro · Ultra</span></div>
       <div class="fp-addon-bottom">
         <div class="fp-addon-price">9€<span> / mois</span></div>
         <div class="fp-addon-actions"><button class="fp-addon-btn" onclick="addToCart(this,'retention90d',false)">Activer →</button></div>
       </div>
     </div>
 
-    <div class="fp-addon-card fp-addon-hidden" data-addon-key="retention365d" data-addon-state="available">
+    <div class="fp-addon-card" data-addon-key="retention365d" data-addon-state="available">
       <div class="fp-addon-top"><span class="fp-addon-icon">🏛️</span><div class="fp-addon-name">Rétention 365 jours</div></div>
       <div class="fp-addon-desc">Un an d'historique complet. Comparez mois par mois, identifiez les saisonnalités SEO et prouvez la progression de votre stratégie.</div>
-      <div class="fp-addon-plans"><span class="fp-ap-buy">Achat : Ultra</span><span class="fp-ap-incl">Inclus : Ultra</span></div>
+      <div class="fp-addon-plans"><span class="fp-ap-buy">Achat : Standard · Pro</span><span class="fp-ap-incl">Inclus : Ultra</span></div>
       <div class="fp-addon-bottom">
         <div class="fp-addon-price">19€<span> / mois</span></div>
         <div class="fp-addon-actions"><button class="fp-addon-btn" onclick="addToCart(this,'retention365d',false)">Activer →</button></div>
       </div>
     </div>
 
-    <div class="fp-addon-card fp-addon-hidden" data-addon-key="zapierIntegration" data-addon-state="available">
+    <div class="fp-addon-card" data-addon-card="additionalUsagePacks" data-addon-state="available">
+      <div class="fp-addon-top"><span class="fp-addon-icon">📦</span><div class="fp-addon-name">Additional Usage Packs</div></div>
+      <div class="fp-addon-desc">Étendez vos quotas mensuels d'audits, de rapports PDF et d'exports avec des packs cumulables, choisis dans une liste unique.</div>
+      <div class="fp-addon-plans"><span class="fp-ap-buy">Achat : Tous les forfaits</span></div>
+      <div class="fp-addon-bottom">
+        <div class="fp-addon-price" id="fp-usage-packs-price">Dès 12€<span> / mois</span></div>
+        <div class="fp-addon-actions"><button class="fp-addon-btn" id="fp-usage-packs-open" onclick="openUsagePacks(this)">Voir les packs →</button></div>
+      </div>
+    </div>
+
+      </div>
+    </div>
+
+    <div class="fp-addon-section" id="fp-addon-sec-integrations-enterprise" data-section="Integrations & Enterprise">
+      <h3 class="fp-addon-section-title">Integrations & Enterprise</h3>
+      <div class="fp-addons-grid">
+
+    <div class="fp-addon-card" data-addon-key="zapierIntegration" data-addon-state="available">
       <div class="fp-addon-top"><span class="fp-addon-icon">🔗</span><div class="fp-addon-name">Zapier / Make</div></div>
       <div class="fp-addon-desc">Connectez FlowPoint à 5 000+ outils. Alertes dans Slack, tâches Asana, enrichissement CRM — sans une ligne de code, en quelques minutes.</div>
       <div class="fp-addon-plans"><span class="fp-ap-buy">Achat : Pro · Ultra</span></div>
@@ -748,7 +856,7 @@
       </div>
     </div>
 
-    <div class="fp-addon-card fp-addon-hidden" data-addon-key="crmIntegration" data-addon-state="coming_soon">
+    <div class="fp-addon-card" data-addon-key="crmIntegration" data-addon-state="coming_soon">
       <div class="fp-addon-top"><span class="fp-addon-icon">🏢</span><div class="fp-addon-name">Intégration CRM</div></div>
       <div class="fp-addon-desc">Synchronisez vos données SEO dans HubSpot, Salesforce ou Pipedrive. Enrichissez vos fiches contacts et déclenchez des actions commerciales sur signal SEO.</div>
       <div class="fp-addon-bottom">
@@ -757,7 +865,7 @@
       </div>
     </div>
 
-    <div class="fp-addon-card fp-addon-hidden" data-addon-key="customDomain" data-addon-state="coming_soon">
+    <div class="fp-addon-card" data-addon-key="customDomain" data-addon-state="coming_soon">
       <div class="fp-addon-top"><span class="fp-addon-icon">🌐</span><div class="fp-addon-name">Custom Domain</div></div>
       <div class="fp-addon-desc">Hébergez votre portail FlowPoint sur votre propre domaine (analyse.votreagence.com). Renforce la crédibilité client avec une image 100% professionnelle.</div>
       <div class="fp-addon-plans"><span class="fp-ap-incl">Inclus : Ultra</span></div>
@@ -767,7 +875,7 @@
       </div>
     </div>
 
-    <div class="fp-addon-card fp-addon-hidden" data-addon-key="ssoEnterprise" data-addon-state="coming_soon">
+    <div class="fp-addon-card" data-addon-key="ssoEnterprise" data-addon-state="coming_soon">
       <div class="fp-addon-top"><span class="fp-addon-icon">🔒</span><div class="fp-addon-name">SSO Enterprise</div></div>
       <div class="fp-addon-desc">SAML 2.0 / OIDC pour toute votre organisation. Connectez FlowPoint à Okta, Azure AD ou Google Workspace et gérez les accès depuis un point central.</div>
       <div class="fp-addon-bottom">
@@ -776,187 +884,78 @@
       </div>
     </div>
 
-    <div class="fp-addon-card fp-addon-hidden" data-addon-key="enterprisePermissions" data-addon-state="included_only">
-      <div class="fp-addon-top"><span class="fp-addon-icon">🔐</span><div class="fp-addon-name">Enterprise Permissions</div></div>
-      <div class="fp-addon-desc">Permissions granulaires avancées, gestion des accès par projet, audit trail complet et politiques de sécurité pour les équipes enterprise.</div>
-      <div class="fp-addon-plans"><span class="fp-ap-incl">Inclus : Pro · Ultra</span></div>
-      <div class="fp-addon-bottom">
-        <div class="fp-addon-price-incl">✓ Inclus avec Pro · Ultra</div>
       </div>
     </div>
 
-    <div class="fp-addon-card fp-addon-hidden" data-addon-key="advancedWebhooks" data-addon-state="included_only">
-      <div class="fp-addon-top"><span class="fp-addon-icon">🔔</span><div class="fp-addon-name">Webhooks Avancés</div></div>
-      <div class="fp-addon-desc">Recevez toutes les alertes FlowPoint dans votre infrastructure. Webhooks personnalisables avec retry automatique et historique complet.</div>
-      <div class="fp-addon-plans"><span class="fp-ap-incl">Inclus : Pro · Ultra</span></div>
-      <div class="fp-addon-bottom">
-        <div class="fp-addon-price-incl">✓ Inclus avec Pro · Ultra</div>
-      </div>
-    </div>
-
-    <div class="fp-addon-card fp-addon-hidden" data-addon-key="auditsPack200" data-addon-state="available">
-      <div class="fp-addon-top"><span class="fp-addon-icon">🔍</span><div class="fp-addon-name">Pack audits +200</div></div>
-      <div class="fp-addon-desc">Ajoutez 200 audits SEO par mois. Cumulable : chaque pack ajoute sa capacité.</div>
-      <div class="fp-addon-plans"><span class="fp-ap-buy">Achat : Tous les forfaits</span></div>
-      <div class="fp-addon-bottom">
-        <div class="fp-addon-price">12€<span> / pack / mois</span></div>
-        <div class="fp-addon-actions">
-          <div class="fp-addon-qty">
-            <button class="fp-addon-qty-btn" onclick="changeQty('auditsPack200',-1)">−</button>
-            <input id="qty-auditsPack200" class="fp-addon-qty-input" type="number" value="1" min="1" max="20" readonly>
-            <button class="fp-addon-qty-btn" onclick="changeQty('auditsPack200',1)">+</button>
-          </div>
-          <button class="fp-addon-btn" onclick="addToCart(this,'auditsPack200',true)">Activer →</button></div>
-      </div>
-    </div>
-
-    <div class="fp-addon-card fp-addon-hidden" data-addon-key="auditsPack1000" data-addon-state="available">
-      <div class="fp-addon-top"><span class="fp-addon-icon">🔍</span><div class="fp-addon-name">Pack audits +1 000</div></div>
-      <div class="fp-addon-desc">Ajoutez 1 000 audits SEO par mois pour les gros portefeuilles. Cumulable.</div>
-      <div class="fp-addon-plans"><span class="fp-ap-buy">Achat : Tous les forfaits</span></div>
-      <div class="fp-addon-bottom">
-        <div class="fp-addon-price">39€<span> / pack / mois</span></div>
-        <div class="fp-addon-actions">
-          <div class="fp-addon-qty">
-            <button class="fp-addon-qty-btn" onclick="changeQty('auditsPack1000',-1)">−</button>
-            <input id="qty-auditsPack1000" class="fp-addon-qty-input" type="number" value="1" min="1" max="20" readonly>
-            <button class="fp-addon-qty-btn" onclick="changeQty('auditsPack1000',1)">+</button>
-          </div>
-          <button class="fp-addon-btn" onclick="addToCart(this,'auditsPack1000',true)">Activer →</button></div>
-      </div>
-    </div>
-
-    <div class="fp-addon-card fp-addon-hidden" data-addon-key="pdfPack200" data-addon-state="available">
-      <div class="fp-addon-top"><span class="fp-addon-icon">📄</span><div class="fp-addon-name">Pack PDF +200</div></div>
-      <div class="fp-addon-desc">Ajoutez 200 exports PDF par mois. Cumulable : chaque pack ajoute sa capacité.</div>
-      <div class="fp-addon-plans"><span class="fp-ap-buy">Achat : Tous les forfaits</span></div>
-      <div class="fp-addon-bottom">
-        <div class="fp-addon-price">12€<span> / pack / mois</span></div>
-        <div class="fp-addon-actions">
-          <div class="fp-addon-qty">
-            <button class="fp-addon-qty-btn" onclick="changeQty('pdfPack200',-1)">−</button>
-            <input id="qty-pdfPack200" class="fp-addon-qty-input" type="number" value="1" min="1" max="20" readonly>
-            <button class="fp-addon-qty-btn" onclick="changeQty('pdfPack200',1)">+</button>
-          </div>
-          <button class="fp-addon-btn" onclick="addToCart(this,'pdfPack200',true)">Activer →</button></div>
-      </div>
-    </div>
-
-    <div class="fp-addon-card fp-addon-hidden" data-addon-key="exportsPack1000" data-addon-state="available">
-      <div class="fp-addon-top"><span class="fp-addon-icon">📤</span><div class="fp-addon-name">Pack exports +1 000</div></div>
-      <div class="fp-addon-desc">Ajoutez 1 000 exports par mois. Cumulable : chaque pack ajoute sa capacité.</div>
-      <div class="fp-addon-plans"><span class="fp-ap-buy">Achat : Tous les forfaits</span></div>
-      <div class="fp-addon-bottom">
-        <div class="fp-addon-price">14€<span> / pack / mois</span></div>
-        <div class="fp-addon-actions">
-          <div class="fp-addon-qty">
-            <button class="fp-addon-qty-btn" onclick="changeQty('exportsPack1000',-1)">−</button>
-            <input id="qty-exportsPack1000" class="fp-addon-qty-input" type="number" value="1" min="1" max="20" readonly>
-            <button class="fp-addon-qty-btn" onclick="changeQty('exportsPack1000',1)">+</button>
-          </div>
-          <button class="fp-addon-btn" onclick="addToCart(this,'exportsPack1000',true)">Activer →</button></div>
-      </div>
-    </div>
-
-    <div class="fp-addon-card fp-addon-hidden" data-addon-key="organicCampaignTracker" data-addon-state="available" data-addon-gated="1" hidden>
-      <div class="fp-addon-top"><span class="fp-addon-icon">🎯</span><div class="fp-addon-name">Organic Campaign Tracker</div></div>
-      <div class="fp-addon-desc">Suivez les objectifs de clics et de position à partir des données GSC mesurées.</div>
-      <div class="fp-addon-plans"><span class="fp-ap-buy">Achat : Tous les forfaits</span></div>
-      <div class="fp-addon-bottom">
-        <div class="fp-addon-price">12€<span> / mois</span></div>
-        <div class="fp-addon-actions"><button class="fp-addon-btn" onclick="addToCart(this,'organicCampaignTracker',false)">Activer →</button></div>
-      </div>
-    </div>
-
-    <div class="fp-addon-card fp-addon-hidden" data-addon-key="technicalSeoFixVerification" data-addon-state="available" data-addon-gated="1" hidden>
-      <div class="fp-addon-top"><span class="fp-addon-icon">🛠️</span><div class="fp-addon-name">Technical SEO Fix Verification</div></div>
-      <div class="fp-addon-desc">Comparez le nombre de problèmes signalés entre deux audits de la même URL.</div>
-      <div class="fp-addon-plans"><span class="fp-ap-buy">Achat : Tous les forfaits</span></div>
-      <div class="fp-addon-bottom">
-        <div class="fp-addon-price">19€<span> / mois</span></div>
-        <div class="fp-addon-actions"><button class="fp-addon-btn" onclick="addToCart(this,'technicalSeoFixVerification',false)">Activer →</button></div>
-      </div>
-    </div>
-
-    <div class="fp-addon-card fp-addon-hidden" data-addon-key="seoChangeImpact" data-addon-state="available" data-addon-gated="1" hidden>
-      <div class="fp-addon-top"><span class="fp-addon-icon">↕️</span><div class="fp-addon-name">SEO Change Impact</div></div>
-      <div class="fp-addon-desc">Comparez les variations réellement mesurées entre audits SEO terminés.</div>
-      <div class="fp-addon-plans"><span class="fp-ap-buy">Achat : Tous les forfaits</span></div>
-      <div class="fp-addon-bottom">
-        <div class="fp-addon-price">15€<span> / mois</span></div>
-        <div class="fp-addon-actions"><button class="fp-addon-btn" onclick="addToCart(this,'seoChangeImpact',false)">Activer →</button></div>
-      </div>
-    </div>
-
-    <div class="fp-addon-card fp-addon-hidden" data-addon-key="conversionOpportunityEngine" data-addon-state="available" data-addon-gated="1" hidden>
-      <div class="fp-addon-top"><span class="fp-addon-icon">📈</span><div class="fp-addon-name">Conversion Opportunity Engine</div></div>
-      <div class="fp-addon-desc">Repérez les pages à optimiser à partir des sessions et conversions GA4 mesurées.</div>
-      <div class="fp-addon-plans"><span class="fp-ap-buy">Achat : Tous les forfaits</span></div>
-      <div class="fp-addon-bottom">
-        <div class="fp-addon-price">12€<span> / mois</span></div>
-        <div class="fp-addon-actions"><button class="fp-addon-btn" onclick="addToCart(this,'conversionOpportunityEngine',false)">Activer →</button></div>
-      </div>
-    </div>
-
-    <div class="fp-addon-card fp-addon-hidden" data-addon-key="agencyPortfolioPriorities" data-addon-state="available" data-addon-gated="1" hidden>
-      <div class="fp-addon-top"><span class="fp-addon-icon">🗂️</span><div class="fp-addon-name">Agency Portfolio Priorities</div></div>
-      <div class="fp-addon-desc">Priorisez les sites clients selon les audits SEO et les clics organiques réellement mesurés.</div>
-      <div class="fp-addon-plans"><span class="fp-ap-buy">Achat : Tous les forfaits</span></div>
-      <div class="fp-addon-bottom">
-        <div class="fp-addon-price">19€<span> / mois</span></div>
-        <div class="fp-addon-actions"><button class="fp-addon-btn" onclick="addToCart(this,'agencyPortfolioPriorities',false)">Activer →</button></div>
-      </div>
-    </div>
-
-    <div class="fp-addon-card fp-addon-hidden" data-addon-key="localLandingOpportunities" data-addon-state="available" data-addon-gated="1" hidden>
-      <div class="fp-addon-top"><span class="fp-addon-icon">🗺️</span><div class="fp-addon-name">Local Landing Opportunities</div></div>
-      <div class="fp-addon-desc">Repérez les recherches locales réelles qui justifient une page de service ou de zone.</div>
-      <div class="fp-addon-plans"><span class="fp-ap-buy">Achat : Tous les forfaits</span></div>
-      <div class="fp-addon-bottom">
-        <div class="fp-addon-price">15€<span> / mois</span></div>
-        <div class="fp-addon-actions"><button class="fp-addon-btn" onclick="addToCart(this,'localLandingOpportunities',false)">Activer →</button></div>
-      </div>
-    </div>
-
-    <div class="fp-addon-card fp-addon-hidden" data-addon-key="localPresenceOptimizer" data-addon-state="available" data-addon-gated="1" hidden>
-      <div class="fp-addon-top"><span class="fp-addon-icon">📍</span><div class="fp-addon-name">Local Presence Optimizer</div></div>
-      <div class="fp-addon-desc">Priorisation des informations manquantes sur vos fiches GBP</div>
-      <div class="fp-addon-plans"><span class="fp-ap-buy">Achat : Pro · Ultra</span></div>
-      <div class="fp-addon-bottom">
-        <div class="fp-addon-price">9€<span> / mois</span></div>
-        <div class="fp-addon-actions"><button class="fp-addon-btn" onclick="addToCart(this,'localPresenceOptimizer',false)">Activer →</button></div>
-      </div>
-    </div>
-
-    <div class="fp-addon-card fp-addon-hidden" data-addon-key="gbpPerformanceLeads" data-addon-state="available" data-addon-gated="1" hidden>
-      <div class="fp-addon-top"><span class="fp-addon-icon">📊</span><div class="fp-addon-name">GBP Performance & Leads</div></div>
-      <div class="fp-addon-desc">Performances GBP réelles, objectifs configurables et alertes de baisse des actions locales.</div>
-      <div class="fp-addon-plans"><span class="fp-ap-buy">Achat : Tous les forfaits</span></div>
-      <div class="fp-addon-bottom">
-        <div class="fp-addon-price">15€<span> / mois</span></div>
-        <div class="fp-addon-actions"><button class="fp-addon-btn" onclick="addToCart(this,'gbpPerformanceLeads',false)">Activer →</button></div>
-      </div>
-    </div>
-
-    <div class="fp-addon-card fp-addon-hidden" data-addon-key="seoContentDecayRadar" data-addon-state="available" data-addon-gated="1" hidden>
-      <div class="fp-addon-top"><span class="fp-addon-icon">📉</span><div class="fp-addon-name">SEO Content Decay Radar</div></div>
-      <div class="fp-addon-desc">Repère les baisses de clics, de position et les CTR faibles par rapport aux pages GSC comparables.</div>
-      <div class="fp-addon-plans"><span class="fp-ap-buy">Achat : Tous les forfaits</span></div>
-      <div class="fp-addon-bottom">
-        <div class="fp-addon-price">12€<span> / mois</span></div>
-        <div class="fp-addon-actions"><button class="fp-addon-btn" onclick="addToCart(this,'seoContentDecayRadar',false)">Activer →</button></div>
-      </div>
-    </div>
-
-  </div>
-
-  <div class="fp-show-more-wrap">
-    <button class="fp-show-more-btn" id="fp-addon-toggle" onclick="toggleAddons()">
-      <span class="fp-show-more-icon" id="fp-addon-icon">▾</span>
-      <span id="fp-addon-label">Voir tous les add-ons (27 de plus)</span>
-    </button>
   </div>
 </section>
+
+<!-- ── Additional Usage Packs : interface listant les 4 packs de quotas (même panier / même checkout) ── -->
+<div class="fp-modal-overlay" id="fp-usage-packs-modal" role="dialog" aria-modal="true" aria-labelledby="fp-usage-packs-title" hidden>
+  <div class="fp-modal-box">
+    <button class="fp-modal-close" onclick="closeUsagePacks()" aria-label="Fermer">×</button>
+    <h3 class="fp-modal-title" id="fp-usage-packs-title">Additional Usage Packs</h3>
+    <p class="fp-modal-sub">Choisissez un pack de quotas, la quantité, puis ajoutez-le au panier : le paiement passe par le tunnel standard.</p>
+    <div class="fp-pack-list" id="fp-usage-packs-list">
+        <div class="fp-pack-row" data-pack-key="auditsPack200">
+          <div class="fp-pack-info"><div class="fp-pack-name">🔍 Pack audits +200</div><div class="fp-pack-desc">Ajoutez 200 audits SEO par mois. Cumulable : chaque pack ajoute sa capacité.</div></div>
+          <div class="fp-pack-buy">
+            <div class="fp-pack-price">12€<span> / pack / mois</span></div>
+            <div class="fp-addon-actions">
+              <div class="fp-addon-qty">
+                <button class="fp-addon-qty-btn" onclick="changeQty('auditsPack200',-1)">−</button>
+                <input id="qty-auditsPack200" class="fp-addon-qty-input" type="number" value="1" min="1" max="20" readonly>
+                <button class="fp-addon-qty-btn" onclick="changeQty('auditsPack200',1)">+</button>
+              </div>
+              <button class="fp-addon-btn" onclick="addToCart(this,'auditsPack200',true)">Activer →</button>
+            </div>
+          </div>
+        </div>
+        <div class="fp-pack-row" data-pack-key="auditsPack1000">
+          <div class="fp-pack-info"><div class="fp-pack-name">🔍 Pack audits +1 000</div><div class="fp-pack-desc">Ajoutez 1 000 audits SEO par mois pour les gros portefeuilles. Cumulable.</div></div>
+          <div class="fp-pack-buy">
+            <div class="fp-pack-price">39€<span> / pack / mois</span></div>
+            <div class="fp-addon-actions">
+              <div class="fp-addon-qty">
+                <button class="fp-addon-qty-btn" onclick="changeQty('auditsPack1000',-1)">−</button>
+                <input id="qty-auditsPack1000" class="fp-addon-qty-input" type="number" value="1" min="1" max="20" readonly>
+                <button class="fp-addon-qty-btn" onclick="changeQty('auditsPack1000',1)">+</button>
+              </div>
+              <button class="fp-addon-btn" onclick="addToCart(this,'auditsPack1000',true)">Activer →</button>
+            </div>
+          </div>
+        </div>
+        <div class="fp-pack-row" data-pack-key="pdfPack200">
+          <div class="fp-pack-info"><div class="fp-pack-name">📄 Pack PDF +200</div><div class="fp-pack-desc">Ajoutez 200 exports PDF par mois. Cumulable : chaque pack ajoute sa capacité.</div></div>
+          <div class="fp-pack-buy">
+            <div class="fp-pack-price">12€<span> / pack / mois</span></div>
+            <div class="fp-addon-actions">
+              <div class="fp-addon-qty">
+                <button class="fp-addon-qty-btn" onclick="changeQty('pdfPack200',-1)">−</button>
+                <input id="qty-pdfPack200" class="fp-addon-qty-input" type="number" value="1" min="1" max="20" readonly>
+                <button class="fp-addon-qty-btn" onclick="changeQty('pdfPack200',1)">+</button>
+              </div>
+              <button class="fp-addon-btn" onclick="addToCart(this,'pdfPack200',true)">Activer →</button>
+            </div>
+          </div>
+        </div>
+        <div class="fp-pack-row" data-pack-key="exportsPack1000">
+          <div class="fp-pack-info"><div class="fp-pack-name">📤 Pack exports +1 000</div><div class="fp-pack-desc">Ajoutez 1 000 exports par mois. Cumulable : chaque pack ajoute sa capacité.</div></div>
+          <div class="fp-pack-buy">
+            <div class="fp-pack-price">14€<span> / pack / mois</span></div>
+            <div class="fp-addon-actions">
+              <div class="fp-addon-qty">
+                <button class="fp-addon-qty-btn" onclick="changeQty('exportsPack1000',-1)">−</button>
+                <input id="qty-exportsPack1000" class="fp-addon-qty-input" type="number" value="1" min="1" max="20" readonly>
+                <button class="fp-addon-qty-btn" onclick="changeQty('exportsPack1000',1)">+</button>
+              </div>
+              <button class="fp-addon-btn" onclick="addToCart(this,'exportsPack1000',true)">Activer →</button>
+            </div>
+          </div>
+        </div>
+    </div>
+  </div>
+</div>
 
 <!-- ── AI Credits Section ── -->
 <section class="fp-credits-section" id="fp-ai-credits">
@@ -1065,7 +1064,6 @@
         <tr><td>Gestion avis Google</td><td><span class="fp-cdash">—</span></td><td class="fp-featured-col"><span class="fp-ccheck">✓</span></td><td><span class="fp-ccheck">✓</span></td></tr>
         <tr><td>Local SEO avancé</td><td><span class="fp-cdash">—</span></td><td class="fp-featured-col"><span class="fp-ccheck">✓</span></td><td><span class="fp-ccheck">✓</span></td></tr>
         <tr><td>Multi-établissements</td><td><span class="fp-cdash">—</span></td><td class="fp-featured-col"><span class="fp-ccheck">✓</span></td><td><span class="fp-ccheck">✓</span></td></tr>
-        <tr data-addon="reviewIntelligence"><td>Review Intelligence IA</td><td><span class="fp-csoon">Bientôt</span></td><td class="fp-featured-col"><span class="fp-csoon">Bientôt</span></td><td><span class="fp-csoon">Bientôt</span></td></tr>
 
         <tr class="fp-group-row"><td colspan="4">Monitoring</td></tr>
         <tr><td>Monitors d'uptime</td><td>10</td><td class="fp-featured-col">50</td><td>300</td></tr>
@@ -1082,7 +1080,6 @@
         <tr class="fp-cmp-hidden" data-addon="revenueLeak"><td>Revenue Leak AI</td><td><span class="fp-cdash">—</span></td><td class="fp-featured-col"><span class="fp-caddon">Add-on · 29€</span></td><td><span class="fp-caddon">Add-on · 29€</span></td></tr>
         <tr class="fp-cmp-hidden" data-addon="behavioralAI"><td>Behavioral AI</td><td><span class="fp-cdash">—</span></td><td class="fp-featured-col"><span class="fp-caddon">Add-on · 34€</span></td><td><span class="fp-ccheck">✓</span> Inclus</td></tr>
         <tr class="fp-cmp-hidden" data-addon="marketIntelligence"><td>AI Market Intelligence</td><td><span class="fp-cdash">—</span></td><td class="fp-featured-col"><span class="fp-caddon">Add-on · 49€</span></td><td><span class="fp-caddon">Add-on · 49€</span></td></tr>
-        <tr class="fp-cmp-hidden" data-addon="aiWorkflows"><td>AI Automation Workflows</td><td><span class="fp-csoon">Bientôt</span></td><td class="fp-featured-col"><span class="fp-csoon">Bientôt</span></td><td><span class="fp-csoon">Bientôt</span></td></tr>
 
         <tr class="fp-group-row fp-cmp-hidden"><td colspan="4">Rapports</td></tr>
         <tr class="fp-cmp-hidden"><td>Rapports / mois</td><td>30 PDF</td><td class="fp-featured-col">300 PDF</td><td>1000 PDF</td></tr>
@@ -1127,14 +1124,12 @@
         <tr class="fp-cmp-hidden" data-addon="keywordDomination"><td>Keyword Domination Engine</td><td><span class="fp-cdash">—</span></td><td class="fp-featured-col"><span class="fp-caddon">Add-on · 39€</span></td><td><span class="fp-caddon">Add-on · 39€</span></td></tr>
         <tr class="fp-cmp-hidden" data-addon="backlinkIntelligence"><td>Backlink Intelligence</td><td><span class="fp-cdash">—</span></td><td class="fp-featured-col"><span class="fp-ccheck">✓</span> Inclus</td><td><span class="fp-ccheck">✓</span> Inclus</td></tr>
         <tr class="fp-cmp-hidden" data-addon="aiContentStrategist"><td>AI Content Strategist</td><td><span class="fp-csoon">Bientôt</span></td><td class="fp-featured-col"><span class="fp-csoon">Bientôt</span></td><td><span class="fp-csoon">Bientôt</span></td></tr>
-        <tr class="fp-cmp-hidden" data-addon="gbpSlots10"><td>+10 Emplacements GBP</td><td><span class="fp-csoon">Bientôt</span></td><td class="fp-featured-col"><span class="fp-csoon">Bientôt</span></td><td><span class="fp-csoon">Bientôt</span></td></tr>
         <tr class="fp-cmp-hidden" data-addon="aiGbpPosting"><td>AI GBP Posting</td><td><span class="fp-csoon">Bientôt</span></td><td class="fp-featured-col"><span class="fp-csoon">Bientôt</span></td><td><span class="fp-csoon">Bientôt</span></td></tr>
         <tr class="fp-cmp-hidden" data-addon="localDominationMaps"><td>Local Domination Maps</td><td><span class="fp-cdash">—</span></td><td class="fp-featured-col"><span class="fp-caddon">Add-on · 24€</span></td><td><span class="fp-caddon">Add-on · 24€</span></td></tr>
-        <tr class="fp-cmp-hidden" data-addon="abTestingAI"><td>AB Testing IA</td><td><span class="fp-csoon">Bientôt</span></td><td class="fp-featured-col"><span class="fp-csoon">Bientôt</span></td><td><span class="fp-csoon">Bientôt</span></td></tr>
         <tr class="fp-cmp-hidden" data-addon="agencyPacks"><td>Agency Reporting Packs</td><td><span class="fp-csoon">Bientôt</span></td><td class="fp-featured-col"><span class="fp-csoon">Bientôt</span></td><td><span class="fp-csoon">Bientôt</span></td></tr>
         <tr class="fp-cmp-hidden" data-addon="extraSeats"><td>+5 Sièges</td><td><span class="fp-caddon">Add-on · 35€</span></td><td class="fp-featured-col"><span class="fp-caddon">Add-on · 35€</span></td><td><span class="fp-caddon">Add-on · 35€</span></td></tr>
         <tr class="fp-cmp-hidden" data-addon="retention90d"><td>Rétention 90 jours</td><td><span class="fp-caddon">Add-on · 9€</span></td><td class="fp-featured-col"><span class="fp-ccheck">✓</span> Inclus</td><td><span class="fp-ccheck">✓</span> Inclus</td></tr>
-        <tr class="fp-cmp-hidden" data-addon="retention365d"><td>Rétention 365 jours</td><td><span class="fp-cdash">—</span></td><td class="fp-featured-col"><span class="fp-cdash">—</span></td><td><span class="fp-ccheck">✓</span> Inclus</td></tr>
+        <tr class="fp-cmp-hidden" data-addon="retention365d"><td>Rétention 365 jours</td><td><span class="fp-caddon">Add-on · 19€</span></td><td class="fp-featured-col"><span class="fp-caddon">Add-on · 19€</span></td><td><span class="fp-ccheck">✓</span> Inclus</td></tr>
         <tr class="fp-cmp-hidden" data-addon="ssoEnterprise"><td>SSO Enterprise</td><td><span class="fp-csoon">Bientôt</span></td><td class="fp-featured-col"><span class="fp-csoon">Bientôt</span></td><td><span class="fp-csoon">Bientôt</span></td></tr>
         <tr class="fp-cmp-hidden" data-addon="auditsPack200"><td>Pack audits +200</td><td><span class="fp-caddon">Add-on · 12€</span></td><td class="fp-featured-col"><span class="fp-caddon">Add-on · 12€</span></td><td><span class="fp-caddon">Add-on · 12€</span></td></tr>
         <tr class="fp-cmp-hidden" data-addon="auditsPack1000"><td>Pack audits +1 000</td><td><span class="fp-caddon">Add-on · 39€</span></td><td class="fp-featured-col"><span class="fp-caddon">Add-on · 39€</span></td><td><span class="fp-caddon">Add-on · 39€</span></td></tr>
@@ -1156,7 +1151,7 @@
   <div class="fp-cmp-more-wrap">
     <button class="fp-show-more-btn" id="fp-cmp-toggle" onclick="toggleCmpRows()">
       <span class="fp-show-more-icon" id="fp-cmp-icon">▾</span>
-      <span id="fp-cmp-label">Voir toutes les fonctionnalités (61 de plus)</span>
+      <span id="fp-cmp-label">Voir toutes les fonctionnalités (58 de plus)</span>
     </button>
   </div>
 </section>
@@ -1447,13 +1442,6 @@
     return parts.join('');
   }
   function _fpAddonCards() { return document.querySelectorAll('.fp-addon-card[data-addon-key]'); }
-  function _fpRefreshAddonToggleLabel() {
-    var label = document.getElementById('fp-addon-label');
-    var icon = document.getElementById('fp-addon-icon');
-    if (!label || (icon && icon.classList.contains('open'))) return;
-    var n = document.querySelectorAll('.fp-addon-card.fp-addon-hidden:not([hidden])').length;
-    label.textContent = 'Voir tous les add-ons (' + n + ' de plus)';
-  }
 
   function _fpBuildAddonBottoms(cat) {
     var byKey = {};
@@ -1492,7 +1480,6 @@
       var d = byKey[row.getAttribute('data-addon')];
       row.hidden = !(d && d.purchasable);
     });
-    _fpRefreshAddonToggleLabel();
     var cmpLabel = document.getElementById('fp-cmp-label');
     var cmpIcon = document.getElementById('fp-cmp-icon');
     if (cmpLabel && !(cmpIcon && cmpIcon.classList.contains('open'))) {
@@ -1518,6 +1505,30 @@
         bottom.parentNode.insertBefore(betaB, bottom);
       }
     });
+  }
+
+  /* Additional Usage Packs : prix et disponibilité des quatre packs lus dans le catalogue serveur
+     (jamais un montant local). Un pack non publié / non achetable disparaît de la liste. */
+  function _fpHydrateUsagePacks(cat) {
+    var byKey = {};
+    cat.addons.forEach(function (a) { byKey[a.key] = a; });
+    var min = null, live = 0;
+    Array.prototype.forEach.call(document.querySelectorAll('.fp-pack-row[data-pack-key]'), function (row) {
+      var def = byKey[row.getAttribute('data-pack-key')];
+      if (!def || !def.purchasable) { row.hidden = true; return; }
+      row.hidden = false;
+      live++;
+      var p = row.querySelector('.fp-pack-price');
+      if (p) {
+        var u = p.querySelector('span');
+        p.innerHTML = _fpEur(def.priceMinor) + (u ? u.outerHTML : '<span> / pack / mois</span>');
+      }
+      min = min === null ? def.priceMinor : Math.min(min, def.priceMinor);
+    });
+    var card = document.querySelector('.fp-addon-card[data-addon-card="additionalUsagePacks"]');
+    var priceEl = document.getElementById('fp-usage-packs-price');
+    if (priceEl && min !== null) priceEl.innerHTML = 'Dès ' + _fpEur(min) + '<span> / mois</span>';
+    if (card) card.hidden = live === 0;
   }
 
   function _fpApplyCatalogInclusions(cat) {
@@ -1587,6 +1598,7 @@
       if (!cat || !Array.isArray(cat.addons)) return;
       FP_CATALOG = cat;
       _fpBuildAddonBottoms(cat);
+      _fpHydrateUsagePacks(cat);
       _fpApplyCatalogInclusions(cat);
       var sel = document.querySelector('.fp-card.selected');
       var selId = sel && sel.id ? sel.id.replace('card-', '') : '';
@@ -1885,19 +1897,27 @@
     btn.textContent = open ? 'Voir plus ▾' : 'Voir moins ▴';
   };
 
-  /* ── Expand/collapse add-ons ── */
-  window.toggleAddons = function () {
-    var hidden   = document.querySelectorAll('.fp-addon-hidden');
-    var icon     = document.getElementById('fp-addon-icon');
-    var label    = document.getElementById('fp-addon-label');
-    var expanded = icon && icon.classList.contains('open');
-    hidden.forEach(function (el) { expanded ? el.classList.remove('visible') : el.classList.add('visible'); });
-    if (icon)  icon.classList.toggle('open', !expanded);
-    if (label) {
-      var _n = document.querySelectorAll('.fp-addon-card.fp-addon-hidden:not([hidden])').length;
-      label.textContent = expanded ? 'Voir tous les add-ons (' + _n + ' de plus)' : 'Voir moins';
-    }
+  /* ── Additional Usage Packs : modale listant les 4 packs de quotas (même panier, même checkout) ── */
+  var _fpUsagePacksTrigger = null;
+  window.openUsagePacks = function (trigger) {
+    var m = document.getElementById('fp-usage-packs-modal');
+    if (!m) return;
+    _fpUsagePacksTrigger = trigger || null;
+    m.hidden = false;
+    var c = m.querySelector('.fp-modal-close');
+    if (c) c.focus();
   };
+  window.closeUsagePacks = function () {
+    var m = document.getElementById('fp-usage-packs-modal');
+    if (!m || m.hidden) return;
+    m.hidden = true;
+    if (_fpUsagePacksTrigger && _fpUsagePacksTrigger.focus) _fpUsagePacksTrigger.focus();
+  };
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') window.closeUsagePacks(); });
+  document.addEventListener('click', function (e) {
+    var m = document.getElementById('fp-usage-packs-modal');
+    if (m && e.target === m) window.closeUsagePacks();
+  });
 
   /* ── Expand/collapse comparison table ── */
   window.toggleCmpRows = function () {

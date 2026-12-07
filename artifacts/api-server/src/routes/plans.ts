@@ -7,6 +7,14 @@ import {
   QTY_ADDONS,
   getAddonAvailability,
   REMOVED_ADDONS,
+  RETIRED_ADDONS,
+  INCLUSION_ONLY_ADDONS,
+  USAGE_PACK_ADDONS,
+  USAGE_PACKS_CARD_ID,
+  USAGE_PACKS_CARD_NAME,
+  COMMERCIAL_SECTIONS,
+  getAddonCardSection,
+  isAddonShownAsCard,
 } from "../lib/plans.js";
 
 const router = Router();
@@ -66,8 +74,10 @@ router.get("/plans/catalog", (_req: Request, res: Response): void => {
     }
   }
 
-  // Une clé retirée du catalogue (REMOVED_ADDONS, ex. prioritySupport) n'est jamais publiée.
-  const addons = Object.entries(ADDON_DEFINITIONS).filter(([key]) => !REMOVED_ADDONS.has(key)).map(([key, def]) => {
+  // Une clé retirée du catalogue (REMOVED_ADDONS, ex. prioritySupport) ou remplacée (RETIRED_ADDONS,
+  // ex. reviewIntelligence) n'est jamais publiée : ni carte, ni vente. Leurs clés backend et droits
+  // acquis restent gérés côté serveur (GET /api/addons, quotas, requireAddon).
+  const addons = Object.entries(ADDON_DEFINITIONS).filter(([key]) => !REMOVED_ADDONS.has(key) && !RETIRED_ADDONS.has(key)).map(([key, def]) => {
     const availability = getAddonAvailability(key);
     const allowedPlans = availability === "coming_soon" ? [] : (_addonAllowedPlans[key] ?? []);
     const includedByPlanForKey = Object.fromEntries(
@@ -96,8 +106,30 @@ router.get("/plans/catalog", (_req: Request, res: Response): void => {
       includedOnly,
       purchasable:   availability !== "coming_soon" && allowedPlans.length > 0,
       includedByPlan: includedByPlanForKey,
+      // Catalogue commercial (8 sections / 32 cartes) : showAsCard=false pour les fonctionnalités
+      // exclusivement incluses (inclusionOnly), les packs de quotas regroupés (cardGroup) et les
+      // crédits IA (interface d'achat séparée). Les clés et droits restent inchangés.
+      showAsCard:    isAddonShownAsCard(key),
+      inclusionOnly: INCLUSION_ONLY_ADDONS.has(key),
+      section:       getAddonCardSection(key),
+      cardGroup:     USAGE_PACK_ADDONS.includes(key) ? USAGE_PACKS_CARD_ID : null,
     };
   });
+  const publishedKeys = new Set(addons.map(a => a.key));
+  // Sections et cartes publiées : un add-on « garde prix » n'apparaît que si son prix est configuré.
+  const cardSections = COMMERCIAL_SECTIONS.map(section => ({
+    id: section.id,
+    name: section.name,
+    cards: section.cards.filter(id => id === USAGE_PACKS_CARD_ID
+      ? USAGE_PACK_ADDONS.some(k => publishedKeys.has(k))
+      : publishedKeys.has(id)),
+  }));
+  const usagePacks = {
+    id: USAGE_PACKS_CARD_ID,
+    name: USAGE_PACKS_CARD_NAME,
+    section: "Capacity & Storage",
+    items: USAGE_PACK_ADDONS.filter(k => publishedKeys.has(k)),
+  };
 
   const includedByPlan = Object.fromEntries(
     Object.keys(PLAN_DEFINITIONS).map(planId => [
@@ -106,7 +138,7 @@ router.get("/plans/catalog", (_req: Request, res: Response): void => {
     ])
   );
 
-  res.json({ catalogVersion: 1, currency: "EUR", plans, addons, includedByPlan });
+  res.json({ catalogVersion: 1, currency: "EUR", plans, addons, includedByPlan, cardSections, usagePacks });
 });
 
 export default router;
