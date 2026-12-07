@@ -325,7 +325,7 @@ describe("FEATURE_FLAGS entitlement alignment with PLAN_INCLUDED_ADDONS", () => 
       expect(hasFeature("custom-domain", "ultra")).toBe(true);
       expect(hasFeature("custom-domain", "pro")).toBe(false);
       expect(CANONICAL_ADDON_DEFINITIONS.customDomain.description)
-        .toBe("Bêta sur Stripe TEST, réservée aux organisations Ultra autorisées.");
+        .toBe("Domaine personnalisé pour vos portails clients — bientôt disponible.");
     } finally {
       vi.unstubAllEnvs();
     }

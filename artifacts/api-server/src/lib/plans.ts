@@ -474,7 +474,7 @@ export const ADDON_DEFINITIONS: Record<string, AddonDefinition> = {
   advancedWebhooks:     { name: "Webhooks Avancés",          category: "API",          description: "Webhooks configurables", priceEur: 14, oneTime: false, quantity: false },
   zapierIntegration:    { name: "Zapier / Make",             category: "API",          description: "Intégration Zapier et Make", priceEur: 19, oneTime: false, quantity: false },
   crmIntegration:       { name: "Intégration CRM",           category: "API",          description: "Synchronisation CRM", priceEur: 29, oneTime: false, quantity: false },
-  customDomain:         { name: "Custom Domain",             category: "Enterprise",   description: "Bêta sur Stripe TEST, réservée aux organisations Ultra autorisées.", priceEur: 9, oneTime: false, quantity: false },
+  customDomain:         { name: "Custom Domain",             category: "Enterprise",   description: "Domaine personnalisé pour vos portails clients — bientôt disponible.", priceEur: 9, oneTime: false, quantity: false },
   ssoEnterprise:        { name: "SSO Enterprise",            category: "Enterprise",   description: "Aucun fournisseur SSO opérationnel; les flux de connexion SAML et OIDC ne sont pas encore disponibles.", priceEur: 49, oneTime: false, quantity: false },
   aiWorkspaceLaunch:    { name: "AI Workspace Launch",       category: "Enterprise",   description: "Génère une stratégie et des missions depuis le profil du workspace. Les rapports planifiés exigent aussi AI Workflows et sont enregistrés sans envoi email ou Slack.", priceEur: 49, oneTime: false, quantity: false },
   prioritySupport:      { name: "Support Prioritaire",       category: "Support",      description: "Canal prioritaire", priceEur: 29, oneTime: false, quantity: false },
@@ -715,10 +715,9 @@ export function isCustomDomainTestBetaEnabled(): boolean {
   return stripeKey.startsWith("sk_test_") && isRenderDomainProvisioningConfigured();
 }
 
-if (isCustomDomainTestBetaEnabled()) {
-  COMING_SOON_ADDONS.delete("customDomain");
-  BETA_ADDONS.add("customDomain");
-}
+// Custom Domain reste « Bientôt disponible » dans le catalogue, y compris sur Stripe TEST :
+// decision produit (cloture Bêta 2.0). Le predicat ci-dessus ne sert plus qu'aux routes
+// de provisionnement qualifiees ; il ne promeut plus le statut du catalogue.
 
 /** Product lifecycle independent of an organisation's current entitlements. */
 export function getAddonAvailability(addonKey: string): AddonAvailability {

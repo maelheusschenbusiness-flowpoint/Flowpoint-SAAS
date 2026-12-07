@@ -254,7 +254,13 @@ export async function captureTestMail(opts: CaptureOptions): Promise<boolean> {
 }
 
 async function send(opts: SendOptions): Promise<MailResult> {
-  if ((process.env["TEST_MAIL_DIR"] || process.env["NODE_ENV"] === "test") && !isTestMailerEnabled()) {
+  // NODE_ENV=test protège les suites de tests contre tout envoi réel. Sur un déploiement
+  // hébergé (Render/Fly/Replit), l'environnement TEST de FlowPoint tourne avec NODE_ENV=test
+  // pour Stripe TEST : il doit pouvoir envoyer de vrais e-mails vers des adresses de test.
+  // Un TEST_MAIL_DIR explicite bloque toujours l'envoi réel, où que l'on soit.
+  const hostedDeployment = !!process.env["RENDER"] || !!process.env["FLY_APP_NAME"] || process.env["REPLIT_DEPLOYMENT"] === "1";
+  const testGuardActive = !!process.env["TEST_MAIL_DIR"] || (process.env["NODE_ENV"] === "test" && !hostedDeployment);
+  if (testGuardActive && !isTestMailerEnabled()) {
     return { ok: false, error: "TEST_MAILER_NOT_ENABLED" };
   }
   if (isTestMailerEnabled()) {

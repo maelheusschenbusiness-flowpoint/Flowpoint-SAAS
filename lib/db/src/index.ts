@@ -628,22 +628,24 @@ export async function withOrgDbClient<T>(
   callback: (client: PoolClient) => Promise<T>,
 ): Promise<T> {
   try {
-    await client.query("BEGIN");
-
     // SET does not accept $N parameters — escape the value as a SQL literal.
     // The GUC is set FIRST while still running as the pool connection user
     // (postgres / superuser) which always has permission to set custom GUCs.
     // SET LOCAL scopes it to the current transaction; it survives the role
     // switch below and remains visible to every query in this transaction.
     const safeOrgId = orgId.replace(/'/g, "''");
-    await client.query(`SET LOCAL "app.current_org_id" = '${safeOrgId}'`);
+    const setGuc = `SET LOCAL "app.current_org_id" = '${safeOrgId}'`;
 
+    // Latence : la base peut etre a plusieurs dizaines de ms du serveur (Render Oregon ->
+    // Supabase Francfort). BEGIN + SET GUC (+ SET ROLE) partent dans UN seul aller-retour
+    // (protocole simple, instructions executees dans l'ordre, dans la meme transaction) :
+    // memes instructions, meme ordre, memes garanties d'isolation — 2 a 3 allers-retours en moins.
     // Drop to app_user role so BYPASSRLS is inactive and RLS policies are evaluated.
     // Skipped when probeAppUserRole() determined the role is not grantable (Supabase,
     // managed DBs). In that case tenant isolation relies solely on the GUC above.
     if (!_appUserRoleUnavailable) {
       try {
-        await client.query("SET LOCAL ROLE app_user");
+        await client.query(`BEGIN; ${setGuc}; SET LOCAL ROLE app_user`);
       } catch (roleErr) {
         recordRuntimeSetRoleFailure();
         if (resolveRlsEnforcementPolicy() === "strict") {
@@ -662,9 +664,10 @@ export async function withOrgDbClient<T>(
         // A failed command inside a transaction puts it in aborted state.
         // ROLLBACK + fresh BEGIN, then re-apply the GUC in the fresh transaction.
         await client.query("ROLLBACK");
-        await client.query("BEGIN");
-        await client.query(`SET LOCAL "app.current_org_id" = '${safeOrgId}'`);
+        await client.query(`BEGIN; ${setGuc}`);
       }
+    } else {
+      await client.query(`BEGIN; ${setGuc}`);
     }
     const result = await callback(client);
     await client.query("COMMIT");

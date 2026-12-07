@@ -10998,7 +10998,7 @@ function renderBilling() {
       a.availability   = a.catalogMissing ? 'coming_soon' : 'available';
       const _min = _live.reduce((m, p) => (m === null ? p.priceMinor : Math.min(m, p.priceMinor)), null);
       a.priceMinor     = _min;
-      a.price          = _min === null ? '—' : fpT('Dès') + ' ' + _fpEurMinor(_min) + '/mois';
+      a.price          = _min === null ? '—' : fpT('Dès') + ' ' + _fpEurMinor(_min) + fpT('/mois');
       a.allowedPlans   = Array.from(new Set(_live.reduce((acc, p) => acc.concat(p.allowedPlans || []), [])));
       a.includedFrom   = null;
       a.includedOnly   = false;
@@ -11358,7 +11358,7 @@ function renderBilling() {
             </div>
             ${accessState === 'included'
               ? (a.openFn ? `<button class="fp-btn fp-btn-primary fp-btn-sm" onclick="closeFloatPanel&&closeFloatPanel();window.${a.openFn}()">${fpT('Ouvrir')}</button> ` : '') + `<button class="fp-btn fp-btn-ghost fp-btn-sm" disabled style="opacity:0.5;cursor:not-allowed">${fpT('Inclus')}</button>`
-              : a.active && !isInc
+              : a.active && !isInc && a.availability !== 'coming_soon'
                 ? a.key === 'conversionOpportunityEngine'
                   ? `<button class="fp-btn fp-btn-primary fp-btn-sm" onclick="window.fpOpenConversionOpportunityEngine()">${fpT('Ouvrir')}</button>`
                   : a.key === 'seoChangeImpact'
@@ -11440,12 +11440,12 @@ function renderBilling() {
 
     return `
       ${aiBlock(
-        fpT(`Vous avez <strong>${activeCount} add-ons actifs ou inclus</strong> dans votre plan {plan}. Consultez le catalogue pour voir les modules réellement disponibles avec votre offre; les modules indisponibles ou à venir ne sont pas proposés ici.`, { plan: escHtml(currentPlan) }),
+        fpT('Vous avez <strong>{count} add-ons actifs ou inclus</strong> dans votre plan {plan}. Consultez le catalogue pour voir les modules réellement disponibles avec votre offre; les modules indisponibles ou à venir ne sont pas proposés ici.', { count: activeCount, plan: escHtml(currentPlan) }),
         [fpT('Voir les add-ons disponibles'), fpT('Voir mon forfait'), fpT('Voir ROI des add-ons')]
       )}
 
       <div class="fp-stat-row fp-mb-20">
-        ${statCard('Add-ons actifs', String(activeCount), manualActiveCount > 0 ? manualActiveCount + ' extra(s) + ' + includedCount + ' inclus' : 'inclus dans votre plan', activeCount > 0 ? 'up' : 'neutral')}
+        ${statCard('Add-ons actifs', String(activeCount), manualActiveCount > 0 ? fpT('{extra} extra(s) + {included} inclus', { extra: manualActiveCount, included: includedCount }) : 'inclus dans votre plan', activeCount > 0 ? 'up' : 'neutral')}
         ${statCard('Add-ons inclus dans le plan', String(includedCount), 'sans coût additionnel', includedCount > 0 ? 'up' : 'neutral')}
         ${statCard('Modules IA dispo', String(allAddons.filter(a => a.cat === 'AI Intelligence').length), 'modules d\'intelligence', 'up')}
       </div>
@@ -11498,6 +11498,8 @@ function renderBilling() {
               <span style="font-size:12px;font-weight:800;color:${(purchaseState === 'included' || a.active) ? cardAccent : 'var(--fp-text)'}">${purchaseState === 'purchasable' ? escHtml(a.price) : escHtml(_fpAddonAccessLabel(purchaseState))}</span>
               ${purchaseState === 'included'
                 ? (a.openFn ? `<button class="fp-btn fp-btn-primary fp-btn-sm" style="font-size:10px;background:${cardAccent};border-color:${cardAccent}" onclick="event.stopPropagation();window.${a.openFn}()">${fpT('Ouvrir')}</button> ` : '') + `<button class="fp-btn fp-btn-ghost fp-btn-sm" disabled style="font-size:10px;opacity:0.55;cursor:not-allowed;border-color:${cardAccent}44;color:${cardAccent}">${fpT('Inclus')}</button>`
+                : a.availability === 'coming_soon'
+                  ? `<button class="fp-btn fp-btn-ghost fp-btn-sm" disabled style="font-size:10px;opacity:0.55;cursor:not-allowed">⏳ ${fpT('Bientôt')}</button>`
                 : a.active
                   ? (_FP_QTY_ADDON_KEYS[a.key]
                       ? `<div style="display:flex;gap:4px;align-items:center">${purchaseState === 'purchasable' ? `<button class="fp-btn fp-btn-primary fp-btn-sm" style="font-size:10px;background:${cardAccent};border-color:${cardAccent}" onclick="window.fpShowAddonDetail(${_i})">${fpT('Ajouter +1')}</button>` : `<button class="fp-btn fp-btn-ghost fp-btn-sm" disabled>${escHtml(_fpAddonAccessLabel(purchaseState))}</button>`}<button class="fp-btn fp-btn-ghost fp-btn-sm" style="font-size:10px;border-color:rgba(239,68,68,0.3);color:#ef4444" data-addon-name="${escHtml(a.name)}" onclick="window.fpDeactivateAddonByName(this.dataset.addonName)">${fpT('Désactiver')}</button></div>`
@@ -16735,10 +16737,10 @@ function _fpLocalCompLimit() {
 function statCard(label, value, delta, dir = 'up', sub = '') {
   const arrow = dir === 'up' ? '↑' : dir === 'down' ? '↓' : '→';
   return `<div class="fp-stat-card">
-    <div class="fp-stat-card-label">${escHtml(label)}</div>
+    <div class="fp-stat-card-label">${escHtml(fpT(label))}</div>
     <div class="fp-stat-card-value">${escHtml(String(value))}</div>
-    <div class="fp-stat-card-delta ${dir}">${arrow} ${escHtml(String(delta))}</div>
-    ${sub ? `<div style="font-size:11px;color:var(--fp-text-faint);margin-top:2px">${escHtml(sub)}</div>` : ''}
+    <div class="fp-stat-card-delta ${dir}">${arrow} ${escHtml(fpT(String(delta)))}</div>
+    ${sub ? `<div style="font-size:11px;color:var(--fp-text-faint);margin-top:2px">${escHtml(fpT(sub))}</div>` : ''}
   </div>`;
 }
 
@@ -26106,7 +26108,7 @@ function bindGlobalEvents() {
     "Seuls les administrateurs peuvent gérer les domaines.": "Only administrators can manage domains.",
     "Saisissez un nom de domaine valide, sans protocole ni chemin.": "Enter a valid domain name without a protocol or path.",
     "Sous-domaine enregistré. Ajoutez le TXT puis vérifiez la propriété.": "Subdomain saved. Add the TXT record, then verify ownership.",
-    "Bêta sur Stripe TEST, réservée aux organisations Ultra autorisées.": "Stripe TEST beta; authorized Ultra organizations only.",
+    "Domaine personnalisé pour vos portails clients — bientôt disponible.": "Custom domain for your client portals — coming soon.",
     "Preuve de propriété DNS TXT avant provisionnement": "DNS TXT ownership verification before provisioning",
     "Provisionnement Render, HTTPS et routage isolé en certification Beta": "Render provisioning, HTTPS, and tenant-isolated routing in Beta certification",
     // ── F3: traductions EN des panneaux modifiés (add-ons, facturation, rapports) ──
@@ -26818,6 +26820,16 @@ function bindGlobalEvents() {
     "Comparer les audits": "Compare the audits",
     "Comparaisons enregistrées": "Saved comparisons",
     "Dès": "From",
+    "Add-ons inclus dans le plan": "Add-ons included in the plan",
+    "Modules IA dispo": "AI modules available",
+    "sans coût additionnel": "at no extra cost",
+    "modules d'intelligence": "intelligence modules",
+    "{extra} extra(s) + {included} inclus": "{extra} extra + {included} included",
+    "Vous avez <strong>{count} add-ons actifs ou inclus</strong> dans votre plan {plan}. Consultez le catalogue pour voir les modules réellement disponibles avec votre offre; les modules indisponibles ou à venir ne sont pas proposés ici.": "You have <strong>{count} active or included add-ons</strong> on your {plan} plan. Browse the catalogue to see the modules actually available with your offer; unavailable or upcoming modules are not offered here.",
+    "Voir les add-ons disponibles": "View available add-ons",
+    "Voir mon forfait": "View my plan",
+    "Voir ROI des add-ons": "View add-on ROI",
+    "/mois": "/mo",
     "Ajouter au panier →": "Add to cart →",
     "Additional Usage Packs": "Additional Usage Packs",
     "Choisissez un pack de quotas, la quantité, puis ajoutez-le au panier : le paiement passe par le tunnel standard.": "Choose a quota pack and a quantity, then add it to your cart: payment goes through the standard checkout.",
@@ -30972,6 +30984,16 @@ function bindGlobalEvents() {
     "Comparaisons enregistrées": "Comparaciones guardadas",
     "Aucun audit plus récent pour cette URL": "Ninguna auditoría más reciente para esta URL",
     "Dès": "Desde",
+    "Add-ons inclus dans le plan": "Add-ons incluidos en el plan",
+    "Modules IA dispo": "Módulos de IA disponibles",
+    "sans coût additionnel": "sin coste adicional",
+    "modules d'intelligence": "módulos de inteligencia",
+    "{extra} extra(s) + {included} inclus": "{extra} extra + {included} incluidos",
+    "Vous avez <strong>{count} add-ons actifs ou inclus</strong> dans votre plan {plan}. Consultez le catalogue pour voir les modules réellement disponibles avec votre offre; les modules indisponibles ou à venir ne sont pas proposés ici.": "Tienes <strong>{count} add-ons activos o incluidos</strong> en tu plan {plan}. Consulta el catálogo para ver los módulos realmente disponibles con tu oferta; los módulos no disponibles o próximos no se ofrecen aquí.",
+    "Voir les add-ons disponibles": "Ver los add-ons disponibles",
+    "Voir mon forfait": "Ver mi plan",
+    "Voir ROI des add-ons": "Ver el ROI de los add-ons",
+    "/mois": "/mes",
     "Ajouter au panier →": "Añadir al carrito →",
     "Additional Usage Packs": "Additional Usage Packs",
     "Choisissez un pack de quotas, la quantité, puis ajoutez-le au panier : le paiement passe par le tunnel standard.": "Elige un pack de cuotas y la cantidad, y añádelo al carrito: el pago pasa por el proceso de pago estándar.",
@@ -72084,7 +72106,7 @@ function fpAddonPriceLabel(key) {
   const d = STATE.billingCatalog && STATE.billingCatalog.addonsByKey[key];
   if (!d) return '';
   const v = (Number(d.priceMinor) || 0) / 100;
-  return (v % 1 === 0 ? String(v) : v.toFixed(2).replace('.', ',')) + '\u20ac' + (d.oneTime ? '' : '/mois');
+  return (v % 1 === 0 ? String(v) : v.toFixed(2).replace('.', ',')) + '\u20ac' + (d.oneTime ? '' : fpT('/mois'));
 }
 function fpPlanPriceLabel(id) {
   const p = ((STATE.billingCatalog && STATE.billingCatalog.plans) || []).find(x => x.id === id);

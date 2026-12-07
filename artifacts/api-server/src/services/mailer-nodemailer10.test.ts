@@ -62,6 +62,20 @@ describe("Nodemailer 10 SMTP fallback — mocked, no network delivery", () => {
     }));
   });
 
+  it("NODE_ENV=test bloque l'envoi réel hors déploiement hébergé, mais l'autorise sur Render (environnement TEST)", async () => {
+    process.env.NODE_ENV = "test";
+    const blocked = await mailer.sendWelcome({ to: "synthetic@example.net", name: "T", language: "fr", lookupByEmail: false });
+    expect(blocked).toEqual({ ok: false, error: "TEST_MAILER_NOT_ENABLED" });
+    expect(sendMail).not.toHaveBeenCalled();
+    process.env.RENDER = "true";
+    const sent = await mailer.sendWelcome({ to: "synthetic@example.net", name: "T", language: "fr", lookupByEmail: false });
+    expect(sent.ok).toBe(true);
+    expect(sendMail).toHaveBeenCalledTimes(1);
+    process.env.TEST_MAIL_DIR = "/tmp/never-used";
+    const stillBlocked = await mailer.sendWelcome({ to: "synthetic@example.net", name: "T", language: "fr", lookupByEmail: false });
+    expect(stillBlocked).toEqual({ ok: false, error: "TEST_MAILER_NOT_ENABLED" });
+  });
+
   it("sends signup activation and alert notifications through the same mocked transport", async () => {
     const activation = await mailer.sendActivationMagicLink({
       to: "signup@example.net",

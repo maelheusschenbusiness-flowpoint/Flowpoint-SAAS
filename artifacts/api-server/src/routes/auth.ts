@@ -1,4 +1,5 @@
 import { Router, type Request, type Response } from "express";
+import { normalizeSubscriptionStatus } from "../lib/subscription-state.js";
 import { normalizeSignupLanguage, SIGNUP_LANGUAGE_COOKIE } from "../services/signup-language.js";
 import { fetchBorne, DELAIS } from "../lib/fetch-borne.js";
 import { randomBytes, randomUUID, createHash, createPrivateKey, sign as cryptoSign } from "crypto";
@@ -427,7 +428,16 @@ router.get("/auth/me", requireAuth, async (req: Request, res: Response) => {
         plan: planRaw,
         role: req.orgContext?.role ?? "owner",
         org: { name: orgData?.orgName ?? dbData?.orgName, website: dbData?.website ?? "" },
-        subscriptionStatus: orgData?.subscriptionStatus ?? dbData?.subscriptionStatus ?? null,
+        // Statut NORMALISE (jamais « active » sans abonnement Stripe), comme /api/me et
+        // /api/billing/subscription : la valeur brute de la base pouvait afficher « active »
+        // alors que l'acces payant etait refuse (402).
+        subscriptionStatus: normalizeSubscriptionStatus({
+          rawStatus:            orgData?.subscriptionStatus ?? dbData?.subscriptionStatus ?? null,
+          stripeSubscriptionId: orgData?.stripeSubscriptionId ?? dbData?.stripeSubscriptionId ?? null,
+          stripeCustomerId:     orgData?.stripeCustomerId ?? dbData?.stripeCustomerId ?? null,
+          trialEndsAt:          orgData?.trialEndsAt ?? dbData?.trialEndsAt ?? null,
+          trialConsumedAt:      orgData?.trialConsumedAt ?? dbData?.trialConsumedAt ?? null,
+        }),
         trialEndsAt: orgData?.trialEndsAt ?? dbData?.trialEndsAt ?? null,
         usage: dbData?.usage,
         addons: orgData?.addons ?? dbData?.addons,
