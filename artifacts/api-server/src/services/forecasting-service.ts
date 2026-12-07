@@ -50,6 +50,18 @@ export function projectGA4DailyMetric(
   return Math.max(0, Math.round(baseline * Math.pow(1 + trend, day) * multiplier * scale) / scale);
 }
 
+/**
+ * seo_forecasts.forecast_date est un DATE : node-postgres renvoie un objet Date (minuit local) et
+ * String(date) donnait « Wed Nov 25 2026 ... », rejete ensuite comme date invalide. Toujours YYYY-MM-DD.
+ */
+export function toIsoDay(value: unknown): string {
+  if (value instanceof Date) {
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${value.getFullYear()}-${pad(value.getMonth() + 1)}-${pad(value.getDate())}`;
+  }
+  return String(value ?? "").slice(0, 10);
+}
+
 function isValidForecastDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const date = new Date(`${value}T00:00:00Z`);
@@ -109,7 +121,7 @@ export async function getForecastData({ orgId, siteUrl }: GetForecastParams): Pr
     );
     if (res.rows.length > 0) {
       const forecasts: ForecastPoint[] = res.rows.map((r: Record<string, unknown>) => ({
-        date: String(r["forecast_date"]),
+        date: toIsoDay(r["forecast_date"]),
         predictedTraffic: storedNumber(r["predicted_traffic"]),
         predictedConversions: storedNumber(r["predicted_conversions"]),
         predictedRevenue: storedNumber(r["predicted_revenue"]),
@@ -218,10 +230,13 @@ export async function generateForecasts(orgId: string, siteUrl: string): Promise
       };
     }
     const history = await client.query(
-      `SELECT date::date AS date, SUM(clicks)::int AS clicks
+      // gsc_keyword_data.date est du TEXTE ('YYYY-MM-DD') : le comparer a un timestamp levait
+      // « operator does not exist: text >= timestamp » (500). On caste une fois (NULLIF : chaine
+      // vide -> NULL, ecartee par le filtre) et on groupe sur la valeur castee.
+      `SELECT NULLIF(date, '')::date AS date, SUM(clicks)::int AS clicks
        FROM gsc_keyword_data
-       WHERE org_id=$1 AND date >= CURRENT_DATE - INTERVAL '35 days'
-       GROUP BY date ORDER BY date ASC`,
+       WHERE org_id=$1 AND NULLIF(date, '')::date >= CURRENT_DATE - INTERVAL '35 days'
+       GROUP BY 1 ORDER BY 1 ASC`,
       [orgId]
     );
     const measuredClicks = history.rows.map(r => r.clicks == null ? Number.NaN : Number(r.clicks));

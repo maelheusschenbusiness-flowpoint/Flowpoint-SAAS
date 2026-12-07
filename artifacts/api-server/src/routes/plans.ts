@@ -62,6 +62,16 @@ router.get("/plans/catalog", (_req: Request, res: Response): void => {
     .filter(([key]) => !REMOVED_ADDONS.has(key) && !RETIRED_ADDONS.has(key))
     .map(([key, def]) => {
     const availability = getAddonAvailability(key);
+    const allowedPlans = getAddonPurchasablePlans(key);
+    const includedByPlanForKey = Object.fromEntries(
+      Object.entries(PLAN_INCLUDED_ADDONS)
+        .filter(([, set]) => set.has(key))
+        .map(([planId]) => [planId, true])
+    );
+    // Add-on inclus uniquement (ex. enterprisePermissions, advancedWebhooks) : aucun plan vendeur,
+    // droit fourni par le plan. Jamais presente comme achetable ; priceEur/priceMinor restent la
+    // valeur de reference du catalogue (non facturee) et ne doivent pas etre affichees comme un prix.
+    const includedOnly = availability !== "coming_soon" && allowedPlans.length === 0 && Object.keys(includedByPlanForKey).length > 0;
     return {
       key,
       name:          def.name,
@@ -76,12 +86,10 @@ router.get("/plans/catalog", (_req: Request, res: Response): void => {
       purchaseStatus: getAddonPurchaseStatus(key),
       comingSoon:    availability === "coming_soon",
       beta:          availability === "beta",
-      allowedPlans:  getAddonPurchasablePlans(key),
-      includedByPlan: Object.fromEntries(
-        Object.entries(PLAN_INCLUDED_ADDONS)
-          .filter(([, set]) => set.has(key))
-          .map(([planId]) => [planId, true])
-      ),
+      allowedPlans,
+      includedOnly,
+      purchasable:   availability !== "coming_soon" && allowedPlans.length > 0,
+      includedByPlan: includedByPlanForKey,
     };
   });
 

@@ -456,7 +456,7 @@ export const ADDON_DEFINITIONS: Record<string, AddonDefinition> = {
   localPresenceOptimizer: { name: "Local Presence Optimizer", category: "Local SEO", description: "Priorisation des informations manquantes sur vos fiches GBP", priceEur: 9, oneTime: false, quantity: false },
   aiCro:                { name: "AI CRO Strategist",        category: "Conversion",   description: "Recommandations CRO fondées sur les événements observés", priceEur: 34, oneTime: false, quantity: false },
   conversionOpportunityEngine: { name: "Conversion Opportunity Engine", category: "Conversion", description: "Repérez les pages à optimiser à partir des sessions et conversions GA4 mesurées.", priceEur: 12, oneTime: false, quantity: false },
-  behavioralAI:         { name: "Behavioral AI",            category: "Conversion",   description: "Analyse comportementale et insights IA", priceEur: 44, oneTime: false, quantity: false },
+  behavioralAI:         { name: "Behavioral AI",            category: "Conversion",   description: "Analyse comportementale et insights IA", priceEur: 34, oneTime: false, quantity: false },
   revenueLeak:          { name: "Revenue Leak AI",          category: "Conversion",   description: "Opportunités de conversion observées; pertes financières uniquement si mesurées", priceEur: 29, oneTime: false, quantity: false },
   abTestingAI:          { name: "AB Testing IA",            category: "Conversion",   description: "Variantes servies et résultats statistiques fondés sur des expositions réelles", priceEur: 24, oneTime: false, quantity: false },
   whiteLabel:           { name: "White-Label Exports",      category: "Reporting",    description: "Exports PDF à votre marque", priceEur: 17, oneTime: false, quantity: false },
@@ -583,13 +583,8 @@ export const COMING_SOON_ADDONS = new Set<string>([
   "agencyPacks",
   "aiExecutiveReport",
   "aiWorkflows",
-  // Keep modules unavailable until their real data/integration paths are
-  // validated. Existing plan entitlements and historical billing records stay.
-  "behavioralAI",
-  "aiCro",
-  "revenueLeak",
-  "aiForecasting",
-  "marketIntelligence",
+  // behavioralAI, aiCro, revenueLeak, aiForecasting, marketIntelligence : BETA (decision
+  // proprietaire, statut de Main) — voir BETA_ADDONS. Ne jamais les remettre ici.
 
   // ── Routes exist but not commercially released ─────────────────────────────
   // CRM OAuth, provider health checks, synchronization, and signed webhooks are
@@ -624,7 +619,7 @@ const TEST_PURCHASABLE_ADDONS = [
   "agencyPortfolioPriorities",
   "technicalSeoFixVerification",
   "organicCampaignTracker",
-  "agencyPacks",
+  // agencyPacks : reste coming_soon (decision proprietaire), meme avec un prix TEST configure.
 ] as const;
 
 const activeStripeKey = typeof getStripeKey === "function" ? getStripeKey() : "";
@@ -665,6 +660,13 @@ export const BETA_ADDONS = new Set<string>([
   // Route /seo/backlinks réelle + requireAddon gate. DFS backlink integration
   // partielle (endpoint live, couverture données limitée). Inclus Pro & Ultra.
   "backlinkIntelligence",
+  // Statut BETA aligne sur Main (decision proprietaire) : dependance snippet onsite /
+  // couverture de donnees partielle. Droits Ultra inclus (behavioralAI, aiForecasting) inchanges.
+  "behavioralAI",
+  "revenueLeak",
+  "aiCro",
+  "aiForecasting",
+  "marketIntelligence",
 ]);
 
 /**
@@ -782,7 +784,7 @@ export const PLAN_INCLUDED_ADDONS: Record<string, ReadonlySet<string>> = withPla
     // BETA + included: status=beta, commercial mode=included. Renders as "🧪 Bêta — Inclus".
     "backlinkIntelligence",
     // Granular RBAC (custom roles, workspace permissions, SSO compat). Live price ID.
-    // Pro-purchasable already (_PRO_EXCLUSIVE); no Ultra-only backend guard.
+    // Included-only (non vendable, comme advancedWebhooks) ; garde serveur requireAddon sur les routes de roles personnalises (routes/permissions.ts).
     "enterprisePermissions",
   ]),
   ultra: new Set<string>([

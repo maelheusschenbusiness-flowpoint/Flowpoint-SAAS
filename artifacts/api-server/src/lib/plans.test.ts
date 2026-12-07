@@ -411,9 +411,10 @@ describe("canonical add-on availability", () => {
       (process.env["STRIPE_TEST_MODE"] === "true") &&
       (process.env["STRIPE_TEST_KEY"] ?? "").startsWith("sk_test_");
     expect(getAddonAvailability("gbpPerformanceLeads")).toBe(gbpTestPriceReady ? "available" : "coming_soon");
+    // Decision proprietaire (alignement Main) : ces cinq modules sont BETA, jamais coming_soon.
     for (const key of ["behavioralAI", "aiCro", "revenueLeak", "aiForecasting", "marketIntelligence"]) {
-      expect(getAddonAvailability(key)).toBe("coming_soon");
-      expect(getAddonPurchasablePlans(key)).toEqual([]);
+      expect(getAddonAvailability(key)).toBe("beta");
+      expect(COMING_SOON_ADDONS.has(key)).toBe(false);
     }
     expect(getAddonAvailability("monitorsPack10")).toBe("available");
   });
@@ -422,7 +423,7 @@ describe("canonical add-on availability", () => {
     expect(getAddonStatus("globalMonitoring", { included: true, active: true })).toBe("coming_soon");
     expect(getAddonStatus("whiteLabel", { included: true, active: true })).toBe("included");
     expect(getAddonStatus("monitorsPack10", { active: 2 })).toBe("active");
-    expect(getAddonStatus("marketIntelligence")).toBe("coming_soon");
+    expect(getAddonStatus("marketIntelligence")).toBe("beta");
     expect(getAddonStatus("monitorsPack10")).toBe("available");
   });
 });

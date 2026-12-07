@@ -77,11 +77,17 @@ router.post("/reports/agency-packs/generate", requireAddon("agencyPacks", "Agenc
   }
   try {
     const ownedAudit = await db(req)(
-      `SELECT id FROM audits WHERE id=$1 AND org_id=$2 LIMIT 1`,
+      `SELECT id, status FROM audits WHERE id=$1 AND org_id=$2 LIMIT 1`,
       [selectedAuditId, orgId],
     );
     if (!ownedAudit.rows.length) {
       res.status(404).json({ error: "Audit introuvable pour cette organisation.", code: "AUDIT_NOT_FOUND" });
+      return;
+    }
+    // Un pack client ne repose que sur des mesures : un audit en cours ou en
+    // echec n'en a pas (la consolidation multi-sites applique deja cette regle).
+    if (ownedAudit.rows[0]?.["status"] !== "completed") {
+      res.status(422).json({ error: "The selected audit must be completed to generate the agency pack.", code: "AUDIT_INCOMPLETE" });
       return;
     }
   } catch (err) {
@@ -787,7 +793,6 @@ router.get("/reports/:id/download", async (req: Request, res: Response) => {
     wlBranding,
   );
 });
-
 // ── POST /reports/:id/share ────────────────────────────────────────────────────
 router.post("/reports/:id/share", canWrite, async (req: Request, res: Response) => {
   try {

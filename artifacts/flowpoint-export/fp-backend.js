@@ -1252,7 +1252,6 @@ window.__fpPageLoadTs = Date.now();
     'Rétention 365 jours': 'retention365d',
     'AB Testing IA': 'aiCro',
     'Advanced SEO Lab': 'aiExecutiveReport',
-    'Enterprise Permissions': 'ssoEnterprise',
   };
 
   // Global helper called from addons onclick buttons

@@ -799,3 +799,6 @@ export class DataForSEOUnavailableError extends Error {
 export async function refreshSEOCache(domain: string, orgId = "default"): Promise<void> {
   await getDomainMetrics(domain, orgId).catch(() => {});
 }
+
+/** Alias conserve pour les appelants existants (local-maps-service). */
+export const refundQuota = rembourserQuota;

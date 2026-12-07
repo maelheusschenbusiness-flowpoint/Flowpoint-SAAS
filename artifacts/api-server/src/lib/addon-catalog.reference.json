@@ -53,7 +53,8 @@
       "op": "remove",
       "key": "aiWorkspaceLaunch",
       "source": "arbitrage du propriétaire 24/11/2026 : retiré définitivement de l'offre commerciale (REMOVED_ADDONS ; clé conservée pour les lignes historiques, aucun produit/prix Stripe supprimé)"
-    }
+    },
+    "Synchronisation Test-Replit / Bêta 2.0 (décision propriétaire) : aiCro, behavioralAI, revenueLeak, aiForecasting, marketIntelligence passent en BETA (statut de Main, achetables selon la regle Test (Standard, Pro, Ultra)) ; behavioralAI à 34 EUR (Test était à 44). agencyPacks reste coming_soon. Aucune autre clé, aucun autre statut ni prix modifié."
   ],
   "notes": [
     "aiWorkspaceLaunch est RETIRÉ DÉFINITIVEMENT (arbitrage du propriétaire 24/11/2026) : statut removed, comme prioritySupport. Il ne figure plus dans aucune liste active (COMING_SOON/BETA/FLAG, plans autorisés ou inclus, prix, catalogue API, cartes Billing, pricing.html). La clé reste dans REMOVED_ADDONS pour que les lignes historiques restent reconnues. Le test addon-catalog-reference.test.ts échoue s'il réapparaît.",
@@ -414,8 +415,12 @@
       "key": "aiCro",
       "label": "AI CRO Strategist",
       "type": "feature",
-      "status": "coming_soon",
-      "plansAllowed": [],
+      "status": "beta",
+      "plansAllowed": [
+        "standard",
+        "pro",
+        "ultra"
+      ],
       "plansIncluded": [],
       "price": {
         "amountMinor": 3400,
@@ -446,13 +451,17 @@
       "key": "behavioralAI",
       "label": "Behavioral AI",
       "type": "feature",
-      "status": "coming_soon",
-      "plansAllowed": [],
+      "status": "beta",
+      "plansAllowed": [
+        "standard",
+        "pro",
+        "ultra"
+      ],
       "plansIncluded": [
         "ultra"
       ],
       "price": {
-        "amountMinor": 4400,
+        "amountMinor": 3400,
         "currency": "EUR",
         "interval": "month"
       },
@@ -464,8 +473,12 @@
       "key": "revenueLeak",
       "label": "Revenue Leak AI",
       "type": "feature",
-      "status": "coming_soon",
-      "plansAllowed": [],
+      "status": "beta",
+      "plansAllowed": [
+        "standard",
+        "pro",
+        "ultra"
+      ],
       "plansIncluded": [],
       "price": {
         "amountMinor": 2900,
@@ -548,8 +561,12 @@
       "key": "aiForecasting",
       "label": "AI Forecasting Engine",
       "type": "feature",
-      "status": "coming_soon",
-      "plansAllowed": [],
+      "status": "beta",
+      "plansAllowed": [
+        "standard",
+        "pro",
+        "ultra"
+      ],
       "plansIncluded": [
         "ultra"
       ],
@@ -566,8 +583,12 @@
       "key": "marketIntelligence",
       "label": "AI Market Intelligence",
       "type": "feature",
-      "status": "coming_soon",
-      "plansAllowed": [],
+      "status": "beta",
+      "plansAllowed": [
+        "standard",
+        "pro",
+        "ultra"
+      ],
       "plansIncluded": [],
       "price": {
         "amountMinor": 4900,

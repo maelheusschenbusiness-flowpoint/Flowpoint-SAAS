@@ -1877,7 +1877,6 @@ describe("private dashboard static English localization", () => {
         "{hesitations} hésitations et {rageClicks} rage clicks détectés. Score UX mobile : {passed}/{total} points OK.",
         "CTA actuel : \"{cta}\"",
         "{count} opportunités observées",
-        "Aucune prévision affichée : il faut des conversions observées et une période de référence suffisante.",
         "Taux de conversion observé : <strong>{rate}%</strong>. {health} Aucun gain financier n'est estimé sans revenus attribués.",
         "Taux global", "Pire chute", "Potentiel mobile", "Clients potentiels",
         "Entonnoir de conversion · 30 derniers jours", "Connectez analytics",
@@ -1910,12 +1909,7 @@ describe("private dashboard static English localization", () => {
         "Signaux comportementaux et actions CRO", "Mission", "🧪 Expériences A/B",
         "Créer une expérience", "Aucune expérience",
         "Créez un brouillon. Le démarrage reste bloqué tant que le nouveau snippet n’a pas confirmé sa collecte.",
-        "Démarrer", "Arrêter", "Supprimer", "📈 Prévision de conversion",
-        "{count} clients", "🎯 Objectif M+3 :", "clients/mois", "Levier principal",
-        "Réduire le taux de rebond mobile de 32% à 22% = +8 clients/mois estimés",
-        "Tendance", "+0.06 pts/mois en moyenne · Cohérent avec les actions CRO en cours",
-        "Risque", "Sans optimisation formulaire, plafond estimé à 0.38% (vs 0.41% ciblé)",
-        "Impact revenus", "Non mesuré; aucun revenu n’est attribué aux événements observés",
+        "Démarrer", "Arrêter", "Supprimer",
         "Conversion Command Center", "Gain estimé : {gain}", "Clics→Pages",
       ],
       renderConversionHeatmap: [
@@ -2045,7 +2039,7 @@ describe("private dashboard static English localization", () => {
 
     const conversionAddon = sourceFiles.find(({ fileName }) => fileName === "conversion-opportunity-engine-addon.js")?.source.text || "";
     expect(conversionAddon).toContain("escapeHtml(item.landingPage)");
-    expect(conversionAddon).toContain('String(error?.message || t("Impossible de charger les données GA4."))');
+    expect(conversionAddon).toContain('failText(error, "Impossible de charger les données GA4.")');
   });
 
   it("audits Billing plans, add-ons, usage, invoices, strategist, and enterprise views", () => {
@@ -2524,7 +2518,7 @@ describe("private dashboard static English localization", () => {
       "seo-change-impact": "seoChangeImpact",
     };
     const pageNames = new Set(objectKeysInVariable("PAGE_NAMES").map((key) => key.replace(/^['"]|['"]$/g, "")));
-    expect(pageNames.size).toBe(36);
+    expect(pageNames.size).toBe(39);
     expect(objectKeysInVariable("SUB_NAVS")).toHaveLength(34);
     expect(objectArrayElementCount("SUB_NAVS")).toBe(201);
 

@@ -28,11 +28,14 @@ vi.mock("../middlewares/planGate.js", () => ({
   },
 }));
 vi.mock("../services/google-service.js", () => ({
-  getPerformance: mocks.getPerformance,
   getValidToken: mocks.getValidToken,
+}));
+vi.mock("../services/gbp-performance-api.js", () => ({
+  getGbpPerformanceSeries: mocks.getPerformance,
 }));
 vi.mock("../services/ga4-service.js", () => ({
   getGA4ConversionPages: vi.fn().mockResolvedValue({ rows: [] }),
+  getGA4ConnectionStatus: vi.fn().mockResolvedValue({ connected: true, discovering: false }),
 }));
 
 import gbpPerformanceRouter from "./gbp-performance.js";
@@ -86,6 +89,25 @@ describe("GBP Performance & Leads API", () => {
     expect(mocks.getPerformance).not.toHaveBeenCalled();
     // Isolation : aucune requete ne passe par le pool global (superuser, RLS contournee).
     expect(mocks.poolQuery).not.toHaveBeenCalled();
+  });
+
+  it("compares two disjoint, inclusive day windows that end before Google's data lag", async () => {
+    mocks.query
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [{ id: "loc-a", name: "A", raw_data: { name: "locations/123" } }] });
+    mocks.getValidToken.mockResolvedValue("tok");
+    mocks.getPerformance.mockResolvedValue([]);
+
+    const response = await request(makeApp()).get("/api/gbp-performance");
+    expect(response.status).toBe(200);
+    const [cur, prev] = mocks.getPerformance.mock.calls.map(c => c[2] as { startTime: string; endTime: string });
+    const day = (iso: string) => Math.floor(Date.parse(iso) / 86_400_000);
+    // 30 inclusive days each (default period), previous ends the day before current starts
+    expect(day(cur.endTime) - day(cur.startTime) + 1).toBe(30);
+    expect(day(prev.endTime) - day(prev.startTime) + 1).toBe(30);
+    expect(day(prev.endTime)).toBe(day(cur.startTime) - 1);
+    // Current window does not include the last (not yet finalised) days
+    expect(day(cur.endTime)).toBe(Math.floor(Date.now() / 86_400_000) - 3);
   });
 
   it("persists valid settings only after confirming the location belongs to the organization", async () => {

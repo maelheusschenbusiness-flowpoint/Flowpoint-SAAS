@@ -220,12 +220,12 @@ it("does not advertise an unpriced TEST add-on as purchasable and keeps bundled 
   const behavioral = entries.get("behavioralAI")!;
 
   expect(keyword).toMatchObject({ availability: "available", allowedPlans: [] });
-  expect(behavioral).toMatchObject({ availability: "coming_soon", allowedPlans: [] });
+  expect(behavioral).toMatchObject({ availability: "beta" });
   expect(keyword.purchaseStatus).toBe("price_unavailable");
-  expect(behavioral.purchaseStatus).toBe("coming_soon");
+  expect(behavioral.purchaseStatus).toBe("price_unavailable");
   expect(behavioral.includedByPlan).toEqual({ ultra: true });
   expect(plans.PLAN_INCLUDED_ADDONS.ultra.has("behavioralAI")).toBe(true);
-  expect(plans.getAddonStatus("behavioralAI", { included: true })).toBe("coming_soon");
+  expect(plans.getAddonStatus("behavioralAI", { included: true })).toBe("included");
 });
 
 it("keeps offer lifecycle separate from active-mode purchase readiness", async () => {
@@ -330,10 +330,11 @@ it("publishes identical mode-aware purchasable tiers from both catalogue APIs", 
   const plans = await loadPlans(env);
 
   expect(plans.getAddonPurchasablePlans("keywordDomination")).toEqual(["standard", "pro", "ultra"]);
-  expect(plans.getAddonPurchasablePlans("behavioralAI")).toEqual([]);
-  expect(plans.getAddonPurchasablePlans("aiForecasting")).toEqual([]);
-  expect(plans.getAddonPurchaseStatus("behavioralAI")).toBe("coming_soon");
-  expect(plans.getAddonPurchaseStatus("aiForecasting")).toBe("coming_soon");
+  // Modules BETA (decision proprietaire) : achetables hors Ultra (inclus), jamais coming_soon.
+  expect(plans.getAddonPurchasablePlans("behavioralAI")).toEqual(["standard", "pro"]);
+  expect(plans.getAddonPurchasablePlans("aiForecasting")).toEqual(["standard", "pro"]);
+  expect(plans.getAddonAvailability("behavioralAI")).toBe("beta");
+  expect(plans.getAddonAvailability("aiForecasting")).toBe("beta");
   expect(plans.getAddonPurchasablePlans("retention90d")).toEqual(["standard"]);
   expect(plans.getAddonPurchasablePlans("retention365d")).toEqual(["standard", "pro"]);
   expect(plans.getAddonPurchasablePlans("customDomain")).toEqual([]);
@@ -422,14 +423,14 @@ it("marks Advanced SEO Lab and Backlink Intelligence as bundled, not separately 
   expect(plans.getAddonPurchaseStatus("keywordDomination")).toBe("price_unavailable");
 });
 
-it("opens Agency Reporting Packs only in TEST with a dedicated TEST price", async () => {
+it("keeps Agency Reporting Packs coming soon even with a dedicated TEST price (decision proprietaire)", async () => {
   const plans = await loadPlans({
     STRIPE_TEST_PRICE_ID_ADDON_AGENCY_PACKS: "price_test_agency_packs",
   });
 
-  expect(plans.getAddonAvailability("agencyPacks")).toBe("available");
-  expect(plans.getAddonPurchaseStatus("agencyPacks")).toBe("purchasable");
-  expect(plans.getAddonPurchasablePlans("agencyPacks")).toContain("standard");
+  expect(plans.getAddonAvailability("agencyPacks")).toBe("coming_soon");
+  expect(plans.getAddonPurchaseStatus("agencyPacks")).toBe("coming_soon");
+  expect(plans.getAddonPurchasablePlans("agencyPacks")).toEqual([]);
 });
 
 it("keeps Agency Reporting Packs coming soon without a TEST price and in LIVE mode", async () => {

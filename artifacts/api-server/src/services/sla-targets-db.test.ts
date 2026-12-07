@@ -50,6 +50,9 @@ describe("sla_targets (SQL réel)", () => {
     expect(t.rows[0]).toEqual({ relrowsecurity: true, relforcerowsecurity: true });
     await pool.query(UPSERT, [A, "rls", 99, null]);
     await pool.query(UPSERT, [B, "rls", 98, null]);
+    // Le rôle applicatif doit avoir les droits de table : sans eux, le refus 42501 viendrait
+    // des privilèges et non de la RLS, et l'assertion serait vraie pour la mauvaise raison.
+    await pool.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON sla_targets TO app_user`).catch(() => {});
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
