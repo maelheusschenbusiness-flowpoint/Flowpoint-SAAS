@@ -17,6 +17,21 @@ const ADDON_JS = read("../flowpoint-export/seo-data-addons.js");
 const HTML = read("../flowpoint-export/dashboard.html");
 
 describe.each(Object.entries(DASHBOARDS))("%s", (_n, src) => {
+  it("branche les trois routes de panneau et leur ouverture depuis la carte add-on", () => {
+    for (const route of ["keyword-domination", "advanced-seo-lab", "backlink-intelligence"]) {
+      expect(src).toContain(`'${route}'`);
+    }
+    for (const fn of ["fpOpenKeywordDomination", "fpOpenAdvancedSeoLab", "fpOpenBacklinkIntelligence", "fpOpenMarketIntelligence"]) {
+      expect(src).toContain(`window.${fn} = function`);
+      // Advanced SEO Lab et Backlink Intelligence sont des fonctionnalités incluses sans carte commerciale
+      // (catalogue à 32 cartes) : leur panneau reste ouvrable (route + fonction), mais plus depuis une carte.
+      if (fn === "fpOpenAdvancedSeoLab" || fn === "fpOpenBacklinkIntelligence") expect(src).not.toContain(`openFn:'${fn}'`);
+      else expect(src).toContain(`openFn:'${fn}'`);
+    }
+  });
+  it("un add-on inclus garde un bouton Ouvrir", () => {
+    expect(src).toMatch(/a\.openFn \? `<button[^`]*Ouvrir[^`]*` : ''\) \+ `<button[^`]*Déjà inclus/);
+  });
   it("Market Intelligence : plus de bouton mort ni d'etat « analyse en cours » trompeur", () => {
     const mi = src.slice(src.indexOf("function renderMarketIntelligence"), src.indexOf("RENDER: PERMISSIONS"));
     expect(mi).not.toContain("onclick=\"_fpMQ(o.title");
@@ -25,9 +40,15 @@ describe.each(Object.entries(DASHBOARDS))("%s", (_n, src) => {
     expect(src).toContain("data-fp-state=\"locked\"");
   });
   it("ne modifie ni nom ni statut des add-ons du lot", () => {
-    for (const name of ["Advanced SEO Lab", "Keyword Domination Engine", "Backlink Intelligence", "AI Market Intelligence"]) {
+    for (const name of ["Keyword Domination Engine", "AI Market Intelligence"]) {
       expect(src).toContain(`name:'${name}'`);
     }
+    // Inclusions seules : pas de carte commerciale, mais clé, garde et panneau conservés.
+    for (const name of ["Advanced SEO Lab", "Backlink Intelligence"]) {
+      expect(src).not.toContain(`name:'${name}'`);
+    }
+    expect(src).toContain("window.navigate('advanced-seo-lab')");
+    expect(src).toContain("window.navigate('backlink-intelligence')");
   });
 });
 

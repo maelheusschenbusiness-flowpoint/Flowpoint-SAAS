@@ -110,6 +110,31 @@ describe("F3 — traductions EN et ES des chaînes fpT / t des panneaux", () => 
   }
 
   for (const [name, src] of Object.entries(copies)) {
+    it(`${name} : le catalogue des add-ons (Facturation) est traduit en EN et ES (noms, descriptions, atouts, fonctionnalités)`, () => {
+      const { EN, ES } = dictionaries(src);
+      const start = src.indexOf("const allAddons = [");
+      const end = src.indexOf("\n    ];", start);
+      expect(start).toBeGreaterThan(-1);
+      expect(end).toBeGreaterThan(start);
+      // Les quatre packs de quotas (usagePackDefs, interface « Additional Usage Packs ») sont traduits au même titre que les cartes.
+      const packsStart = src.indexOf("const usagePackDefs = [", end);
+      const packsEnd = src.indexOf("\n    ];", packsStart);
+      expect(packsStart).toBeGreaterThan(end);
+      expect(packsEnd).toBeGreaterThan(packsStart);
+      const block = src.slice(start, end) + "\n" + src.slice(packsStart, packsEnd);
+      const values = new Set<string>();
+      for (const m of block.matchAll(/(?:roi|desc|tag|cat|name):'((?:[^'\\]|\\.)*)'/g)) values.add(m[1]!.replace(/\\'/g, "'"));
+      for (const list of block.matchAll(/features:\[(.*?)\]/g)) {
+        for (const f of list[1]!.matchAll(/'((?:[^'\\]|\\.)*)'/g)) values.add(f[1]!.replace(/\\'/g, "'"));
+      }
+      // 32 cartes + 4 packs de quotas (catalogue cible) : le seuil suit la taille réelle du catalogue (≈ 290 valeurs).
+      expect(values.size).toBeGreaterThan(250);
+      const missing = [...values].filter((v) => !(v in EN) || !(v in ES));
+      expect(missing.length, missing.slice(0, 15).join(" | ")).toBe(0);
+      for (const label of ["Ce que vous obtenez", "Prix", "Atout principal"]) {
+        expect(label in EN && label in ES, label).toBe(true);
+      }
+    });
   }
 
   it("les deux copies de dashboard.js partagent les mêmes dictionnaires EN/ES", () => {

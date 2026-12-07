@@ -520,31 +520,67 @@ export const FLAG_ADDONS = new Set([
 export const REMOVED_ADDONS = new Set<string>(["prioritySupport", "aiWorkspaceLaunch"]);
 
 /**
- * Retired products cannot be newly purchased, but remain recognized by the
- * entitlement and Stripe reconciliation paths for customers who already own
- * them. A replacement always receives a different commercial key.
+ * Clés REMPLACÉES par le catalogue commercial cible (32 cartes / 8 sections) : plus aucune carte,
+ * aucune ligne de pricing, aucune publication dans /api/plans/catalog. Contrairement à
+ * REMOVED_ADDONS, la clé garde sa définition, son statut « bientôt » (COMING_SOON_ADDONS : jamais
+ * achetable, devis -> ADDON_COMING_SOON, activation -> 503) et SURTOUT ses droits acquis : une
+ * ligne org_addons existante continue d'être lue (GET /api/addons, quotas, requireAddon).
+ * gbpSlots10 -> Local Presence Optimizer / GBP Performance & Leads ; reviewIntelligence et
+ * abTestingAI / aiWorkflows -> nouvelles cartes du catalogue cible.
  */
-export const RETIRED_ADDONS = new Set<string>([
-  "gbpSlots10",
-  "reviewIntelligence",
-  "localDominationMaps",
-  "abTestingAI",
-  "aiWorkflows",
-  "enterprisePermissions",
-  "advancedWebhooks",
-  "zapierIntegration",
-  // Historical capacity packs remain recognized for existing subscriptions
-  // and quota grants, but are no longer offered for new purchases.
-  "auditsPack200",
-  "auditsPack1000",
-  "pdfPack200",
-  "exportsPack1000",
+export const RETIRED_ADDONS = new Set<string>(["gbpSlots10", "reviewIntelligence", "abTestingAI", "aiWorkflows"]);
+
+/**
+ * Fonctionnalités EXCLUSIVEMENT incluses dans un forfait : jamais une carte commerciale d'add-on
+ * (Billing, pricing.html, catalogue de cartes). Leurs clés, gardes serveur (requireAddon), droits
+ * par forfait (PLAN_INCLUDED_ADDONS) et l'API (includedByPlan) restent intacts ; elles restent
+ * visibles dans le comparatif des forfaits. Publiées par l'API avec showAsCard=false / inclusionOnly=true.
+ */
+export const INCLUSION_ONLY_ADDONS = new Set<string>([
+  "advancedSeoLab", "backlinkIntelligence", "whiteLabel", "enterprisePermissions", "advancedWebhooks",
 ]);
 
-// These retired keys remain plan entitlements and are still enforced by
-// backend capability gates. They are intentionally absent from the public
-// sellable-add-on list; do not remove their plan inclusion without migrating
-// those consumers and validating the plan contract.
+/**
+ * Quatre packs de quotas existants regroupés sous UNE carte « Additional Usage Packs »
+ * (Capacity & Storage). Mêmes clés, mêmes prix, mêmes produits Stripe, mêmes droits
+ * (QTY_ADDON_GRANTS) : seule l'interface change (un bouton ouvre la liste des 4 packs).
+ */
+export const USAGE_PACK_ADDONS: readonly string[] = ["auditsPack200", "auditsPack1000", "pdfPack200", "exportsPack1000"];
+export const USAGE_PACKS_CARD_ID = "additionalUsagePacks";
+export const USAGE_PACKS_CARD_NAME = "Additional Usage Packs";
+
+/**
+ * Catalogue commercial cible : 8 sections, 32 cartes principales (ordre = ordre d'affichage).
+ * Les identifiants sont des clés d'add-on, sauf USAGE_PACKS_CARD_ID (carte regroupée).
+ * Les crédits IA (aiCreditsPack*) restent dans leur interface d'achat séparée, hors cartes.
+ * Les add-ons « garde prix » (PRICE_GATED_ADDONS) figurent ici mais ne sont publiés/achetables
+ * que si leur variable de prix existe.
+ */
+export const COMMERCIAL_SECTIONS: ReadonlyArray<{ id: string; name: string; cards: readonly string[] }> = [
+  { id: "monitoring", name: "Monitoring", cards: ["monitorsPack10", "monitorsPack50", "globalMonitoring", "slaMonitoring"] },
+  { id: "seo", name: "SEO", cards: ["keywordDomination", "aiContentStrategist", "seoContentDecayRadar", "seoChangeImpact", "technicalSeoFixVerification", "organicCampaignTracker"] },
+  { id: "local-seo", name: "Local SEO", cards: ["localDominationMaps", "gbpPerformanceLeads", "localLandingOpportunities", "localPresenceOptimizer", "aiGbpPosting"] },
+  { id: "conversion", name: "Conversion", cards: ["aiCro", "conversionOpportunityEngine", "behavioralAI", "revenueLeak"] },
+  { id: "reporting", name: "Reporting", cards: ["agencyPacks", "aiExecutiveReport", "agencyPortfolioPriorities"] },
+  { id: "ai-intelligence", name: "AI Intelligence", cards: ["aiForecasting", "marketIntelligence"] },
+  { id: "capacity-storage", name: "Capacity & Storage", cards: ["extraSeats", "retention90d", "retention365d", USAGE_PACKS_CARD_ID] },
+  { id: "integrations-enterprise", name: "Integrations & Enterprise", cards: ["zapierIntegration", "crmIntegration", "customDomain", "ssoEnterprise"] },
+];
+
+/** Section commerciale d'une clé d'add-on portée par une carte (null : aucune carte, ex. inclus seulement). */
+export function getAddonCardSection(addonKey: string): string | null {
+  for (const section of COMMERCIAL_SECTIONS) {
+    if (section.cards.includes(addonKey)) return section.name;
+  }
+  if (USAGE_PACK_ADDONS.includes(addonKey)) return "Capacity & Storage";
+  return null;
+}
+
+/** Vrai quand l'add-on est une carte principale du catalogue (jamais inclus seulement, pack regroupé ou retiré). */
+export function isAddonShownAsCard(addonKey: string): boolean {
+  if (INCLUSION_ONLY_ADDONS.has(addonKey) || RETIRED_ADDONS.has(addonKey) || REMOVED_ADDONS.has(addonKey)) return false;
+  return COMMERCIAL_SECTIONS.some(section => section.cards.includes(addonKey));
+}
 
 /**
  * COMING_SOON_ADDONS — add-ons visible in the UI (roadmap) but NOT yet
@@ -581,6 +617,8 @@ export const COMING_SOON_ADDONS = new Set<string>([
   "seoContentDecayRadar",
   "abTestingAI",
   "agencyPacks",
+  "gbpSlots10",
+  "aiGbpPosting",
   "aiExecutiveReport",
   "aiWorkflows",
   // behavioralAI, aiCro, revenueLeak, aiForecasting, marketIntelligence : BETA (decision
@@ -602,9 +640,7 @@ export const COMING_SOON_ADDONS = new Set<string>([
 
 /** Local SEO add-ons remain visible at proposed prices but cannot be sold before approval. */
 export const VALIDATION_REQUIRED_ADDONS = new Set<string>([
-  "aiGbpPosting",
   "reviewIntelligence",
-  "localDominationMaps",
   "localPresenceOptimizer",
 ]);
 
@@ -654,9 +690,7 @@ export const BETA_ADDONS = new Set<string>([
   // Partial third-party coverage remains explicitly beta; unavailable offers
   // are listed in COMING_SOON_ADDONS instead.
   "reviewIntelligence",
-  // Dépendance OAuth externe
-  "aiGbpPosting",
-  "zapierIntegration",
+  // aiGbpPosting : coming_soon ; zapierIntegration : disponible (statut de Main).
   // Route /seo/backlinks réelle + requireAddon gate. DFS backlink integration
   // partielle (endpoint live, couverture données limitée). Inclus Pro & Ultra.
   "backlinkIntelligence",
@@ -805,6 +839,43 @@ export const PLAN_INCLUDED_ADDONS: Record<string, ReadonlySet<string>> = withPla
 });
 
 /**
+ * Droits historiques préservés (grandfathering).
+ *
+ * Avant l'alignement sur la matrice officielle, Ultra incluait keywordDomination.
+ * Les organisations créées AVANT GRANDFATHER_CUTOFF_ISO conservent ce droit (jamais
+ * retiré à un abonné existant) ; les organisations créées après suivent la matrice.
+ * Source unique : tout consommateur d'inclusion par organisation passe par
+ * getIncludedAddonsForOrg().
+ */
+export const GRANDFATHER_CUTOFF_ISO = "2026-11-25T00:00:00.000Z";
+export const GRANDFATHERED_INCLUDED_ADDONS: Record<string, ReadonlySet<string>> = {
+  ultra: new Set<string>(["keywordDomination"]),
+};
+
+/** Vrai quand l'organisation (date de création) existait avant la bascule de matrice. */
+export function isGrandfatheredOrg(orgCreatedAt: Date | string | null | undefined): boolean {
+  if (!orgCreatedAt) return false;
+  const t = orgCreatedAt instanceof Date ? orgCreatedAt.getTime() : Date.parse(String(orgCreatedAt));
+  return Number.isFinite(t) && t < Date.parse(GRANDFATHER_CUTOFF_ISO);
+}
+
+/**
+ * Add-ons inclus pour une organisation : inclusions du plan + droits historiques
+ * préservés pour les organisations antérieures à la bascule. Sans date de création
+ * (inconnue), seule la matrice courante s'applique.
+ */
+export function getIncludedAddonsForOrg(
+  plan: string,
+  orgCreatedAt?: Date | string | null,
+): ReadonlySet<string> {
+  const planKey = plan.toLowerCase();
+  const base = PLAN_INCLUDED_ADDONS[planKey] ?? new Set<string>();
+  const legacy = GRANDFATHERED_INCLUDED_ADDONS[planKey];
+  if (!legacy || !isGrandfatheredOrg(orgCreatedAt)) return base;
+  return new Set<string>([...base, ...legacy]);
+}
+
+/**
  * PLAN_ALLOWED_ADDONS — which add-ons can be PURCHASED (paid) per plan tier.
  * Distinct from PLAN_INCLUDED_ADDONS (bundled for free).
  * An add-on absent from this set for the user's plan is BLOCKED at:
@@ -824,27 +895,38 @@ const _STANDARD_PURCHASABLE = new Set<string>([
   // NOTE: "prioritySupport" removed — feature not implemented
 ]);
 
+/**
+ * Matrice de rétention (catalogue cible validé par le propriétaire) :
+ *   • retention90d  : achat STANDARD seulement ; inclus Pro et Ultra (PLAN_INCLUDED_ADDONS).
+ *   • retention365d : achat STANDARD et PRO ; inclus Ultra.
+ * Un plan qui INCLUT déjà la rétention ne peut pas l'acheter : aucun achat inutile.
+ * L'éligibilité n'est contrôlée qu'à l'activation et au devis (non rétroactive) : les lignes
+ * org_addons existantes et les droits inclus par forfait continuent de fonctionner.
+ */
+const _RETENTION_STANDARD_ONLY = new Set<string>(["retention90d"]);
+const _RETENTION_STANDARD_PRO = new Set<string>(["retention365d"]);
+const _CAPACITY_ALL_PLANS = new Set<string>(
+  [..._STANDARD_PURCHASABLE].filter(k => !_RETENTION_STANDARD_ONLY.has(k)),
+);
+
 const _PRO_EXCLUSIVE = new Set<string>([
   // NOTE: COMING_SOON_ADDONS must never appear here — they are not purchasable.
   // Removed: globalMonitoring, slaMonitoring, aiContentStrategist, abTestingAI,
   //          crmIntegration, aiExecutiveReport, aiWorkflows (all COMING_SOON)
   "keywordDomination",
-  "aiGbpPosting", "reviewIntelligence", "localDominationMaps", "localPresenceOptimizer",
+  "reviewIntelligence", "localDominationMaps", "localPresenceOptimizer",
   "zapierIntegration",
   "enterprisePermissions",
 ]);
 
-const _ULTRA_EXCLUSIVE = new Set<string>([
-  // NOTE: agencyPacks, ssoEnterprise are COMING_SOON in LIVE. aiWorkspaceLaunch is REMOVED.
-  // A dedicated agencyPacks TEST price may open it for isolated QA only.
-  "retention365d",
-]);
+// NOTE: agencyPacks, ssoEnterprise sont COMING_SOON — non achetables. aiWorkspaceLaunch est REMOVED.
+// retention365d n'est plus « Ultra exclusif » : inclus Ultra, achetable Standard et Pro (cf. ci-dessus).
 
 export const PLAN_ALLOWED_ADDONS: Record<string, ReadonlySet<string>> = {
-  standard: _STANDARD_PURCHASABLE,
-  pro:      new Set<string>([..._STANDARD_PURCHASABLE, ..._PRO_EXCLUSIVE]),
-  ultra:    new Set<string>([..._STANDARD_PURCHASABLE, ..._PRO_EXCLUSIVE, ..._ULTRA_EXCLUSIVE]),
-  agency:   new Set<string>([..._STANDARD_PURCHASABLE, ..._PRO_EXCLUSIVE, ..._ULTRA_EXCLUSIVE]),
+  standard: new Set<string>([..._CAPACITY_ALL_PLANS, ..._RETENTION_STANDARD_ONLY, ..._RETENTION_STANDARD_PRO]),
+  pro:      new Set<string>([..._CAPACITY_ALL_PLANS, ..._PRO_EXCLUSIVE, ..._RETENTION_STANDARD_PRO]),
+  ultra:    new Set<string>([..._CAPACITY_ALL_PLANS, ..._PRO_EXCLUSIVE]),
+  agency:   new Set<string>([..._CAPACITY_ALL_PLANS, ..._PRO_EXCLUSIVE]),
 };
 
 /**
@@ -879,6 +961,20 @@ for (const plan of ["standard", "pro", "ultra"] as const) {
     (PLAN_ALLOWED_ADDONS[plan] as Set<string>).add(addonKey);
   }
 }
+
+// Matrice officielle (décision propriétaire) : exceptions à « tout add-on vendable sur tous les forfaits ».
+//   • keywordDomination, localPresenceOptimizer : Pro et Ultra seulement (pas Standard).
+//   • retention90d : achat Standard seulement (inclus Pro/Ultra) ; retention365d : achat Standard et Pro (inclus Ultra).
+for (const key of [
+  "keywordDomination", "localPresenceOptimizer", "localDominationMaps", "zapierIntegration",
+  "aiCro", "behavioralAI", "revenueLeak", "aiForecasting", "marketIntelligence",
+]) (PLAN_ALLOWED_ADDONS["standard"] as Set<string>).delete(key);
+//   • enterprisePermissions : inclus Pro/Ultra seulement (jamais vendu) ; clés retirées : jamais achetables.
+for (const plan of ["standard", "pro", "ultra", "agency"] as const) {
+  for (const key of ["enterprisePermissions", "reviewIntelligence", "gbpSlots10"]) (PLAN_ALLOWED_ADDONS[plan] as Set<string>).delete(key);
+}
+for (const plan of ["pro", "ultra"] as const) (PLAN_ALLOWED_ADDONS[plan] as Set<string>).delete("retention90d");
+(PLAN_ALLOWED_ADDONS["ultra"] as Set<string>).delete("retention365d");
 
 /** Returns true when a plan is allowed to purchase the given add-on key. */
 export function isPlanAllowedAddon(plan: string, addonKey: string): boolean {
@@ -974,3 +1070,71 @@ export function getAddonForPriceId(priceId: string): string | null {
   }
   return matches.size === 1 ? [...matches][0] : null;
 }
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Add-ons « garde prix » — vue de compatibilité Test-Replit
+//
+// Sur Test, ces neuf add-ons restent TOUJOURS déclarés (cartes visibles) ; leur achat
+// est ouvert par la variable de prix TEST (TEST_PURCHASABLE_ADDONS / ADDON_PRICE_IDS_TEST).
+// Cette table ne sert qu'à décrire la garde (variables de prix) : elle ne modifie aucune
+// structure du catalogue. `applyPriceGatedAddons` retourne les clés dont un prix est configuré.
+// ═══════════════════════════════════════════════════════════════════════════
+export interface PriceGatedAddon {
+  definition: AddonDefinition;
+  priceEnvVar: string;
+  testPriceEnvVars: readonly string[];
+  plans?: readonly string[];
+}
+const _GATE_META: Record<string, { priceEnvVar: string; test: string }> = {
+  organicCampaignTracker: { priceEnvVar: "STRIPE_PRICE_ID_ORGANIC_CAMPAIGN_TRACKER", test: "STRIPE_TEST_PRICE_ID_ADDON_ORGANIC_CAMPAIGN_TRACKER" },
+  technicalSeoFixVerification: { priceEnvVar: "STRIPE_PRICE_ID_TECHNICAL_SEO_FIX_VERIFICATION", test: "STRIPE_TEST_PRICE_ID_ADDON_TECHNICAL_SEO_FIX_VERIFICATION" },
+  seoChangeImpact: { priceEnvVar: "STRIPE_PRICE_ID_SEO_CHANGE_IMPACT", test: "STRIPE_TEST_PRICE_ID_ADDON_SEO_CHANGE_IMPACT" },
+  conversionOpportunityEngine: { priceEnvVar: "STRIPE_PRICE_ID_CONVERSION_OPPORTUNITY_ENGINE", test: "STRIPE_TEST_PRICE_ID_ADDON_CONVERSION_OPPORTUNITY" },
+  agencyPortfolioPriorities: { priceEnvVar: "STRIPE_PRICE_ID_AGENCY_PORTFOLIO_PRIORITIES", test: "STRIPE_TEST_PRICE_ID_ADDON_AGENCY_PORTFOLIO_PRIORITIES" },
+  localLandingOpportunities: { priceEnvVar: "STRIPE_PRICE_ID_LOCAL_LANDING_OPPORTUNITIES", test: "STRIPE_TEST_PRICE_ID_ADDON_LOCAL_LANDING" },
+  localPresenceOptimizer: { priceEnvVar: "STRIPE_PRICE_ID_LOCAL_PRESENCE_OPTIMIZER", test: "STRIPE_TEST_PRICE_ID_ADDON_LOCAL_PRESENCE" },
+  gbpPerformanceLeads: { priceEnvVar: "STRIPE_PRICE_ID_GBP_PERFORMANCE_LEADS", test: "STRIPE_TEST_PRICE_ID_ADDON_GBP_PERFORMANCE" },
+  seoContentDecayRadar: { priceEnvVar: "STRIPE_PRICE_ID_SEO_CONTENT_DECAY_RADAR", test: "STRIPE_TEST_PRICE_ID_ADDON_SEO_CONTENT_DECAY_RADAR" },
+};
+export const PRICE_GATED_ADDONS: Record<string, PriceGatedAddon> = Object.fromEntries(
+  Object.entries(_GATE_META).map(([key, m]) => [key, {
+    definition: ADDON_DEFINITIONS[key]!,
+    priceEnvVar: m.priceEnvVar,
+    testPriceEnvVars: [m.test],
+    ...(key === "localPresenceOptimizer" ? { plans: ["pro", "ultra", "agency"] } : {}),
+  } as PriceGatedAddon]),
+);
+
+/**
+ * Ouvre les add-ons « garde prix » dont un prix du mode actif est configuré (TEST en mode test, LIVE sinon).
+ * Fermés, ils restent VISIBLES (carte « Bientôt disponible », non achetables : COMING_SOON / VALIDATION_REQUIRED) ;
+ * ouverts, ils deviennent achetables au prix du catalogue et aux plans de la table.
+ * Exécutée une fois au chargement. Retourne les clés ouvertes.
+ */
+export function applyPriceGatedAddons(
+  env: Record<string, string | undefined> = process.env,
+  testMode: boolean = typeof getStripeKey === "function" && String(getStripeKey() ?? "").startsWith("sk_test_"),
+): string[] {
+  const opened: string[] = [];
+  for (const [key, gated] of Object.entries(PRICE_GATED_ADDONS)) {
+    const live = (env[gated.priceEnvVar] ?? "").trim();
+    const test = gated.testPriceEnvVars.map((n) => (env[n] ?? "").trim()).find((v) => v !== "") ?? "";
+    if (testMode ? !test : !live) continue;
+    if (live) ADDON_PRICE_IDS[key] = live;
+    if (test) ADDON_PRICE_IDS_TEST[key] = test;
+    COMING_SOON_ADDONS.delete(key);
+    VALIDATION_REQUIRED_ADDONS.delete(key);
+    for (const planId of gated.plans ?? ["standard", "pro", "ultra", "agency"]) {
+      (PLAN_ALLOWED_ADDONS[planId] as Set<string>).add(key);
+    }
+    opened.push(key);
+  }
+  return opened;
+}
+
+applyPriceGatedAddons();
+
+export function isPriceGatedAddonKey(key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(PRICE_GATED_ADDONS, key);
+}
+
