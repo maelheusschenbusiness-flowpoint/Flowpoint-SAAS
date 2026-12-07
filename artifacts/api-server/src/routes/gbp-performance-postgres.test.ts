@@ -252,7 +252,9 @@ suite("GBP Performance & Leads PostgreSQL-backed API certification", () => {
       `SELECT c.relrowsecurity AS rls, COUNT(p.policyname)::int AS policy_count
        FROM pg_class c
        JOIN pg_namespace n ON n.oid = c.relnamespace
-       LEFT JOIN pg_policies p ON p.schemaname = n.nspname AND p.tablename = c.relname
+       LEFT JOIN pg_policies p
+         ON p.schemaname = n.nspname AND p.tablename = c.relname
+        AND p.policyname LIKE 'gbp_performance_settings_tenant_%'
        WHERE n.nspname = 'public' AND c.relname = 'gbp_performance_settings'
        GROUP BY c.relrowsecurity`,
     );
