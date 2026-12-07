@@ -10960,10 +10960,11 @@ function renderBilling() {
       if (d) {
         a.name = d.name;
         a.desc = d.description;
-        a.cat = d.category;
+        a.cat = d.section || a.cat;
       }
       a.priceMinor     = d ? d.priceMinor : null;
       a.oneTime        = d ? !!d.oneTime : false;
+      a.price          = !d ? '—' : (d.purchaseStatus === 'not_sold_separately' ? fpT('Non vendu séparément') : d.purchaseStatus === 'price_unavailable' ? fpT('Prix indisponible dans ce mode') : _fpEurMinor(d.priceMinor) + (d.oneTime ? '' : fpT('/mois')));
       a.includedFrom   = (_fpCat && _fpCat.includedFromByKey[a.key]) || null;
       a.allowedPlans   = d && Array.isArray(d.allowedPlans) ? d.allowedPlans : null;
       a.purchaseStatus = d && d.purchaseStatus || '';
@@ -69855,8 +69856,6 @@ function bindNewRouteEvents() {
     }));
   }
 }
-
-window.loadAIWorkspaceLast    = loadAIWorkspaceLast;
 
 // ══════════════════════════════════════════════════════════════════════
 // GA4 ANALYTICS — SHARED HELPERS
