@@ -81,3 +81,23 @@ export function classifyBot(i: BotInput, cidrs = String(process.env["BOT_FILTER_
   }
   return null;
 }
+
+/**
+ * Verdict en trois etats pour l'attribution (distinct du filtre ci-dessus, qui
+ * reste conservateur et n'admet au funnel que `probable_human`) :
+ *  - `bot` : signal positif d'automate (scanner, headless, robot, IP centre de
+ *    donnees, ou presence MESUREE < MIN_DWELL_MS) ;
+ *  - `probable_human` : aucune donnee manquante et aucun signal d'automate ;
+ *  - `undetermined` : donnee absente (UA, Accept-Language, interaction, duree)
+ *    — « non mesure », jamais compte comme robot ni comme humain.
+ */
+export type VisitorVerdict = "bot" | "probable_human" | "undetermined";
+
+export function classifyVisitor(i: BotInput, cidrs = String(process.env["BOT_FILTER_DATACENTER_CIDRS"] ?? "")): VisitorVerdict {
+  const reason = classifyBot(i, cidrs);
+  if (reason === null) return "probable_human";
+  if (reason === "no_user_agent" || reason === "no_accept_language") return "undetermined";
+  if (reason === "no_interaction") return i.interaction === false ? "bot" : "undetermined";
+  if (reason === "too_fast") return Number.isFinite(Number(i.dwellMs)) && i.dwellMs !== null && i.dwellMs !== undefined ? "bot" : "undetermined";
+  return "bot";
+}
