@@ -502,7 +502,7 @@ describe("pricing.html : sections, cartes et modale Additional Usage Packs", () 
     expect(all.filter((c) => c.gated).map((c) => c.key).sort()).toEqual([...GATED].sort());
     for (const c of all.filter((x) => x.gated)) expect(c.hidden, `${c.key} hidden`).toBe(true);
     expect(all.filter((c) => !c.hidden)).toHaveLength(23);
-    expect(pricing).toContain("card.hidden = !def.purchasable");
+    expect(pricing).toContain("card.hidden = !(def.purchasable || def.comingSoon);");
     // Aucune carte masquée derrière un bouton « Voir tous les add-ons » : tout est visible par section.
     expect(all.filter((c) => c.raw.includes("fp-addon-hidden"))).toEqual([]);
     expect(pricing).not.toContain("toggleAddons");

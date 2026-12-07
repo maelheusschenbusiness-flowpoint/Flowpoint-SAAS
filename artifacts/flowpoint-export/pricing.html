@@ -1462,7 +1462,8 @@
       var bottom = card.querySelector('.fp-addon-bottom');
       if (!def || !bottom) { card.hidden = true; return; }
       /* Price-guarded add-ons appear only once the server publishes them as purchasable. */
-      if (card.hasAttribute('data-addon-gated')) card.hidden = !def.purchasable;
+      /* Sur Test, un add-on garde prix reste visible (« Bientôt ») tant que son prix n'est pas configuré. */
+      if (card.hasAttribute('data-addon-gated')) card.hidden = !(def.purchasable || def.comingSoon);
       var priceEl = bottom.querySelector('.fp-addon-price');
       if (priceEl) {
         var unitSpan = priceEl.querySelector('span');
@@ -2586,6 +2587,5 @@
   }
 })();
 </script>
-<script src="/funnel-tracking.js" defer></script>
 </body>
 </html>

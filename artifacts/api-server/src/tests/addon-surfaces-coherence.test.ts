@@ -261,7 +261,7 @@ describe("(b) pricing.html : cartes d'add-ons = catalogue", () => {
     }
     for (const c of cards) if (!gatedKeys.includes(c.key)) expect(c.gated || c.hidden, `${c.key} ne doit pas etre cache`).toBe(false);
     // Le script revele une carte garde prix uniquement si le catalogue la publie comme achetable.
-    expect(pricing).toContain("card.hidden = !def.purchasable");
+    expect(pricing).toContain("card.hidden = !(def.purchasable || def.comingSoon);");
   });
 
   it("packs de credits IA : nom, prix et bouton Acheter = catalogue", () => {
