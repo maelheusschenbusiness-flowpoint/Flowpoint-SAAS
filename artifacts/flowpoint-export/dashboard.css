@@ -7457,6 +7457,8 @@ body.fp-ai-open::after {
 .fp-topbar        { z-index: 1200; }
 .fp-sidebar       { z-index: 1100; }
 .fp-float-panel   { z-index: 1400; }
+/* Le conteneur du panneau flottant doit passer au-dessus de la barre supérieure (1200) : sinon son en-tête (titre + bouton fermer) est masqué. */
+.fp-float-panel-wrapper { z-index: 1350; }
 
 
 /* ════════════════════════════════════════════════════════════════════
@@ -9623,3 +9625,6 @@ html:not([data-theme="light"]) div[style*="background: #eef2ff"] {
     -webkit-overflow-scrolling: touch;
   }
 }
+
+/* Lot V3 : en-tête de carte (titre + action) des panneaux SLA / Global Monitoring / Agency Packs */
+.fp-card-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }

@@ -1,4 +1,5 @@
 import { pool } from "@workspace/db";
+import { marketReportTitleKey } from "./market-report-i18n.js";
 import { randomUUID } from "node:crypto";
 
 export interface MarketDashboard {
@@ -180,7 +181,7 @@ export async function getMarketDashboard(orgId: string): Promise<MarketDashboard
 export async function generateMarketReport(orgId: string): Promise<Record<string, unknown>> {
   const dashboard = await getMarketDashboard(orgId);
   const id = randomUUID();
-  const title = `Rapport Intelligence Marché — ${new Date().toLocaleDateString("fr-FR")}`;
+  const title = marketReportTitleKey();
   const summary = `${dashboard.trends.length} tendances mesurées, ${dashboard.opportunities.length} opportunités calculées`;
   const client = await pool.connect();
   try {
