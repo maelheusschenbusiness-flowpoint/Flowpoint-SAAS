@@ -11473,7 +11473,7 @@ function renderBilling() {
             ? (a.availability === 'beta'
               ? `${fpT('Bêta')}${inc ? ` · ${fpT('Inclus')}` : ''}`
               : fpT('Bientôt disponible'))
-            : fpT(a.tag);
+            : (a.availability === 'beta' ? `${fpT('Bêta')} · ${fpT(a.tag)}` : fpT(a.tag));
           const cardAccent = _rc;
           const _addonDark = document.documentElement.getAttribute('data-theme') !== 'light';
           const borderColor = (inc || a.active) ? cardAccent + '88' : _addonDark ? cardAccent + '33' : cardAccent + '44';
