@@ -55,9 +55,9 @@ describe("V1 add-on catalogue contract", () => {
     expect(getAddonDisplayPrice("unknown", "development")).toBeUndefined();
   });
 
-  it("keeps 37 non-retired product slots, preserving retired metadata for existing entitlements", () => {
+  it("keeps 45 non-retired product slots (4 replaced keys), preserving retired metadata for existing entitlements", () => {
     expect(Object.keys(CANONICAL_ADDON_DEFINITIONS)).toHaveLength(49);
-    expect(Object.keys(CANONICAL_ADDON_DEFINITIONS).filter(key => !RETIRED_ADDONS.has(key))).toHaveLength(37);
+    expect(Object.keys(CANONICAL_ADDON_DEFINITIONS).filter(key => !RETIRED_ADDONS.has(key))).toHaveLength(45);
     expect(Object.keys(CANONICAL_ADDON_DEFINITIONS)).toEqual(
       expect.arrayContaining([
         "monitorsPack10",
@@ -78,16 +78,8 @@ describe("V1 add-on catalogue contract", () => {
     const retired = [
       "gbpSlots10",
       "reviewIntelligence",
-      "localDominationMaps",
       "abTestingAI",
       "aiWorkflows",
-      "enterprisePermissions",
-      "advancedWebhooks",
-      "zapierIntegration",
-      "auditsPack200",
-      "auditsPack1000",
-      "pdfPack200",
-      "exportsPack1000",
     ];
     for (const key of retired) {
       expect(RETIRED_ADDONS.has(key), `${key} remains recognized`).toBe(true);
@@ -95,6 +87,9 @@ describe("V1 add-on catalogue contract", () => {
       expect(ADDON_PRICE_IDS[key], `${key} keeps its historical Stripe mapping`).toBeTruthy();
       expect(CANONICAL_ADDON_DEFINITIONS[key], `${key} keeps its historical definition`).toBeDefined();
     }
+    // Catalogue cible validé : seules ces 4 clés sont remplacées ; les 8 autres anciennes clés (Local Domination Maps,
+    // Zapier, Enterprise Permissions, Advanced Webhooks, 4 packs de quotas) restent des add-ons vivants.
+    expect([...RETIRED_ADDONS].sort()).toEqual([...retired].sort());
     expect(CANONICAL_ADDON_DEFINITIONS.localLandingOpportunities.priceEur).toBe(15);
     expect(ADDON_PRICE_IDS.localLandingOpportunities).toBe("");
   });
@@ -146,7 +141,7 @@ describe("V1 add-on catalogue contract", () => {
       !RETIRED_ADDONS.has(key) &&
       ["available", "beta"].includes(getAddonAvailability(key))
     );
-    expect(nonProtectedAddons).toHaveLength(33);
+    expect(nonProtectedAddons).toHaveLength(39);
     expect(CANONICAL_ADDON_DEFINITIONS.agencyPortfolioPriorities.priceEur).toBe(19);
     expect(getAddonAvailability("agencyPortfolioPriorities")).toBe(expectedReplacementAvailability("agencyPortfolioPriorities"));
     expect(ADDON_PRICE_IDS.agencyPortfolioPriorities).toBe("");
@@ -157,10 +152,17 @@ describe("V1 add-on catalogue contract", () => {
     expect(getAddonAvailability("organicCampaignTracker")).toBe(expectedReplacementAvailability("organicCampaignTracker"));
     expect(ADDON_PRICE_IDS.organicCampaignTracker).toBe("");
     expect(sellableAddons.length).toBeGreaterThan(0);
-    for (const plan of ["standard", "pro", "ultra"]) {
-      for (const key of sellableAddons) {
-        expect(PLAN_ALLOWED_ADDONS[plan]?.has(key), `${key} on ${plan}`).toBe(true);
-      }
+    // Matrice officielle : tout add-on vendable est achetable sur Pro et Ultra (sauf rétention 365 j, incluse Ultra) ;
+    // Standard exclut les offres Pro/Ultra (Keyword Domination, Local Domination Maps, Local Presence Optimizer,
+    // Zapier, AI CRO, Behavioral AI, Revenue Leak, AI Forecasting, AI Market Intelligence).
+    const proUltraOnly = new Set([
+      "keywordDomination", "localDominationMaps", "localPresenceOptimizer", "zapierIntegration",
+      "aiCro", "behavioralAI", "revenueLeak", "aiForecasting", "marketIntelligence",
+    ]);
+    for (const key of sellableAddons) {
+      expect(PLAN_ALLOWED_ADDONS.pro?.has(key), `${key} on pro`).toBe(true);
+      expect(PLAN_ALLOWED_ADDONS.ultra?.has(key), `${key} on ultra`).toBe(key !== "retention365d");
+      expect(PLAN_ALLOWED_ADDONS.standard?.has(key), `${key} on standard`).toBe(!proUltraOnly.has(key));
     }
 
     // Snapshot the six protected purchase rules; this request must not widen them.
@@ -168,9 +170,10 @@ describe("V1 add-on catalogue contract", () => {
       ["whiteLabel", "advancedWebhooks", "retention90d", "advancedSeoLab", "backlinkIntelligence", "enterprisePermissions"]
         .map(key => isPlanAllowedAddon(plan, key))
     )).toEqual([
+      // Matrice officielle : retention90d s'achète sur Standard seulement (incluse Pro/Ultra) ; enterprisePermissions : incluse seulement.
       [false, false, true, false, false, false],
-      [false, false, true, false, false, false],
-      [false, false, true, false, false, false],
+      [false, false, false, false, false, false],
+      [false, false, false, false, false, false],
     ]);
   });
 
@@ -182,7 +185,7 @@ describe("V1 add-on catalogue contract", () => {
     }
     // Validation-required Local SEO offers had existing Pro/Ultra matrix entries;
     // their activation and checkout gates are outside this plan-access change.
-    for (const key of VALIDATION_REQUIRED_ADDONS) {
+    for (const key of [...VALIDATION_REQUIRED_ADDONS].filter(k => !RETIRED_ADDONS.has(k))) {
       expect(PLAN_ALLOWED_ADDONS.standard?.has(key)).toBe(false);
       expect(PLAN_ALLOWED_ADDONS.pro?.has(key)).toBe(true);
       expect(PLAN_ALLOWED_ADDONS.ultra?.has(key)).toBe(true);
@@ -190,15 +193,19 @@ describe("V1 add-on catalogue contract", () => {
   });
 
   it("keeps the Local SEO offers priced but unavailable for purchase before approval", () => {
+    // aiGbpPosting : coming_soon (statut de Main) ; localPresenceOptimizer : garde prix / validation ; reviewIntelligence : clé remplacée ;
+    // localDominationMaps : disponible Pro/Ultra (statut de Main).
     const keys = ["aiGbpPosting", "reviewIntelligence", "localDominationMaps", "localPresenceOptimizer"];
     expect(Object.keys(CANONICAL_ADDON_DEFINITIONS)).toHaveLength(49);
     expect(keys.map(key => CANONICAL_ADDON_DEFINITIONS[key].priceEur)).toEqual([29, 19, 24, 9]);
-    for (const key of keys) {
-      expect(VALIDATION_REQUIRED_ADDONS.has(key)).toBe(true);
+    for (const key of ["aiGbpPosting", "reviewIntelligence", "localPresenceOptimizer"]) {
       expect(getAddonAvailability(key)).toBe("coming_soon");
       expect(getAddonStatus(key)).toBe("coming_soon");
-      expect(getAddonStatus(key, { included: true })).toBe("included");
+      // coming_soon prime sur l'inclusion pour aiGbpPosting ; les clés en validation / remplacées restent « incluses ».
+      expect(getAddonStatus(key, { included: true })).toBe(key === "aiGbpPosting" ? "coming_soon" : "included");
     }
+    expect(getAddonAvailability("localDominationMaps")).toBe("available");
+    for (const key of ["reviewIntelligence", "localPresenceOptimizer"]) expect(VALIDATION_REQUIRED_ADDONS.has(key)).toBe(true);
     expect(getAddonAvailability("localLandingOpportunities")).toBe(expectedReplacementAvailability("localLandingOpportunities"));
   });
 });

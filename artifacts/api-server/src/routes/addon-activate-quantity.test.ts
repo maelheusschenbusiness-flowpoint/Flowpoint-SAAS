@@ -134,16 +134,16 @@ describe("POST /addons/:key/activate — quantity carried end-to-end", () => {
     expect(activateCalls).toEqual([{ key: "monitorsPack10", orgId: "org-qty-test", quantity: 3 }]);
   });
 
-  it("blocks new purchases of all four retired capacity packs", async () => {
+  it("lets the four quota packs (Additional Usage Packs) be purchased with a quantity", async () => {
     const app = await buildApp();
-    const retiredPacks = ["auditsPack200", "auditsPack1000", "pdfPack200", "exportsPack1000"];
-    for (const key of retiredPacks) {
+    const packs = ["auditsPack200", "auditsPack1000", "pdfPack200", "exportsPack1000"];
+    for (const key of packs) {
       const res = await request(app).post(`/addons/${key}/activate`).send({ quantity: 5 });
-      expect(res.status).toBe(410);
-      expect(res.body.code).toBe("ADDON_RETIRED");
+      expect(res.status, key).toBe(200);
+      expect(res.body.ok, key).toBe(true);
     }
-    expect(stripeSyncCalls).toHaveLength(0);
-    expect(activateCalls).toHaveLength(0);
+    expect(stripeSyncCalls).toEqual(packs.map(key => ({ key, action: "activate", quantity: 5 })));
+    expect(activateCalls).toEqual(packs.map(key => ({ key, orgId: "org-qty-test", quantity: 5 })));
   });
 
   it("still lets existing entitlements for all four packs be deactivated", async () => {
@@ -237,6 +237,7 @@ describe("POST /addons/:key/activate — quantity carried end-to-end", () => {
     mockGetAddonPriceId.mockReturnValue(undefined);
     vi.resetModules();
 
+    mockPlan = "pro"; // Keyword Domination : Pro/Ultra seulement
     const app = await buildApp();
     const res = await request(app).post("/addons/keywordDomination/activate").send({});
     expect(res.status).toBe(422);

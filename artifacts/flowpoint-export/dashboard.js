@@ -11356,7 +11356,7 @@ function renderBilling() {
               <div style="font-size:18px;font-weight:900;color:${accessState === 'included' ? '#22c55e' : 'var(--fp-text)'}">${accessState === 'purchasable' ? escHtml(a.price) : escHtml(_fpAddonAccessLabel(accessState))}</div>
             </div>
             ${accessState === 'included'
-              ? `<button class="fp-btn fp-btn-ghost fp-btn-sm" disabled style="opacity:0.5;cursor:not-allowed">${fpT('Inclus')}</button>`
+              ? (a.openFn ? `<button class="fp-btn fp-btn-primary fp-btn-sm" onclick="closeFloatPanel&&closeFloatPanel();window.${a.openFn}()">${fpT('Ouvrir')}</button> ` : '') + `<button class="fp-btn fp-btn-ghost fp-btn-sm" disabled style="opacity:0.5;cursor:not-allowed">${fpT('Inclus')}</button>`
               : a.active && !isInc
                 ? a.key === 'conversionOpportunityEngine'
                   ? `<button class="fp-btn fp-btn-primary fp-btn-sm" onclick="window.fpOpenConversionOpportunityEngine()">${fpT('Ouvrir')}</button>`
@@ -11496,7 +11496,7 @@ function renderBilling() {
             <div style="display:flex;align-items:center;justify-content:space-between;margin-top:auto;padding-top:6px" onclick="event.stopPropagation()">
               <span style="font-size:12px;font-weight:800;color:${(purchaseState === 'included' || a.active) ? cardAccent : 'var(--fp-text)'}">${purchaseState === 'purchasable' ? escHtml(a.price) : escHtml(_fpAddonAccessLabel(purchaseState))}</span>
               ${purchaseState === 'included'
-                ? `<button class="fp-btn fp-btn-ghost fp-btn-sm" disabled style="font-size:10px;opacity:0.55;cursor:not-allowed;border-color:${cardAccent}44;color:${cardAccent}">${fpT('Inclus')}</button>`
+                ? (a.openFn ? `<button class="fp-btn fp-btn-primary fp-btn-sm" style="font-size:10px;background:${cardAccent};border-color:${cardAccent}" onclick="event.stopPropagation();window.${a.openFn}()">${fpT('Ouvrir')}</button> ` : '') + `<button class="fp-btn fp-btn-ghost fp-btn-sm" disabled style="font-size:10px;opacity:0.55;cursor:not-allowed;border-color:${cardAccent}44;color:${cardAccent}">${fpT('Inclus')}</button>`
                 : a.active
                   ? (_FP_QTY_ADDON_KEYS[a.key]
                       ? `<div style="display:flex;gap:4px;align-items:center">${purchaseState === 'purchasable' ? `<button class="fp-btn fp-btn-primary fp-btn-sm" style="font-size:10px;background:${cardAccent};border-color:${cardAccent}" onclick="window.fpShowAddonDetail(${_i})">${fpT('Ajouter +1')}</button>` : `<button class="fp-btn fp-btn-ghost fp-btn-sm" disabled>${escHtml(_fpAddonAccessLabel(purchaseState))}</button>`}<button class="fp-btn fp-btn-ghost fp-btn-sm" style="font-size:10px;border-color:rgba(239,68,68,0.3);color:#ef4444" data-addon-name="${escHtml(a.name)}" onclick="window.fpDeactivateAddonByName(this.dataset.addonName)">${fpT('Désactiver')}</button></div>`
@@ -20909,6 +20909,20 @@ function bindGlobalEvents() {
   };
   // ── FP_I18N_EN_EXTRA — auto-generated sweep of previously untranslated FR strings (task: 100% dashboard translation) ──
   var FP_I18N_EN_EXTRA = {
+    "Pack de monitors supplémentaires": "Additional monitors pack",
+    "Étendez votre surveillance uptime avec 10 monitors supplémentaires.": "Extend your uptime monitoring with 10 additional monitors.",
+    "Pack de monitors supplémentaires avec suivi de disponibilité et rapports.": "Additional monitors pack with availability tracking and reports.",
+    "Vue agrégée des monitors Better Stack": "Aggregated view of Better Stack monitors",
+    "Synthèse des statuts des monitors configurés dans les régions Better Stack. Les résultats ne sont pas des mesures indépendantes par région.": "Summary of the statuses of monitors configured in Better Stack regions. Results are not independent per-region measurements.",
+    "Disponibilité Better Stack par moniteur et période, cibles SLA par moniteur, conformité mesurée et export CSV; aucune alerte SLA automatique.": "Better Stack availability per monitor and period, SLA targets per monitor, measured compliance and CSV export; no automatic SLA alerts.",
+    "Historique uptime": "Uptime history",
+    "Suivi SLA": "SLA tracking",
+    "Rapport PDF de disponibilité": "Availability PDF report",
+    "Escalade par équipe": "Escalation by team",
+    "Régions configurées sur les monitors": "Regions configured on monitors",
+    "Statuts et disponibilité agrégés": "Aggregated statuses and availability",
+    "Détail des monitors concernés": "Details of the monitors concerned",
+    "Aucune mesure régionale indépendante": "No independent regional measurement",
     "Génère trois rapports persistés (Executive, SEO et Local) à partir d’un audit sélectionné; sans envoi planifié, portail client ni consolidation multi-sites.": "Creates three saved reports (Executive, SEO, and Local) from a selected audit; no scheduled delivery, client portal, or multi-site consolidation.",
     "Génère à la demande une synthèse IA fondée sur les audits et monitors mesurés, puis la sauvegarde dans Rapports; sans email, Slack ni planning hebdomadaire.": "Generates an on-demand AI summary from measured audits and monitors and saves it in Reports; no email, Slack, or weekly schedule.",
     "Disponibilité Better Stack par moniteur et période, cibles SLA par moniteur, conformité mesurée et export CSV; aucune alerte SLA automatique.": "Better Stack availability statistics by monitor and period; no SLA alert rules or dedicated export.",
@@ -26843,6 +26857,20 @@ function bindGlobalEvents() {
   var FP_I18N = {
     en: FP_I18N_EN,
     es: {
+    "Pack de monitors supplémentaires": "Pack de monitores adicionales",
+    "Étendez votre surveillance uptime avec 10 monitors supplémentaires.": "Amplía tu monitorización de disponibilidad con 10 monitores adicionales.",
+    "Pack de monitors supplémentaires avec suivi de disponibilité et rapports.": "Pack de monitores adicionales con seguimiento de disponibilidad e informes.",
+    "Vue agrégée des monitors Better Stack": "Vista agregada de los monitores de Better Stack",
+    "Synthèse des statuts des monitors configurés dans les régions Better Stack. Les résultats ne sont pas des mesures indépendantes par région.": "Resumen de los estados de los monitores configurados en las regiones de Better Stack. Los resultados no son mediciones independientes por región.",
+    "Disponibilité Better Stack par moniteur et période, cibles SLA par moniteur, conformité mesurée et export CSV; aucune alerte SLA automatique.": "Disponibilidad de Better Stack por monitor y período, objetivos SLA por monitor, cumplimiento medido y exportación CSV; sin alertas SLA automáticas.",
+    "Historique uptime": "Historial de disponibilidad",
+    "Suivi SLA": "Seguimiento de SLA",
+    "Rapport PDF de disponibilité": "Informe PDF de disponibilidad",
+    "Escalade par équipe": "Escalado por equipo",
+    "Régions configurées sur les monitors": "Regiones configuradas en los monitores",
+    "Statuts et disponibilité agrégés": "Estados y disponibilidad agregados",
+    "Détail des monitors concernés": "Detalle de los monitores afectados",
+    "Aucune mesure régionale indépendante": "Ninguna medición regional independiente",
     "Données insuffisantes": "Datos insuficientes",
     "Modifier le rôle": "Editar el rol",
     "Couleur": "Color",

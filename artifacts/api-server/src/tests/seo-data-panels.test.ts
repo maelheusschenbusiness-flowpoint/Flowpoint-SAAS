@@ -30,7 +30,7 @@ describe.each(Object.entries(DASHBOARDS))("%s", (_n, src) => {
     }
   });
   it("un add-on inclus garde un bouton Ouvrir", () => {
-    expect(src).toMatch(/a\.openFn \? `<button[^`]*Ouvrir[^`]*` : ''\) \+ `<button[^`]*Déjà inclus/);
+    expect(src).toMatch(/a\.openFn \? `<button[^`]*Ouvrir[^`]*` : ''\) \+ `<button[^`]*Inclus/);
   });
   it("Market Intelligence : plus de bouton mort ni d'etat « analyse en cours » trompeur", () => {
     const mi = src.slice(src.indexOf("function renderMarketIntelligence"), src.indexOf("RENDER: PERMISSIONS"));
