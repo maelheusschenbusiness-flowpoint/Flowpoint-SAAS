@@ -15,6 +15,8 @@
     "gateway:build": "node script/build-gateway.mjs",
     "test:public-audit": "tsx --test server/public-audit.test.ts server/public-audit-config.test.ts server/public-audit-quota.test.ts server/public-audit-report.test.ts server/public-audit-gateway.test.ts server/public-audit-gateway-routes.test.ts scripts/public-audit-ui.test.ts && pnpm run gateway:build && node --test gateway/src/worker.test.mjs gateway/src/worker.bundle.test.mjs",
     "test:public-audit:migration": "node --test scripts/public-audit-production-migration.test.cjs scripts/public-audit-production-render-job-command.test.cjs",
+    "test:public-audit:config": "node --test scripts/public-audit-production-config.test.cjs",
+    "test:seo:metadata": "tsx --test scripts/seo-metadata.test.ts",
     "test:public-audit:db": "PUBLIC_AUDIT_TEST_MODE=true PUBLIC_AUDIT_MAX_CONCURRENT=4 RUN_PUBLIC_AUDIT_DB_TESTS=true tsx --test server/public-audit-quota.integration.test.ts",
     "test:public-audit:quota-process": "PUBLIC_AUDIT_TEST_MODE=true PUBLIC_AUDIT_NETWORK_DAILY_LIMIT=5 PUBLIC_AUDIT_DAILY_LIMIT=10 PUBLIC_AUDIT_MAX_CONCURRENT=4 RUN_PUBLIC_AUDIT_DB_TESTS=true tsx --test --test-name-pattern=\"network quota is shared across separate server processes\" server/public-audit-quota.integration.test.ts",
     "test:public-audit:gateway-replay-db": "SESSION_SECRET=public-audit-test-session-secret-long-enough RUN_PUBLIC_AUDIT_DB_TESTS=true tsx --test --test-name-pattern=\"gateway replay nonce\" server/public-audit-quota.integration.test.ts",
