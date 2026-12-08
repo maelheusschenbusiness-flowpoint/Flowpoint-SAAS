@@ -48,8 +48,16 @@ const requireEmittedEvents: RequestHandler = (req, res, next) => {
   next();
 };
 const requireZapierAddonForNewConnection: RequestHandler = (req, res, next) => {
-  if (!["zapier", "make"].includes(String(req.body?.platform ?? "").toLowerCase())) return next();
-  return requireAddon("zapierIntegration", "Zapier/Make Integration")(req, res, next);
+  const platform = String(req.body?.platform ?? "").trim().toLowerCase();
+  // Zapier/Make exigent l'add-on, comme leurs routes dediees (sinon `platform` contournerait l'achat).
+  if (["zapier", "make"].includes(platform)) {
+    return requireAddon("zapierIntegration", "Zapier/Make Integration")(req, res, next);
+  }
+  // Webhook sortant generique = Webhooks Avances (inclus Pro/Ultra, Beta 2.0), jamais achetable.
+  if (["custom", "webhook"].includes(platform)) {
+    return requireAddon("advancedWebhooks", "Advanced Webhooks")(req, res, next);
+  }
+  return next();
 };
 const requireZapierAddonForExistingConnection: RequestHandler = async (req, res, next) => {
   try {

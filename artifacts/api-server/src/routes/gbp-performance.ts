@@ -1,7 +1,8 @@
 import { Router, type Request, type Response } from "express";
 import { canWrite } from "../middlewares/requireRole.js";
 import { requireAddon } from "../middlewares/planGate.js";
-import { getPerformance, getValidToken } from "../services/google-service.js";
+import { getValidToken } from "../services/google-service.js";
+import { getGbpPerformanceSeries } from "../services/gbp-performance-api.js";
 import { requireOrgId } from "../lib/require-org-id.js";
 import {
   DEFAULT_GBP_PERFORMANCE_SETTINGS,
@@ -10,6 +11,7 @@ import {
   parseGbpPerformanceSettings,
   summarizeGbpMetrics,
   type GbpPerformanceMetric,
+  GBP_DATA_LAG_DAYS,
 } from "../services/gbp-performance-addon.js";
 import { safeErrMsg } from "../lib/safe-error.js";
 
@@ -83,17 +85,23 @@ router.get("/gbp-performance", async (req, res) => {
       return;
     }
 
-    const now = new Date();
-    const currentStart = new Date(now.getTime() - settings.periodDays * 86_400_000);
-    const previousStart = new Date(currentStart.getTime() - settings.periodDays * 86_400_000);
+    // Whole UTC days, inclusive on both ends, with no overlap between the two periods, ending
+    // GBP_DATA_LAG_DAYS ago: Google finalises daily metrics after a delay, so counting the last
+    // days would show a false drop against the previous (complete) period.
+    const DAY = 86_400_000;
+    const today = Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate());
+    const currentEnd = new Date(today - GBP_DATA_LAG_DAYS * DAY);
+    const currentStart = new Date(currentEnd.getTime() - (settings.periodDays - 1) * DAY);
+    const previousEnd = new Date(currentStart.getTime() - DAY);
+    const previousStart = new Date(previousEnd.getTime() - (settings.periodDays - 1) * DAY);
     const [currentRaw, previousRaw] = await Promise.all([
-      getPerformance(tenantId, selected.resourceName, {
+      getGbpPerformanceSeries(tenantId, selected.resourceName, {
         startTime: currentStart.toISOString(),
-        endTime: now.toISOString(),
+        endTime: currentEnd.toISOString(),
       }),
-      getPerformance(tenantId, selected.resourceName, {
+      getGbpPerformanceSeries(tenantId, selected.resourceName, {
         startTime: previousStart.toISOString(),
-        endTime: currentStart.toISOString(),
+        endTime: previousEnd.toISOString(),
       }),
     ]);
     const current = summarizeGbpMetrics(currentRaw);
@@ -109,13 +117,20 @@ router.get("/gbp-performance", async (req, res) => {
       settings: { ...settings, locationId: selected.id },
       locations: locations.map(({ id, name }) => ({ id, name })),
       location: { id: selected.id, name: selected.name },
-      period: { days: settings.periodDays, start: currentStart.toISOString(), end: now.toISOString() },
+      period: { days: settings.periodDays, start: currentStart.toISOString(), end: currentEnd.toISOString() },
       current,
       previous,
       goals: settings.goals,
       drops,
     });
   } catch (error) {
+    if (error instanceof Error && error.name === "GoogleApiError") {
+      // Real Google reason (API not enabled, quota 0, scope...) so the UI can say why; no secret in it.
+      // Duck-typed (name) so this route does not need the class from google-service.
+      const g = error as Error & { code?: string; status?: number; reason?: string };
+      res.status(502).json({ ok: false, error: g.message, code: g.code, googleStatus: g.status, reason: g.reason });
+      return;
+    }
     res.status(502).json({ ok: false, error: safeErrMsg(error) });
   }
 });

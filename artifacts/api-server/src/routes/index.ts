@@ -66,6 +66,9 @@ import locationRouter from "./location.js";
 import publicBillingRouter from "./public-billing.js";
 import growthObjectivesRouter from "./growth-objectives.js";
 import plansRouter from "./plans.js";
+// [portage:seoContentDecayRadar:import]
+import seoContentDecayRadarRouter from "./seo-content-decay-radar.js";
+
 import securityRouter from "./security.js";
 import { qaFixturesRouter, publicQaRouter, isQaFixturesEnabled } from "./qa-fixtures.js";
 import analyticsRouter from "./analytics.js";
@@ -278,5 +281,8 @@ router.use(conversionOpportunityEngineRouter);
 router.use("/data-explorer", dataExplorerRouter);
 router.use("/client-mode", clientModeRouter);
 router.use(progressionRouter);
+
+// [portage:seoContentDecayRadar]
+router.use(seoContentDecayRadarRouter);
 
 export default router;

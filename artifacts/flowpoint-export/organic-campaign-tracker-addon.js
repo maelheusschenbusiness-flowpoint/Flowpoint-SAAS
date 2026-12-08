@@ -3,6 +3,14 @@
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
   })[char]);
   const t = value => typeof window.fpT === "function" ? window.fpT(value) : value;
+  const failText = (error, fallback) => {
+    const status = Number(error?.status) || 0;
+    if (status === 402) return t("Cet add-on n’est pas actif pour votre organisation.");
+    if (status === 403) return t("Vous n’avez pas accès à ces données.");
+    if (status === 401) return t("Session expirée. Reconnectez-vous.");
+    if (status >= 500 || !error?.message) return t(fallback);
+    return String(error.message);
+  };
   const statusLabels = {
     goal_met: ["✅", "Objectif atteint"],
     needs_attention: ["🟠", "Objectif à améliorer"],
@@ -54,6 +62,8 @@
           <button class="fp-btn fp-btn-primary" type="submit">${t("Enregistrer l’objectif")}</button>
           <div data-oct-message role="status" aria-live="polite"></div>
         </form>
+        ${campaigns.length && data.state === "gsc_not_connected" ? `<p role="status">${t("Google Search Console n’est pas connecté : aucune mesure à comparer à vos objectifs.")}</p><button type="button" class="fp-btn fp-btn-primary" data-oct-connect>${t("Connecter Google Search Console")}</button>`
+          : campaigns.length && data.state === "no_data" ? `<p role="status">${t("Google Search Console est connecté, mais aucune donnée n’a été synchronisée sur les 28 derniers jours.")}</p>` : ""}
         <h3>${t("Campagnes suivies")} (${campaigns.length})</h3>
         ${rows ? `<div class="fp-grid fp-grid-2">${rows}</div>` : `<p>${t("Aucun objectif enregistré.")}</p>`}`;
         state.querySelector("[data-oct-form]")?.addEventListener("submit", async event => {
@@ -70,9 +80,10 @@
             if (savedMessage) savedMessage.textContent = t("Objectif enregistré.");
           } catch (error) {
             message.setAttribute("role", "alert");
-            message.textContent = String(error?.message || t("Impossible d’enregistrer cet objectif."));
+            message.textContent = failText(error, "Impossible d’enregistrer cet objectif.");
           }
         });
+        state.querySelector("[data-oct-connect]")?.addEventListener("click", () => { if (window.navigate) window.navigate("integrations"); });
         state.querySelectorAll("[data-oct-delete]").forEach(button => {
           button.addEventListener("click", async () => {
             try {
@@ -82,16 +93,16 @@
               const message = root.querySelector("[data-oct-message]");
               if (message) {
                 message.setAttribute("role", "alert");
-                message.textContent = String(error?.message || t("Impossible de supprimer cet objectif."));
+                message.textContent = failText(error, "Impossible de supprimer cet objectif.");
               }
             }
           });
         });
       } catch (error) {
         state.setAttribute("role", "alert");
-        state.innerHTML = `<p>${esc(String(error?.message || t("Impossible de charger les campagnes.")))}</p>
-          <button class="fp-btn fp-btn-ghost" type="button" data-oct-retry>${t("Réessayer")}</button>`;
-        state.querySelector("[data-oct-retry]")?.addEventListener("click", load);
+        state.innerHTML = `<p>${esc(failText(error, "Impossible de charger les campagnes."))}</p>
+          ${Number(error?.status) === 402 ? "" : `<button class="fp-btn fp-btn-ghost" type="button" data-oct-retry>${t("Réessayer")}</button>`}`;
+        state.querySelector("[data-oct-retry]")?.addEventListener("click", () => load(true));
       }
     };
     await load();

@@ -516,7 +516,124 @@
     "Pack de crédits IA": "AI credits pack",
     "Support dédié <1h": "Dedicated support <1 hour",
     "Veille concurrentielle IA": "AI competitive intelligence",
-    "Multi-clients (agence)": "Multi-client agency"
+    "Multi-clients (agence)": "Multi-client agency",
+    // ── Pages de production : cartes d'add-ons de pricing.html, textes de paiement, tarifs, connexion ──
+    "Ajoutez 10 monitors supplémentaires à votre surveillance uptime. Vérification toutes les minutes. Cumulable sans limite.": "Add 10 more monitors to your uptime monitoring. Checks every minute. Stackable without limit.",
+    "Étendez votre surveillance uptime avec 50 monitors supplémentaires. Vérification toutes les minutes. Cumulable sans limite.": "Extend your uptime monitoring with 50 more monitors. Checks every minute. Stackable without limit.",
+    "Surveillance uptime depuis plusieurs régions mondiales simultanément. Détectez les pannes géolocalisées avant vos utilisateurs.": "Uptime monitoring from several regions around the world at the same time. Detect location-specific outages before your users do.",
+    "Rapports SLA automatiques, calcul de disponibilité mensuel et alertes contractuelles pour vos clients enterprise.": "Automatic SLA reports, monthly availability calculation and contractual alerts for your enterprise clients.",
+    "Analyses SEO approfondies, audit de structure, détection d'erreurs techniques avancées et recommandations priorisées par impact.": "In-depth SEO analyses, structure audit, advanced technical error detection and recommendations prioritized by impact.",
+    "Tracking avancé de mots-clés, analyse de la SERP, opportunités de mots-clés cachées et suivi de positionnement en temps réel.": "Advanced keyword tracking, SERP analysis, hidden keyword opportunities and real-time ranking tracking.",
+    "Analysez votre profil de backlinks, détectez les liens toxiques, suivez les nouveaux liens et explorez les opportunités de netlinking.": "Analyze your backlink profile, detect toxic links, track new links and explore link-building opportunities.",
+    "L'IA génère une stratégie de contenu basée sur vos données SEO réelles : sujets prioritaires, structure d'articles, clusters thématiques.": "AI generates a content strategy based on your real SEO data: priority topics, article structure, topic clusters.",
+    "Gérez 10 établissements Google Business Profile supplémentaires : fiches, horaires, photos et avis depuis une interface centralisée.": "Manage 10 more Google Business Profile locations: listings, opening hours, photos and reviews from one central interface.",
+    "Publication automatique de posts Google Business Profile générés par l'IA : actualités, offres, événements — programmés et optimisés.": "Automatic publishing of AI-generated Google Business Profile posts: news, offers, events — scheduled and optimized.",
+    "Transformez vos avis Google en levier de croissance. L'IA analyse la sémantique, identifie les thèmes récurrents et suggère des réponses prioritaires.": "Turn your Google reviews into a growth lever. AI analyzes the semantics, identifies recurring themes and suggests priority replies.",
+    "Heatmaps de visibilité locale, analyse de la présence dans le pack local Google et stratégie pour dominer les recherches \"près de moi\".": "Local visibility heatmaps, analysis of your presence in the Google local pack and a strategy to win \"near me\" searches.",
+    "Recommandations d'optimisation de conversion priorisées par impact estimé — moins de tests hasardeux, plus de résultats concrets et mesurables.": "Conversion optimization recommendations prioritized by estimated impact — fewer risky tests, more concrete, measurable results.",
+    "Comprenez le comportement réel de vos visiteurs. Parcours, hésitations, abandons — l'IA comportementale traduit chaque signal en insight actionable.": "Understand how your visitors really behave. Journeys, hesitations, drop-offs — behavioral AI turns every signal into an actionable insight.",
+    "Trouvez l'argent que vous perdez sans le savoir. L'IA identifie les pages qui freinent les conversions et chiffre l'impact financier de chaque fuite.": "Find the money you are losing without knowing it. AI identifies the pages that hold back conversions and quantifies the financial impact of each leak.",
+    "Tests A/B guidés par l'IA : hypothèses automatiques, segmentation intelligente et analyse statistique des résultats sans expertise technique.": "AI-guided A/B tests: automatic hypotheses, smart segmentation and statistical analysis of the results without technical expertise.",
+    "Rapports et exports entièrement brandés à votre image. Logo, couleurs, domaine client — vos clients voient votre agence, pas FlowPoint.": "Reports and exports fully branded with your identity. Logo, colors, client domain — your clients see your agency, not FlowPoint.",
+    "Le bundle reporting ultime pour les agences : templates multi-clients, rapports automatisés et distribution planifiée en marque blanche.": "The ultimate reporting bundle for agencies: multi-client templates, automated reports and scheduled white-label distribution.",
+    "Chaque semaine, l'IA génère une synthèse C-level prête à partager : performances SEO, alertes critiques, opportunités prioritaires.": "Every week, AI generates a C-level summary ready to share: SEO performance, critical alerts, priority opportunities.",
+    "Anticipez l'avenir avec des modèles prédictifs entraînés sur vos données réelles. Trafic, conversions, revenus — les 90 prochains jours projetés.": "Look ahead with predictive models trained on your real data. Traffic, conversions, revenue — the next 90 days projected.",
+    "Surveillez votre marché en temps réel : positions concurrentes, tendances de requêtes, opportunités émergentes — soyez premier à agir.": "Monitor your market in real time: competitor rankings, query trends, emerging opportunities — be the first to act.",
+    "Automatisez votre veille et vos alertes sur mesure. Des workflows pilotés par l'IA déclenchent des actions automatiquement — Slack, email, tâche CRM.": "Automate your monitoring and custom alerts. AI-driven workflows trigger actions automatically — Slack, email, CRM task.",
+    "Invitez 5 collaborateurs supplémentaires avec rôles et permissions adaptés. Idéal pour les agences qui grandissent ou les équipes mixtes.": "Invite 5 more collaborators with suitable roles and permissions. Ideal for growing agencies or mixed teams.",
+    "Permissions granulaires avancées, gestion des accès par projet, audit trail complet et politiques de sécurité pour les équipes enterprise.": "Advanced granular permissions, per-project access management, a full audit trail and security policies for enterprise teams.",
+    "Comparez vos performances sur 3 mois complets. Identifiez les tendances de fond et détectez les régressions avant qu'elles coûtent cher.": "Compare your performance over 3 full months. Spot underlying trends and detect regressions before they get costly.",
+    "Un an d'historique complet. Comparez mois par mois, identifiez les saisonnalités SEO et prouvez la progression de votre stratégie.": "A full year of history. Compare month by month, identify SEO seasonality and prove your strategy is making progress.",
+    "Recevez toutes les alertes FlowPoint dans votre infrastructure. Webhooks personnalisables avec retry automatique et historique complet.": "Receive all FlowPoint alerts in your own infrastructure. Customizable webhooks with automatic retry and full history.",
+    "Connectez FlowPoint à 5 000+ outils. Alertes dans Slack, tâches Asana, enrichissement CRM — sans une ligne de code, en quelques minutes.": "Connect FlowPoint to 5,000+ tools. Alerts in Slack, Asana tasks, CRM enrichment — without a line of code, in minutes.",
+    "CRM Intégrations": "CRM Integrations",
+    "Synchronisez vos données SEO dans HubSpot, Salesforce ou Pipedrive. Enrichissez vos fiches contacts et déclenchez des actions commerciales sur signal SEO.": "Sync your SEO data into HubSpot, Salesforce or Pipedrive. Enrich your contact records and trigger sales actions on SEO signals.",
+    "Hébergez votre portail FlowPoint sur votre propre domaine (analyse.votreagence.com). Renforce la crédibilité client avec une image 100% professionnelle.": "Host your FlowPoint portal on your own domain (analysis.youragency.com). Strengthens client credibility with a 100% professional image.",
+    "SAML 2.0 / OIDC pour toute votre organisation. Connectez FlowPoint à Okta, Azure AD ou Google Workspace et gérez les accès depuis un point central.": "SAML 2.0 / OIDC for your whole organization. Connect FlowPoint to Okta, Azure AD or Google Workspace and manage access from one central place.",
+    "Ce plan est déjà votre plan actuel": "This plan is already your current plan",
+    "Cet add-on est déjà actif sur votre compte": "This add-on is already active on your account",
+    // ── Panier (checkout.html) : récapitulatif, devis et erreurs, rendus après connexion ──
+    "Choisir ce plan": "Choose this plan",
+    "Débité après la période d'essai · annulable avant": "Charged after the trial period · cancel before then",
+    "Mensuel · sans engagement": "Monthly · no commitment",
+    "Add-ons actifs dès aujourd'hui": "Add-ons active from today",
+    "Facturé maintenant": "Billed now",
+    "Activé immédiatement": "Activated immediately",
+    "Inclus dans le plan": "Included in the plan",
+    "Crédits IA — achat unique": "AI credits — one-time purchase",
+    "Crédits disponibles immédiatement": "Credits available immediately",
+    "Dû aujourd'hui": "Due today",
+    "Mensuel": "Monthly",
+    "Catalogue indisponible. Rechargez la page dans un instant.": "Catalog unavailable. Reload the page in a moment.",
+    "Cet add-on n'est plus proposé. Retirez-le du panier.": "This add-on is no longer offered. Remove it from your cart.",
+    "Cet add-on sera bientôt disponible. Retirez-le du panier.": "This add-on will be available soon. Remove it from your cart.",
+    "Cet add-on n'est pas disponible à l'achat pour le moment.": "This add-on is not available for purchase at the moment.",
+    "Quantité d'add-on invalide. Indiquez un nombre entier supérieur à zéro.": "Invalid add-on quantity. Enter a whole number greater than zero.",
+    "Un add-on de votre panier n'est pas disponible avec ce forfait.": "An add-on in your cart is not available with this plan.",
+    "Forfait inconnu. Choisissez un forfait dans la liste.": "Unknown plan. Choose a plan from the list.",
+    "Ce forfait n'est pas disponible à l'achat pour le moment.": "This plan is not available for purchase at the moment.",
+    // ── pricing.html : statuts des cartes et du tableau (Activer / Inclus / Bientôt / Non disponible) ──
+    "Non disponible avec votre forfait": "Not available with your plan",
+    "Cet add-on n'est pas disponible à l'achat": "This add-on is not available for purchase",
+    "Bientôt": "Soon",
+    "Inclus · Bientôt": "Included · Soon",
+    "Tous les forfaits": "All plans",
+    "✓ Inclus dans tous les forfaits": "✓ Included in all plans",
+    "Add-ons à la carte": "Individual add-ons",
+    // ── pricing.html : catalogue cible (8 sections) et carte « Additional Usage Packs » ──
+    "Voir les packs →": "View packs →",
+    "Étendez vos quotas mensuels d'audits, de rapports PDF et d'exports avec des packs cumulables, choisis dans une liste unique.": "Extend your monthly audit, PDF report and export quotas with stackable packs, chosen from a single list.",
+    "Choisissez un pack de quotas, la quantité, puis ajoutez-le au panier : le paiement passe par le tunnel standard.": "Choose a quota pack and a quantity, then add it to your cart: payment goes through the standard checkout.",
+    // ── pricing.html : cartes ajoutées (packs de capacité, add-ons à garde de prix) ──
+    "Ajoutez 200 audits SEO par mois. Cumulable : chaque pack ajoute sa capacité.": "Add 200 SEO audits per month. Stackable: each pack adds its capacity.",
+    "Ajoutez 1 000 audits SEO par mois pour les gros portefeuilles. Cumulable.": "Add 1,000 SEO audits per month for large portfolios. Stackable.",
+    "Ajoutez 200 exports PDF par mois. Cumulable : chaque pack ajoute sa capacité.": "Add 200 PDF exports per month. Stackable: each pack adds its capacity.",
+    "Ajoutez 1 000 exports par mois. Cumulable : chaque pack ajoute sa capacité.": "Add 1,000 exports per month. Stackable: each pack adds its capacity.",
+    "Suivez les objectifs de clics et de position à partir des données GSC mesurées.": "Track click and position goals from measured GSC data.",
+    "Comparez le nombre de problèmes signalés entre deux audits de la même URL.": "Compare the number of reported issues between two audits of the same URL.",
+    "Comparez les variations réellement mesurées entre audits SEO terminés.": "Compare the changes actually measured between completed SEO audits.",
+    "Repérez les pages à optimiser à partir des sessions et conversions GA4 mesurées.": "Spot pages to optimize from measured GA4 sessions and conversions.",
+    "Priorisez les sites clients selon les audits SEO et les clics organiques réellement mesurés.": "Prioritize client sites using SEO audits and organic clicks actually measured.",
+    "Repérez les recherches locales réelles qui justifient une page de service ou de zone.": "Spot the real local searches that justify a service or area page.",
+    "Priorisation des informations manquantes sur vos fiches GBP": "Prioritization of the missing information on your GBP listings",
+    "Performances GBP réelles, objectifs configurables et alertes de baisse des actions locales.": "Real GBP performance, configurable goals and alerts when local actions drop.",
+    "Repère les baisses de clics, de position et les CTR faibles par rapport aux pages GSC comparables.": "Detects drops in clicks and position, and low CTRs compared with comparable GSC pages.",
+    "Crédits IA ajoutés au panier ✓": "AI credits added to cart ✓",
+    "Add-on ajouté au panier ✓": "Add-on added to cart ✓",
+    "Changement de plan en cours — vérification dans le dashboard…": "Plan change in progress — check the dashboard…",
+    "Crédits IA": "AI credits",
+    "Sélectionnez d'abord un plan, un add-on ou des crédits IA": "Select a plan, an add-on or AI credits first",
+    "Sélectionnez d'abord un plan": "Select a plan first",
+    "Continuer vers le paiement sécurisé →": "Continue to secure payment →",
+    "Add-ons facturés aujourd'hui · actifs immédiatement · renouvelés chaque mois.": "Add-ons billed today · active immediately · renewed every month.",
+    "Crédits IA débités maintenant · achat non récurrent.": "AI credits charged now · one-time purchase.",
+    "Paiement 100% sécurisé via Stripe · annulable à tout moment.": "100% secure payment via Stripe · cancel anytime.",
+    "Impossible de calculer le montant. Réessayez.": "Unable to calculate the amount. Please try again.",
+    "Erreur de chargement. Rechargez la page ou revenez aux tarifs.": "Loading error. Reload the page or go back to pricing.",
+    "Démarrer l'essai gratuit →": "Start free trial →",
+    "Mensuel après essai": "Monthly after trial",
+    "Devis serveur indisponible. Revenez au récapitulatif et réessayez.": "Server quote unavailable. Go back to the summary and try again.",
+    "Réponse serveur invalide. Revenez au récapitulatif et réessayez.": "Invalid server response. Go back to the summary and try again.",
+    "Impossible de charger le formulaire de paiement. Désactivez votre bloqueur de publicités et réessayez.": "Unable to load the payment form. Disable your ad blocker and try again.",
+    "Stripe.js n'a pas pu se charger. Désactivez votre bloqueur de publicités et réessayez.": "Stripe.js could not load. Disable your ad blocker and try again.",
+    "Le paiement a échoué. Vérifiez vos informations.": "The payment failed. Check your details.",
+    "La confirmation Stripe est incomplète. Réessayez ou contactez le support.": "The Stripe confirmation is incomplete. Try again or contact support.",
+    "Une erreur est survenue. Réessayez ou contactez le support.": "An error occurred. Try again or contact support.",
+    "erreur inconnue": "unknown error",
+    "✅ Votre compte a été supprimé définitivement. Toutes vos données ont été effacées.": "✅ Your account has been permanently deleted. All your data has been erased.",
+    "Votre paiement a été enregistré. Connectez-vous pour accéder à votre compte.": "Your payment has been recorded. Sign in to access your account.",
+    "Bientôt disponible": "Coming soon",
+    "Ce lien d'invitation est introuvable ou invalide.": "This invitation link could not be found or is invalid.",
+    "Cette invitation a déjà été acceptée. Connectez-vous directement.": "This invitation has already been accepted. Sign in directly.",
+    // ── Libellés renvoyés par /api/plans/definitions (production) ──
+    "Analyse des avis et réponses IA": "Review analysis and AI replies",
+    "Cartographie de visibilité locale": "Local visibility mapping",
+    "Détection des pertes de revenus": "Revenue leak detection",
+    "Expérimentation A/B assistée par IA": "AI-assisted A/B experimentation",
+    "Monitoring géographique multi-régions": "Multi-region geographic monitoring",
+    "Permissions avancées": "Advanced permissions",
+    "Templates de rapports multi-clients": "Multi-client report templates",
+    "🧪 Bêta — Inclus": "🧪 Beta — Included"
   };
 
   var PUBLIC_ENGLISH_ATTRIBUTES = {
@@ -1025,9 +1142,56 @@
     });
     return matched ? frenchMoney(result) : null;
   }
-  function translateToEnglish(source) {
-    return Object.prototype.hasOwnProperty.call(PUBLIC_ENGLISH, source) ? PUBLIC_ENGLISH[source] : null;
+  // Motifs FR -> EN pour les messages que les pages de production assemblent à l'exécution
+  // (nombre de jours, nom de plan, code d'erreur, détail technique). Appliqués après la table exacte.
+  function daysEn(text) {
+    var m = /^(\d+)[\s\u00a0]+jours?$/.exec(String(text).trim());
+    if (!m) return null;
+    return m[1] + (m[1] === '1' ? ' day' : ' days');
   }
+  var PUBLIC_ENGLISH_PATTERNS = [
+    // Statuts des cartes add-ons (pricing.html) : listes de forfaits.
+    [/^Achat : (.+)$/, function (m) { return 'Available on: ' + m[1].replace('Tous les forfaits', 'All plans'); }],
+    [/^Inclus : (.+)$/, function (m) { return 'Included in: ' + m[1].replace('Tous les forfaits', 'All plans'); }],
+    [/^Dès (\d+(?:,\d+)?€)$/, function (m) { return 'From ' + m[1]; }],
+    [/^✓ Inclus avec (.+)$/, function (m) { return '✓ Included with ' + m[1]; }],
+    [/^Voir tous les add-ons \((\d+) de plus\)$/, function (m) { return 'View all add-ons (' + m[1] + ' more)'; }],
+    [/^Voir toutes les fonctionnalités \((\d+) de plus\)$/, function (m) { return 'View all features (' + m[1] + ' more)'; }],
+    // Panier (checkout.html)
+    [/^Devis indisponible \((\d+)\)\.$/, function (m) { return 'Quote unavailable (' + m[1] + ').'; }],
+    [/^Retirés du panier \(non disponibles avec ce forfait ou bientôt disponibles\) : (.+)$/, function (m) { return 'Removed from your cart (not available with this plan or coming soon): ' + m[1]; }],
+    [/^(\d+) jours?( \(\+ext\.\))?$/, function (m) { return m[1] + (m[1] === '1' ? ' day' : ' days') + (m[2] || ''); }],
+    [/^Mensuel après (\d+) jours$/, function (m) { return 'Monthly after ' + m[1] + ' days'; }],
+    [/^(\d+) jours d'essai gratuit · aucun débit si annulation avant\.$/, function (m) { return m[1] + '-day free trial · no charge if canceled before it ends.'; }],
+    [/^Aucun débit aujourd'hui\. Premier paiement après (.+)\.$/, function (m) { var d = daysEn(m[1]); return d ? 'No charge today. First payment after ' + d + '.' : null; }],
+    [/^Add-ons facturés aujourd'hui\. Abonnement débité après (.+)\.$/, function (m) { var d = daysEn(m[1]); return d ? 'Add-ons billed today. Subscription charged after ' + d + '.' : null; }],
+    [/^Réponse serveur illisible \((\d+)\)\.$/, function (m) { return 'Unreadable server response (' + m[1] + ').'; }],
+    [/^Erreur réseau \((\d+)\)\. Vérifiez votre connexion et réessayez\.$/, function (m) { return 'Network error (' + m[1] + '). Check your connection and try again.'; }],
+    [/^Erreur (\d+) lors de la création du paiement\.$/, function (m) { return 'Error ' + m[1] + ' while creating the payment.'; }],
+    [/^\[S1\] Clé Stripe invalide : (.*)$/, function (m) { return '[S1] Invalid Stripe key: ' + m[1]; }],
+    [/^Erreur de chargement : (.*)\. Revenez au récapitulatif et réessayez\.$/, function (m) { return 'Loading error: ' + (m[1] === 'erreur inconnue' ? 'unknown error' : m[1]) + '. Go back to the summary and try again.'; }],
+    [/^Erreur[\s\u00a0]*: (.*)$/, function (m) { return 'Error: ' + m[1]; }],
+    [/^Plan (.+) sélectionné — cliquez sur Panier pour continuer$/, function (m) { return 'Plan ' + m[1] + ' selected — click Cart to continue'; }],
+    [/^Plan (.+) sélectionné — ajoutez des add-ons ou cliquez sur Panier pour continuer$/, function (m) { return 'Plan ' + m[1] + ' selected — add add-ons or click Cart to continue'; }],
+    [/^Plan (.+) sélectionné — redirection…$/, function (m) { return 'Plan ' + m[1] + ' selected — redirecting…'; }],
+    [/^Plan (.+) actif le (.+) ✓$/, function (m) { return 'Plan ' + m[1] + ' active on ' + (m[2] === 'à la prochaine échéance' ? 'the next renewal date' : m[2]) + ' ✓'; }],
+    [/^Plan (.+) activé ✓( · add-ons inclus retirés de la facturation)?$/, function (m) { return 'Plan ' + m[1] + ' activated ✓' + (m[2] ? ' · included add-ons removed from billing' : ''); }],
+    [/^(.+) activé ✓$/, function (m) { return m[1] + ' activated ✓'; }]
+  ];
+
+  function translateToEnglish(source) {
+    if (Object.prototype.hasOwnProperty.call(PUBLIC_ENGLISH, source)) return PUBLIC_ENGLISH[source];
+    for (var i = 0; i < PUBLIC_ENGLISH_PATTERNS.length; i += 1) {
+      var match = PUBLIC_ENGLISH_PATTERNS[i][0].exec(source);
+      if (match) {
+        var translated = PUBLIC_ENGLISH_PATTERNS[i][1](match);
+        if (translated) return translated;
+      }
+    }
+    return null;
+  }
+  // Traduction d'un libellé pour les scripts de page qui l'assemblent avant le passage du traducteur.
+  window.fpPublicTranslateToEnglish = translateToEnglish;
   window.fpPublicFunnelTranslateToFrench = translateToFrench;
 
   function resolveLanguage(language) {
@@ -1142,6 +1306,20 @@
     return number.toLocaleString(window.fpResolveLocale(language), options || {});
   };
 
+  // Texte d'origine (français) des noeuds traduits, pour la logique des pages : une page de production
+  // compare des libellés français (« ✓ Votre plan actuel », « Historique des données »...) ; une fois la page
+  // traduite, ces comparaisons doivent porter sur le texte d'origine et non sur le texte affiché.
+  var SOURCES = typeof WeakMap === 'function' ? new WeakMap() : null;
+  window.fpPublicSourceText = function (element) {
+    if (!element) return '';
+    var out = '';
+    var walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    for (var node = walker.nextNode(); node; node = walker.nextNode()) {
+      out += (SOURCES && SOURCES.has(node)) ? SOURCES.get(node) : node.nodeValue;
+    }
+    return out;
+  };
+
   // `translate` maps a trimmed source string to its translation (or null).
   // Without it, the historical FR -> EN direction is used (English only).
   function translateSubtree(root, translate) {
@@ -1159,7 +1337,12 @@
       var source = node.nodeValue.trim();
       if (!source) continue;
       var target = translate(source);
-      if (target && target !== source) node.nodeValue = node.nodeValue.replace(source, function () { return target; });
+      if (target && target !== source) {
+        // Les scripts de page lisent parfois un libellé français pour piloter leur logique :
+        // on garde le texte d'origine du noeud (voir fpPublicSourceText).
+        if (SOURCES && !SOURCES.has(node)) SOURCES.set(node, node.nodeValue);
+        node.nodeValue = node.nodeValue.replace(source, function () { return target; });
+      }
     }
     var selector = '[placeholder], [aria-label], [title], input[type="submit"], input[type="button"], meta[name="description"], meta[property="og:title"], meta[property="og:description"], meta[name="twitter:title"], meta[name="twitter:description"]';
     var elements = [];

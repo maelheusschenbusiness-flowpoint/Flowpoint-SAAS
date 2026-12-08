@@ -102,10 +102,10 @@ describe("add-on catalogue UI commercial gates", () => {
     expect(exportedDashboard).toBe(dashboard);
   });
 
-  it("describes Custom Domain as a restricted Stripe TEST beta", () => {
-    const betaCopy = "Bêta sur Stripe TEST, réservée aux organisations Ultra autorisées.";
+  it("describes Custom Domain as coming soon, never as a beta", () => {
+    const betaCopy = "Domaine personnalisé pour vos portails clients — bientôt disponible.";
     expect(dashboard).toContain(betaCopy);
-    expect(dashboard).toContain(`"${betaCopy}": "Stripe TEST beta; authorized Ultra organizations only."`);
+    expect(dashboard).toContain(`"${betaCopy}": "Custom domain for your client portals — coming soon."`);
     expect(dashboard).not.toContain("activation masquée jusqu’à la certification Beta");
     expect(ADDON_DEFINITIONS.customDomain.description).toBe(betaCopy);
   });

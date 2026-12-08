@@ -11,7 +11,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
   <meta name="theme-color" id="fp-meta-tc" content="#0b1120"/>
   <title>Summary — FlowPoint</title>
-  <script src="/fp-locale.js?v=20261030"></script>
+  <script src="/fp-locale.js?v=20261207"></script>
   <script src="/funnel-theme.js?v=20261110" defer></script>
   <script src="/funnel-offer.js?v=20261110"></script>
   <link rel="stylesheet" href="/funnel-theme.css?v=20261110">
@@ -246,6 +246,7 @@
      ────────────────────────────────────────────────────────────────────── */
 
   var catalog = null;   /* /api/plans/catalog */
+  var cartNotice = '';  /* add-ons retirés du panier à l'assainissement */
   var quote   = null;   /* /api/billing/quote — seule source de montants */
   var cart    = null;
   var _fpAuthOrgId = null;
@@ -496,6 +497,18 @@
   }
 
   /* ── Devis serveur ── */
+  var QUOTE_ERROR_MESSAGES = {
+    ADDON_REMOVED: 'This add-on is no longer offered. Remove it from your cart.',
+    ADDON_RETIRED: 'This add-on is no longer offered. Remove it from your cart.',
+    ADDON_COMING_SOON: 'This add-on will be available soon. Remove it from your cart.',
+    ADDON_VALIDATION_REQUIRED: 'This add-on will be available soon. Remove it from your cart.',
+    ADDON_NOT_SOLD_SEPARATELY: 'This add-on is not sold separately.',
+    UNKNOWN_OR_UNBILLABLE_ADDON: 'This add-on is not available for purchase right now.',
+    INVALID_ADDON_QUANTITY: 'Invalid add-on quantity. Enter a whole number greater than zero.',
+    ADDON_NOT_ALLOWED_FOR_PLAN: 'An add-on in your cart is not available with this plan.',
+    UNKNOWN_PLAN: 'Unknown plan. Choose a plan from the list.',
+    MISSING_PRICE_ID: 'This plan is not available for purchase right now.'
+  };
   async function fetchQuote() {
     var resp = await fetch('/api/billing/quote', {
       method: 'POST',
@@ -511,9 +524,9 @@
     try { data = await resp.json(); } catch (e) { throw new Error('Unreadable server response (' + resp.status + ').'); }
     if (!resp.ok || !data.quote) {
       var errorMessage = data.error || 'Price summary unavailable (' + resp.status + ').';
-      if (data.code === 'ADDON_NOT_SOLD_SEPARATELY') {
-        errorMessage = 'This add-on is not sold separately.';
-      }
+      /* Un code d'erreur du service de devis = une phrase claire. */
+      var quoteMessage = QUOTE_ERROR_MESSAGES[data.code];
+      if (quoteMessage) errorMessage = quoteMessage;
       throw new Error(errorMessage);
     }
     return data.quote;
@@ -522,6 +535,7 @@
   async function refreshQuote() {
     try {
       hideError();
+      if (cartNotice) showError(cartNotice);
       quote = await fetchQuote();
       renderSummary(quote);
       el('fp-summary-card').style.display = 'block';
@@ -590,9 +604,16 @@
     if (cart) {
       if (cart.plan && planIds.indexOf(cart.plan) === -1) cart.plan = null;
       if (cart.addons && typeof cart.addons === 'object') {
+        var dropped = [];
+        var planIncl = (catalog.includedByPlan && cart.plan && catalog.includedByPlan[cart.plan]) || [];
         Object.keys(cart.addons).forEach(function (k) {
-          if (!addonMap[k]) delete cart.addons[k];
+          var d = addonMap[k];
+          /* Unknown, retired, coming soon, or not allowed with the chosen plan: never sent to the quote. */
+          var blocked = !d || d.comingSoon ||
+            (cart.plan && planIncl.indexOf(k) === -1 && (!d.purchasable || (d.allowedPlans || []).indexOf(cart.plan) === -1));
+          if (blocked) { if (d) dropped.push(d.name); delete cart.addons[k]; }
         });
+        if (dropped.length) cartNotice = 'Removed from your cart (not available with this plan or coming soon): ' + dropped.join(', ');
       } else {
         cart.addons = {};
       }

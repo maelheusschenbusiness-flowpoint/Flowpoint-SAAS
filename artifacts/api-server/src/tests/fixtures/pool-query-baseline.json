@@ -101,17 +101,13 @@
       "total": 3,
       "noOrg": 0
     },
-    "routes/gbp-performance.ts": {
-      "total": 4,
-      "noOrg": 0
-    },
     "routes/google-gsc-oauth.ts": {
       "total": 2,
       "noOrg": 0
     },
     "routes/google.ts": {
-      "total": 21,
-      "noOrg": 15
+      "total": 22,
+      "noOrg": 16
     },
     "routes/gsc.ts": {
       "total": 5,
@@ -282,7 +278,7 @@
       "noOrg": 5
     },
     "services/crm/crm-core.ts": {
-      "total": 19,
+      "total": 18,
       "noOrg": 2
     },
     "services/data-explorer-service.ts": {
@@ -322,8 +318,8 @@
       "noOrg": 4
     },
     "services/google-service.ts": {
-      "total": 5,
-      "noOrg": 5
+      "total": 6,
+      "noOrg": 6
     },
     "services/gsc-oauth-service.ts": {
       "total": 5,

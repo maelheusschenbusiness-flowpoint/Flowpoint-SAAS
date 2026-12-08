@@ -31,6 +31,11 @@ vi.mock("../middlewares/requireRole.js", () => ({
   canWrite: (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
 
+// La garde backlinkIntelligence de /seo/backlinks est couverte par les tests de plan ; ici on teste la validation du domaine.
+vi.mock("../middlewares/planGate.js", () => ({
+  requireAddon: () => (_req: unknown, _res: unknown, next: () => void) => next(),
+}));
+
 vi.mock("../services/dataforseo-service.js", () => ({
   isDataForSEOConfigured: (...args: unknown[]) => mocks.isDataForSEOConfigured(...args),
   getQuotaUsage: (...args: unknown[]) => mocks.getQuotaUsage(...args),

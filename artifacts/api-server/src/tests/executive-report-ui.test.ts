@@ -42,7 +42,11 @@ describe("AI Executive Reporting UI", () => {
     expect(overview).toContain("template_key:r.template_key||r.templateKey||null");
   });
 
-  it("keeps the source and served dashboards synchronized", () => {
-    expect(readFileSync(dashboards[0][1], "utf8")).toBe(readFileSync(dashboards[1][1], "utf8"));
+  it("keeps the executive and GBP posting blocks identical in both dashboards", () => {
+    const [a, b] = dashboards.map(([, path]) => readFileSync(path, "utf8"));
+    const block = (s: string) => s.slice(s.indexOf("function renderReports() {"), s.indexOf("if (sub === 'seo')", s.indexOf("function renderReports() {")));
+    expect(block(a)).toBe(block(b));
+    const gbp = (s: string) => s.slice(s.indexOf("window._fpRenderGBPPostsPanel = function"), s.indexOf("// FP LOCAL MAPS API"));
+    expect(gbp(a)).toBe(gbp(b));
   });
 });

@@ -116,19 +116,12 @@ router.get("/me", async (req: Request, res: Response): Promise<void> => {
   // (new-auth orgs only have an organizations row, not org_settings).
   let settingsTimezone: string | null = null;
   let settingsLanguage: string | null = null;
-  try {
-    const pRow = await orgDb(req)(`SELECT settings FROM user_prefs WHERE org_id=$1`, [orgId]);
-    const prefs = pRow.rows[0]?.settings as Record<string, unknown> | null;
-    if (prefs) {
-      if (typeof prefs.timezone === "string" && prefs.timezone) {
-        settingsTimezone = prefs.timezone;
-      }
-      if (typeof prefs.language === "string" && prefs.language) {
-        settingsLanguage = prefs.language;
-      }
-    }
-  } catch { /* non-fatal */ }
-
+  // Une seule lecture de user_prefs (au lieu de trois), lancee en parallele du chargement
+  // des droits : chaque aller-retour coute cher quand la base est distante.
+  const _prefsRowPromise: Promise<{ rows: Array<Record<string, unknown>> }> =
+    orgDb(req)(`SELECT settings FROM user_prefs WHERE org_id=$1`, [orgId])
+      .then((r) => r as { rows: Array<Record<string, unknown>> })
+      .catch(() => ({ rows: [] }));
   try {
     // Jalon 4: parallel fetch — billing from organizations (source of truth) + profile from org_settings.
     // FAIL-CLOSED: loadMeEntitlement distinguishes "row genuinely absent" (null) from
@@ -154,6 +147,15 @@ router.get("/me", async (req: Request, res: Response): Promise<void> => {
       },
     });
 
+    const _prefsSettled = await _prefsRowPromise;
+    {
+      const prefs = _prefsSettled.rows[0]?.settings as Record<string, unknown> | null | undefined;
+      if (prefs) {
+        if (typeof prefs.timezone === "string" && prefs.timezone) settingsTimezone = prefs.timezone;
+        if (typeof prefs.language === "string" && prefs.language) settingsLanguage = prefs.language;
+      }
+    }
+
     if (billingData ?? dbData) {
       // Billing fields: prefer organizations (billingData) → org_settings fallback (dbData)
       const rawPlan             = billingData?.plan ?? dbData?.plan ?? "standard";
@@ -166,13 +168,25 @@ router.get("/me", async (req: Request, res: Response): Promise<void> => {
       const rawTrialEndsAt      = billingData?.trialEndsAt          ?? dbData?.trialEndsAt          ?? null;
       const rawTrialConsumedAt  = billingData?.trialConsumedAt      ?? dbData?.trialConsumedAt      ?? null;
 
+      // Quota DataForSEO : demarre tot, en parallele des lectures qui suivent.
+      const _dfsQuotaP: Promise<unknown> = (async () => {
+          try {
+            const { isDataForSEOConfigured, getQuotaUsageFromDB } = await import("../services/dataforseo-service.js");
+            const configured = await isDataForSEOConfigured(orgId);
+            // DB-backed: reads dataforseo_quota for today, warms in-memory cache.
+            // This ensures /api/me returns the correct used count on F5/reconnect.
+            const { used, limit } = await getQuotaUsageFromDB(orgId, rawPlan);
+            return { configured, used, limit, remaining: Math.max(0, limit - used) };
+          } catch { return null; }
+        })();
+
       // Profile fields: org_settings (dbData) is the source for these; billingData firstName/orgName as fallback
       const firstName = dbData?.firstName || billingData?.firstName ||
         (req.orgContext?.email?.split("@")[0] ?? "User");
 
       // Only a regenerated (random) public key is shown, and only to owners/admins in an
       // interactive session — never a legacy default key.
-      const prefsRow = await orgDb(req)(`SELECT settings FROM user_prefs WHERE org_id=$1`, [orgId]).catch(() => ({ rows: [] }));
+      const prefsRow = _prefsSettled;
       const _storedPubKey = (prefsRow.rows[0] as Record<string,unknown>)?.settings as Record<string,unknown> | null;
       const _canSeeKeys = ["owner", "admin"].includes(String(req.orgContext?.role ?? "")) && !isApiKeyPrincipal(req);
       const _publicApiKey = _canSeeKeys ? displayablePublicKey(_storedPubKey, orgId) : null;
@@ -305,11 +319,10 @@ router.get("/me", async (req: Request, res: Response): Promise<void> => {
         cancelAtPeriodEnd:   billingData?.cancelAtPeriodEnd === true,
         cancelAt:            billingData?.cancelAt ?? null,
         mustCompleteBilling: !(_hasPaidAccess && statusGrantsAccess(normStatus)),
-        onboardingCompletedAt: await (async () => {
-          try {
-            const _obr = await orgDb(req)(`SELECT settings->>'onboardingCompletedAt' AS cat FROM user_prefs WHERE org_id=$1`, [orgId]);
-            return (_obr.rows[0]?.cat as string | null) ?? null;
-          } catch { return null; }
+        // Meme valeur que `settings->>'onboardingCompletedAt'`, lue depuis la ligne deja chargee.
+        onboardingCompletedAt: (() => {
+          const _v = (_storedPubKey as Record<string, unknown> | null)?.["onboardingCompletedAt"];
+          return typeof _v === "string" ? _v : (_v == null ? null : String(_v));
         })(),
         usage:              await (async () => {
           try {
@@ -348,16 +361,7 @@ router.get("/me", async (req: Request, res: Response): Promise<void> => {
         limits,
         // dfsQuota: DataForSEO API quota for today — seeded here so the dashboard
         // can show a correct X/N value immediately on F5, before /api/seo/status loads.
-        dfsQuota: await (async () => {
-          try {
-            const { isDataForSEOConfigured, getQuotaUsageFromDB } = await import("../services/dataforseo-service.js");
-            const configured = await isDataForSEOConfigured(orgId);
-            // DB-backed: reads dataforseo_quota for today, warms in-memory cache.
-            // This ensures /api/me returns the correct used count on F5/reconnect.
-            const { used, limit } = await getQuotaUsageFromDB(orgId, rawPlan);
-            return { configured, used, limit, remaining: Math.max(0, limit - used) };
-          } catch { return null; }
-        })(),
+        dfsQuota: await _dfsQuotaP,
         publicApiKey:       _publicApiKey,
         createdAt:          dbData?.createdAt ?? new Date().toISOString(),
         timezone:  settingsTimezone ?? dbData?.timezone  ?? null,

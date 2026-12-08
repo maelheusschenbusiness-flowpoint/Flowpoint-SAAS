@@ -372,6 +372,7 @@ export async function initDataTables(): Promise<void> {
     `).catch(() => { /* non-fatal */ });
     await run(client, `ALTER TABLE reports ADD COLUMN IF NOT EXISTS type TEXT NOT NULL DEFAULT 'PDF';`);
     await run(client, `ALTER TABLE reports ADD COLUMN IF NOT EXISTS template_key TEXT NOT NULL DEFAULT 'seo';`);
+    await run(client, `ALTER TABLE reports ADD COLUMN IF NOT EXISTS generation_metadata_json TEXT NOT NULL DEFAULT '{}';`);
     await run(client, `ALTER TABLE reports ADD COLUMN IF NOT EXISTS pages INTEGER NOT NULL DEFAULT 0;`);
     await run(client, `ALTER TABLE reports ADD COLUMN IF NOT EXISTS shared BOOLEAN NOT NULL DEFAULT false;`);
     await run(client, `ALTER TABLE reports ADD COLUMN IF NOT EXISTS pdf_ready BOOLEAN NOT NULL DEFAULT false;`);
@@ -544,6 +545,26 @@ export async function initDataTables(): Promise<void> {
     `);
     await run(client, `ALTER TABLE google_oauth_states ADD COLUMN IF NOT EXISTS org_id TEXT NOT NULL DEFAULT 'default';`);
     await run(client, `CREATE INDEX IF NOT EXISTS google_oauth_states_expires_idx ON google_oauth_states(expires_at);`);
+
+    // ── google_tokens — shared Google OAuth tokens (GBP / GA4 / GSC) ──────────
+    // BUGFIX: table was never created by any migration (it only existed where it
+    // had been created by hand). On a fresh database the OAuth callback failed
+    // with Postgres 42P01 inside saveTokens(), so no Google product could connect.
+    // Schema mirrors the existing production table; IF NOT EXISTS keeps it a no-op there.
+    await run(client, `
+      CREATE TABLE IF NOT EXISTS google_tokens (
+        id            BIGSERIAL   PRIMARY KEY,
+        org_id        TEXT        NOT NULL,
+        account_id    TEXT        NOT NULL,
+        access_token  TEXT,
+        refresh_token TEXT,
+        expires_at    TIMESTAMPTZ,
+        created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+    `);
+    await run(client, `CREATE UNIQUE INDEX IF NOT EXISTS google_tokens_org_account_unique ON google_tokens(org_id, account_id);`);
+    await run(client, `CREATE INDEX IF NOT EXISTS idx_google_tokens_org ON google_tokens(org_id);`);
 
     // ── google_product_connections — per-product disconnect flags ─────────────
     // Stores explicit connect/disconnect state per Google product (gbp/ga4/gsc)
@@ -2824,6 +2845,202 @@ export async function initDataTables(): Promise<void> {
     // legacy profile/billing compatibility paths still use raw pool queries.
     await applyTenantRls("org_settings");
 
+    // ── gsc_keyword_data : absente de la production (le bloc v3 ci-dessous y est deja
+    // enregistre comme applique et n'y est jamais rejoue). Lue par Organic Campaign
+    // Tracker, Forecasting et gsc-service. Additif et idempotent ; schema identique a
+    // celui du bloc v3 (CREATE ... IF NOT EXISTS : sans effet quand la table existe deja).
+    await run(client, `
+      CREATE TABLE IF NOT EXISTS gsc_keyword_data (
+        id          TEXT        PRIMARY KEY DEFAULT gen_random_uuid()::text,
+        org_id      TEXT        NOT NULL DEFAULT 'default',
+        keyword     TEXT        NOT NULL DEFAULT '',
+        date        TEXT        NOT NULL DEFAULT '',
+        impressions INTEGER     NOT NULL DEFAULT 0,
+        clicks      INTEGER     NOT NULL DEFAULT 0,
+        ctr         REAL        NOT NULL DEFAULT 0,
+        position    REAL        NOT NULL DEFAULT 0,
+        created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+    await run(client, `CREATE UNIQUE INDEX IF NOT EXISTS gsc_keyword_data_org_kw_date_idx ON gsc_keyword_data(org_id, keyword, date)`);
+    await run(client, `CREATE INDEX IF NOT EXISTS gsc_keyword_data_org_idx ON gsc_keyword_data(org_id)`);
+    await applyTenantRls("gsc_keyword_data");
+
+    // ── gsc_page_data : absente de la production (meme cause que gsc_keyword_data : le
+    // bloc v3 y est deja enregistre comme applique). Ecrite par gsc-service.ts syncGSCData,
+    // lue par SEO Content Decay Radar, Agency Portfolio Priorities et les mots-cles/pages.
+    // Additif et idempotent ; schema identique a celui du bloc v3.
+    await run(client, `
+      CREATE TABLE IF NOT EXISTS gsc_page_data (
+        id          TEXT        PRIMARY KEY DEFAULT gen_random_uuid()::text,
+        org_id      TEXT        NOT NULL DEFAULT 'default',
+        page        TEXT        NOT NULL DEFAULT '',
+        date        TEXT        NOT NULL DEFAULT '',
+        impressions INTEGER     NOT NULL DEFAULT 0,
+        clicks      INTEGER     NOT NULL DEFAULT 0,
+        ctr         REAL        NOT NULL DEFAULT 0,
+        position    REAL        NOT NULL DEFAULT 0,
+        created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+    await run(client, `CREATE UNIQUE INDEX IF NOT EXISTS gsc_page_data_org_page_date_idx ON gsc_page_data(org_id, page, date)`);
+    await run(client, `CREATE INDEX IF NOT EXISTS gsc_page_data_org_idx ON gsc_page_data(org_id)`);
+    await applyTenantRls("gsc_page_data");
+
+    // ── Local Domination Maps : local_opportunities et local_visibility_scores ──
+    // Lues par GET /api/local-maps/opportunities et /visibility-scores
+    // (SELECT * ... WHERE org_id=$1 ORDER BY score DESC / created_at DESC) et listees dans
+    // init-rls-migration.ts, mais aucun CREATE TABLE n'existait : relation absente (HTTP 500).
+    // Additif et idempotent, hors du bloc v3 (jamais rejoue sur une base deja migree).
+    await run(client, `
+      CREATE TABLE IF NOT EXISTS local_opportunities (
+        id               TEXT        PRIMARY KEY DEFAULT gen_random_uuid()::text,
+        org_id           TEXT        NOT NULL DEFAULT 'default',
+        location_id      TEXT,
+        keyword          TEXT,
+        title            TEXT        NOT NULL DEFAULT '',
+        description      TEXT,
+        opportunity_type TEXT        NOT NULL DEFAULT 'general',
+        score            INTEGER     NOT NULL DEFAULT 0,
+        status           TEXT        NOT NULL DEFAULT 'open',
+        data             JSONB       NOT NULL DEFAULT '{}',
+        created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+    await run(client, `CREATE INDEX IF NOT EXISTS local_opportunities_org_score_idx ON local_opportunities(org_id, score DESC)`);
+    await applyTenantRls("local_opportunities");
+    await run(client, `
+      CREATE TABLE IF NOT EXISTS local_visibility_scores (
+        id          TEXT        PRIMARY KEY DEFAULT gen_random_uuid()::text,
+        org_id      TEXT        NOT NULL DEFAULT 'default',
+        location_id TEXT,
+        heatmap_id  TEXT,
+        keyword     TEXT,
+        score       INTEGER     NOT NULL DEFAULT 0,
+        avg_rank    REAL,
+        coverage    REAL,
+        details     JSONB       NOT NULL DEFAULT '{}',
+        created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+    await run(client, `CREATE INDEX IF NOT EXISTS local_visibility_scores_org_idx ON local_visibility_scores(org_id, created_at DESC)`);
+    await applyTenantRls("local_visibility_scores");
+
+    // Enterprise Permissions : couleur des roles personnalises. Hors du bloc
+    // migre (deja applique en production) ; la table peut ne pas exister encore
+    // sur une base neuve, ou le bloc v3 ajoute la colonne lui-meme.
+    await run(client, `
+      DO $$ BEGIN
+        IF to_regclass('public.roles') IS NOT NULL THEN
+          ALTER TABLE roles ADD COLUMN IF NOT EXISTS color TEXT;
+        END IF;
+      END $$
+    `);
+
+    // ── Add-ons du lot 1 : tables additives et idempotentes ───────────────────
+    // Hors du bloc `missing-production-tables-v3` : ce bloc est enregistre dans
+    // schema_migrations et n'est jamais rejoue sur une base de production deja
+    // migree. Ici tout s'execute a chaque migration (CREATE ... IF NOT EXISTS).
+    // Tables vides et inoffensives tant que l'add-on n'est pas vendu.
+    // [lot1:organicCampaignTracker]
+    await run(client, `
+      CREATE TABLE IF NOT EXISTS organic_campaign_goals (
+        id TEXT PRIMARY KEY,
+        org_id TEXT NOT NULL,
+        keyword TEXT NOT NULL,
+        target_position REAL NOT NULL CHECK (target_position > 0),
+        minimum_clicks INTEGER NOT NULL CHECK (minimum_clicks >= 0),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE (org_id, keyword)
+      )
+    `);
+    await run(client, `CREATE INDEX IF NOT EXISTS organic_campaign_goals_org_idx ON organic_campaign_goals(org_id)`);
+    await applyTenantRls("organic_campaign_goals");
+
+    // [lot1:technicalSeoFixVerification]
+    await run(client, `
+      CREATE TABLE IF NOT EXISTS technical_seo_fix_verifications (
+        id TEXT PRIMARY KEY,
+        org_id TEXT NOT NULL,
+        url TEXT NOT NULL,
+        before_audit_id TEXT NOT NULL,
+        after_audit_id TEXT NOT NULL,
+        before_issue_count INTEGER NOT NULL,
+        after_issue_count INTEGER NOT NULL,
+        status TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE (org_id, before_audit_id, after_audit_id)
+      )
+    `);
+    await run(client, `CREATE INDEX IF NOT EXISTS technical_seo_fix_verifications_org_created_idx ON technical_seo_fix_verifications(org_id, created_at DESC)`);
+    await applyTenantRls("technical_seo_fix_verifications");
+
+    // [lot1:seoChangeImpact]
+    await run(client, `
+      CREATE TABLE IF NOT EXISTS seo_change_impact_settings (
+        org_id TEXT PRIMARY KEY,
+        settings JSONB NOT NULL DEFAULT '{"lookbackDays":30,"minimumScoreChange":0}'::jsonb,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+    await applyTenantRls("seo_change_impact_settings");
+
+    // [lot1:conversionOpportunityEngine]
+    await run(client, `
+      CREATE TABLE IF NOT EXISTS conversion_opportunity_settings (
+        org_id TEXT PRIMARY KEY,
+        settings JSONB NOT NULL DEFAULT '{}'::jsonb,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+    await applyTenantRls("conversion_opportunity_settings");
+
+    // ── Add-ons du lot 2 : tables additives et idempotentes (hors bloc v3, comme le lot 1) ──
+    // [lot2:agencyPortfolioPriorities]
+    await run(client, `
+      CREATE TABLE IF NOT EXISTS agency_portfolio_priority_settings (
+        org_id TEXT PRIMARY KEY,
+        settings JSONB NOT NULL DEFAULT '{"priorityWeights":{}}'::jsonb,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+    await run(client, `CREATE INDEX IF NOT EXISTS agency_portfolio_priority_settings_updated_idx ON agency_portfolio_priority_settings(updated_at)`);
+    await applyTenantRls("agency_portfolio_priority_settings");
+
+    // [lot2:localLandingOpportunities]
+    await run(client, `
+      CREATE TABLE IF NOT EXISTS local_landing_opportunity_settings (
+        org_id TEXT PRIMARY KEY,
+        settings JSONB NOT NULL DEFAULT '{"services":[],"locations":[],"minimumImpressions":10,"maximumPosition":30}'::jsonb,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+    await applyTenantRls("local_landing_opportunity_settings");
+
+    // [lot2:localPresenceOptimizer]
+    await run(client, `
+      CREATE TABLE IF NOT EXISTS local_presence_settings (
+        org_id TEXT PRIMARY KEY,
+        settings JSONB NOT NULL DEFAULT '{}'::jsonb,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+    await applyTenantRls("local_presence_settings");
+
+    // [lot2:gbpPerformanceLeads]
+    await run(client, `
+      CREATE TABLE IF NOT EXISTS gbp_performance_settings (
+        org_id TEXT PRIMARY KEY,
+        settings JSONB NOT NULL DEFAULT '{"locationId":null,"periodDays":30,"goals":{},"alertDropPercent":20}'::jsonb,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+    await applyTenantRls("gbp_performance_settings");
+
     if (!await hasMigration("missing-production-tables-v3")) {
       // Supersede v1 and v2 (v2 had wrong schemas + FORCE RLS for raw-pool services)
       await run(client, `DELETE FROM schema_migrations WHERE migration_id IN ('missing-production-tables-v1','missing-production-tables-v2')`);
@@ -3029,6 +3246,7 @@ export async function initDataTables(): Promise<void> {
           updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
       `);
+      await run(client, `ALTER TABLE roles ADD COLUMN IF NOT EXISTS color TEXT`);
       await run(client, `CREATE INDEX IF NOT EXISTS roles_org_idx ON roles(org_id)`);
       await applyTenantRls("roles");
 
@@ -3805,6 +4023,8 @@ export async function initDataTables(): Promise<void> {
       "gbp_posts","dataforseo_quota","roles","gsc_sites","reviews","crm_sync_logs",
       "automation_templates","local_heatmaps","login_audits","crm_integrations",
       "google_locations","org_auth_config","google_accounts","sso_providers","ga4_properties",
+      // Lot 2 : routes/gbp-performance.ts lit et ecrit gbp_performance_settings via pool.query() brut.
+      "gbp_performance_settings",
     ]) {
       await run(client, `ALTER TABLE "${_t}" ENABLE ROW LEVEL SECURITY`);
       await run(client, `ALTER TABLE "${_t}" NO FORCE ROW LEVEL SECURITY`);

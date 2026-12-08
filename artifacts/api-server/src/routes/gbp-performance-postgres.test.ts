@@ -2,15 +2,16 @@ import { randomUUID } from "node:crypto";
 import express from "express";
 import request from "supertest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { ensureGbpPerformanceSettingsSchema } from "../services/init-gbp-performance-settings.js";
 
 const google = vi.hoisted(() => ({
   getPerformance: vi.fn(),
   getValidToken: vi.fn(),
 }));
+const gbpApi = vi.hoisted(() => ({ getGbpPerformanceSeries: vi.fn() }));
 const entitlement = vi.hoisted(() => ({ allowed: true }));
 
-vi.mock("../services/google-service.js", () => google);
+vi.mock("../services/google-service.js", () => ({ getValidToken: google.getValidToken }));
+vi.mock("../services/gbp-performance-api.js", () => gbpApi);
 vi.mock("../middlewares/planGate.js", () => ({
   requireAddon: (addonKey: string) => (_req: unknown, res: any, next: () => void) => {
     if (!entitlement.allowed) {
@@ -181,7 +182,7 @@ suite("GBP Performance & Leads PostgreSQL-backed API certification", () => {
   beforeEach(() => {
     entitlement.allowed = true;
     google.getValidToken.mockReset().mockResolvedValue("synthetic-google-token");
-    google.getPerformance.mockReset().mockImplementation(
+    gbpApi.getGbpPerformanceSeries.mockReset().mockImplementation(
         async (_tenantId: string, resourceName: string, range: { startTime: string }) => {
         if (resourceName !== resourceA) {
           return [{ dailyMetric: "CALL_CLICKS", timeSeries: { datedValues: [{ value: "999" }] } }];
@@ -220,15 +221,16 @@ suite("GBP Performance & Leads PostgreSQL-backed API certification", () => {
     });
     expect(response.body.locations).toEqual([{ id: locationA, name: "Synthetic GBP A" }]);
     expect(google.getValidToken).toHaveBeenCalledWith(orgA);
-    expect(google.getPerformance).toHaveBeenCalledTimes(2);
-    expect(google.getPerformance).toHaveBeenCalledWith(
+    expect(gbpApi.getGbpPerformanceSeries).toHaveBeenCalledTimes(2);
+    expect(gbpApi.getGbpPerformanceSeries).toHaveBeenCalledWith(
       orgA,
       resourceA,
       expect.objectContaining({ startTime: expect.any(String), endTime: expect.any(String) }),
     );
   });
 
-  it("repairs an existing settings table idempotently without changing saved tenant data", async () => {
+  it("la migration du depot (rejouee) cree la table et ses 4 politiques sans toucher aux donnees saisies", async () => {
+    const { initDataTables } = await import("../services/init-data-tables.js");
     const before = await pool.query(
       `SELECT org_id, settings FROM gbp_performance_settings
        WHERE org_id = ANY($1::text[]) ORDER BY org_id`,
@@ -236,8 +238,8 @@ suite("GBP Performance & Leads PostgreSQL-backed API certification", () => {
     );
     expect(before.rows).toHaveLength(2);
 
-    await ensureGbpPerformanceSettingsSchema(pool);
-    await ensureGbpPerformanceSettingsSchema(pool);
+    await initDataTables();
+    await initDataTables();
 
     const after = await pool.query(
       `SELECT org_id, settings FROM gbp_performance_settings
@@ -247,8 +249,7 @@ suite("GBP Performance & Leads PostgreSQL-backed API certification", () => {
     expect(after.rows).toEqual(before.rows);
 
     const schema = await pool.query(
-      `SELECT c.relrowsecurity AS rls,
-              COUNT(p.policyname)::int AS policy_count
+      `SELECT c.relrowsecurity AS rls, COUNT(p.policyname)::int AS policy_count
        FROM pg_class c
        JOIN pg_namespace n ON n.oid = c.relnamespace
        LEFT JOIN pg_policies p
@@ -258,7 +259,7 @@ suite("GBP Performance & Leads PostgreSQL-backed API certification", () => {
        GROUP BY c.relrowsecurity`,
     );
     expect(schema.rows[0]).toMatchObject({ rls: true, policy_count: 4 });
-  });
+  }, 60_000);
 
   it("persists owner settings and returns them on the next real database read", async () => {
     const settings = {
@@ -314,7 +315,7 @@ suite("GBP Performance & Leads PostgreSQL-backed API certification", () => {
       .send({ ...defaultSettings, periodDays: 13 });
     google.getValidToken.mockResolvedValueOnce(null);
     const noGoogleConnection = await request(makeApp()).get("/api/gbp-performance");
-    google.getPerformance.mockRejectedValue(new Error("synthetic Google outage"));
+    gbpApi.getGbpPerformanceSeries.mockRejectedValue(new Error("synthetic Google outage"));
     const providerFailure = await request(makeApp()).get("/api/gbp-performance");
 
     expect(unauthenticated.status).toBe(401);

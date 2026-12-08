@@ -281,6 +281,25 @@ describe("billing quote — addon lifecycle guards (P0)", () => {
       const quote = createBillingQuote({
         plan: "",
         inclusionPlan: plan,
+        addons: { monitorsPack10: 1 },
+      });
+      expect(quote.lines.find(line => line.key === "monitorsPack10")).toMatchObject({
+        includedInPlan: false,
+        amountMinor: 900,
+      });
+    }
+  });
+
+  it("sells Keyword Domination on Pro and Ultra only (matrice officielle), never on Standard", () => {
+    expect(() => createBillingQuote({
+      plan: "",
+      inclusionPlan: "standard",
+      addons: { keywordDomination: true },
+    })).toThrow("ADDON_NOT_ALLOWED_FOR_PLAN");
+    for (const plan of ["pro", "ultra"]) {
+      const quote = createBillingQuote({
+        plan: "",
+        inclusionPlan: plan,
         addons: { keywordDomination: true },
       });
       expect(quote.lines.find(line => line.key === "keywordDomination")).toMatchObject({

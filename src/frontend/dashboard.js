@@ -1200,16 +1200,23 @@ async function apiAction(method, path, body, options = {}) {
   let lastErr;
   for (let attempt = 0; attempt <= retries; attempt++) {
     try {
-      const result = await apiFetch(path, {
-        method,
-        body: body ? JSON.stringify(body) : undefined,
-        ...(method === 'GET' && options.force ? { force: true } : {}),
-      });
+      const result = await apiFetch(path, { method, body: body ? JSON.stringify(body) : undefined, force: options.force === true });
+      if (!_idempotent) {
+        // Une ecriture reussie invalide les lectures en cache de la ressource (ex. PUT /api/x/settings -> GET /api/x),
+        // sinon le panneau se re-affiche avec les anciennes valeurs pendant 30 s.
+        try {
+          const _base = String(path).split('?')[0];
+          _fpDeleteApiCachePath(_base);
+          _fpDeleteApiCachePath(_base.replace(/\/[^/]+$/, ''));
+        } catch (_) {}
+      }
       const ms = Math.round(performance.now() - _t0);
       if(window.__DEV__) console.log('[FP_ACTION] method=' + method + ' route=' + path + ' status=ok ms=' + ms + ' attempt=' + attempt);
       return result;
     } catch (e) {
       lastErr = e;
+      // Une reponse 4xx (402 add-on inactif, 403, 404...) est definitive : la rejouer ne fait que retarder l'etat d'erreur.
+      if (e && e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429) break;
       if (attempt < retries) {
         const delay = Math.min(1000 * Math.pow(2, attempt), 5000);
         await new Promise(r => setTimeout(r, delay));
@@ -2653,13 +2660,13 @@ async function loadData(options = {}) {
     apiFetch('/api/billing/payment-methods').then(r => {
       if (r && Array.isArray(r.paymentMethods)) STATE.billing = { ...(STATE.billing || {}), paymentMethods: r.paymentMethods };
     }).catch(() => {}),
-    apiFetch('/api/cro').then(r => {
+    (fpAddonEntitled('aiCro') ? apiFetch('/api/cro') : Promise.resolve(null)).then(r => {
       if (r && typeof r === 'object' && !window.FP_DATA?.cro?._fromRealData) {
         if (!window.FP_DATA) window.FP_DATA = {};
         window.FP_DATA.croApi = r;
       }
     }).catch(() => {}),
-    apiFetch('/api/revenue-leak').then(r => {
+    (fpAddonEntitled('revenueLeak') ? apiFetch('/api/revenue-leak') : Promise.resolve(null)).then(r => {
       if (r && typeof r === 'object') {
         if (!window.FP_DATA) window.FP_DATA = {};
         const opportunities = Array.isArray(r.opportunities) ? r.opportunities : [];
@@ -2775,33 +2782,10 @@ async function loadData(options = {}) {
       }
     }
   } catch(_psiErr) {}
-  // CRO Intelligence — populated from audits + monitors when no CRO API is connected
+  // CRO — aucune donnee synthetique : scores, signaux et recommandations viennent exclusivement de /api/cro
+  // (evenements comportementaux reels). Sans add-on ou sans evenement, l'etat reste vide.
   if (!window.FP_DATA.cro || !window.FP_DATA.cro._fromRealData) {
-    const _iAudAvg = STATE.audits.length ? Math.round(STATE.audits.reduce((s,a)=>s+(a.score||0),0)/STATE.audits.length) : 65;
-    const _iSpdAvg = STATE.audits.filter(a=>a.speed!=null).length
-      ? Math.round(STATE.audits.filter(a=>a.speed!=null).reduce((s,a)=>s+(a.speed||0),0)/STATE.audits.filter(a=>a.speed!=null).length) : 60;
-    const _iUpPct  = STATE.monitors.length
-      ? Math.round(STATE.monitors.filter(m=>m.status==='up').length/STATE.monitors.length*100) : 100;
-    const _ib = (v,lo,hi) => Math.min(hi, Math.max(lo, v));
-    const _iRecs = [];
-    STATE.monitors.filter(m=>m.status==='down').forEach(m =>
-      _iRecs.push({ priority:'critical', title:`Remettre en ligne : ${m.name}`, detail:`Ce monitor est DOWN — chaque minute de downtime coûte des conversions directes.`, effort:'Immédiat', gain:'Arrêt des pertes', week:1 }));
-    if (_iSpdAvg < 70)
-      _iRecs.push({ priority:'high', title:'Optimiser la vitesse de chargement', detail:`Score vitesse moyen ${_iSpdAvg}/100. Chaque seconde supplémentaire réduit le taux de conversion de 7%. Objectif : passer au-dessus de 80.`, effort:'1 semaine', gain:'+15-25% conv.', week:1 });
-    if (_iAudAvg < 70)
-      _iRecs.push({ priority:'high', title:'Corriger les problèmes SEO critiques', detail:`Score SEO moyen ${_iAudAvg}/100 — moins de trafic qualifié = moins de conversions potentielles.`, effort:'2 semaines', gain:'+10-20% trafic', week:1 });
-    STATE.audits.filter(a=>a.issues>5).slice(0,3).forEach(a => {
-      const _d = (()=>{try{return new URL(a.url).hostname;}catch(_){return a.url||'';}})();
-      _iRecs.push({ priority:'medium', title:`Corriger ${a.issues} problèmes sur ${_d}`, detail:'Problèmes techniques détectés au dernier audit — peuvent bloquer les robots et freiner les conversions.', effort:'1-2 jours', gain:'+5-10% conv.', week:2 });
-    });
-    _iRecs.push({ priority:'medium', title:'Simplifier les formulaires de contact', detail:'Réduire le nombre de champs à 3 maximum augmente les conversions de 25% en moyenne.', effort:'1 jour', gain:'+25% leads', week:2 });
-    _iRecs.push({ priority:'medium', title:'Ajouter preuves sociales (avis, témoignages)', detail:'Les sites avec avis visibles en above-the-fold convertissent 2× mieux.', effort:'2-3 jours', gain:'×2 confiance', week:3 });
-    _iRecs.push({ priority:'low', title:'Mettre en place le suivi des micro-conversions', detail:'Connectez GA4 ou Matomo pour tracker les clics CTA, scrolls et formulaires en temps réel.', effort:'1/2 jour', gain:'Pilotage data', week:4 });
-    window.FP_DATA.cro = {
-      _fromRealData: true,
-      scores: [{ overallScore:_ib(_iAudAvg-8,20,99), copyScore:_ib(_iAudAvg-18,20,99), frictionScore:_ib(_iSpdAvg-5,20,99), mobileScore:_ib(_iSpdAvg-16,20,99), ctaScore:_ib(_iAudAvg-12,20,99), formScore:_ib(_iUpPct-10,20,99), retentionScore:_ib(_iAudAvg-6,20,99) }],
-      recommendations: _iRecs,
-    };
+    window.FP_DATA.cro = { _fromRealData: true, scores: [], recommendations: [], experiments: [], error: null };
   }
   // Revenue Leak — empty until the API supplies observed behavioral events.
   if (!window.FP_DATA.revenueLeak || !window.FP_DATA.revenueLeak._fromRealData) {
@@ -7223,10 +7207,15 @@ function renderMonitors() {
     ? Math.round(_upMonsLat.reduce((s, m) => s + m.latency, 0) / _upMonsLat.length)
     : 0;
   // avgUptime uses m.uptime (real DB rolling-30d value), not seededRand-based computeRealUptime.
-  const avgUptime = (
-    monitors.reduce((s, m) => s + (m.uptime != null ? parseFloat(String(m.uptime)) : 100), 0) /
-    Math.max(1, monitors.length)
-  ).toFixed(1);
+  // Seuls les monitors déjà vérifiés (lastCheck) et dotés d'une disponibilité mesurée comptent :
+  // une valeur absente n'est pas « 100 % », et sans aucune mesure la moyenne est inconnue.
+  const _measuredUptimes = monitors
+    .filter(m => m.lastCheck != null && m.uptime != null && Number.isFinite(parseFloat(String(m.uptime))))
+    .map(m => parseFloat(String(m.uptime)));
+  const avgUptime = _measuredUptimes.length
+    ? (_measuredUptimes.reduce((s, v) => s + v, 0) / _measuredUptimes.length).toFixed(1)
+    : null;
+  const avgUptimeTxt = avgUptime == null ? '—' : avgUptime + '%';
 
   const _tlNow = new Date();
   const _tlFmt = (d) => d.toLocaleTimeString(getLocale(), {hour:'2-digit', minute:'2-digit'});
@@ -7239,10 +7228,11 @@ function renderMonitors() {
        : `${fpT('Check OK · Latence :')} ${m.latency == null ? '—' : m.latency + 'ms'}`,
   }));
   const _monAiMsg = (() => {
-    if (nDown > 0) return `🚨 <strong>${nDown} ${fpT('monitor(s) DOWN')}</strong> ${fpT('en ce moment — intervention immédiate requise. Latence moyenne :')} ${avgLatency}ms. ${fpT('Uptime global :')} ${avgUptime}%.`;
+    if (nDown > 0) return `🚨 <strong>${nDown} ${fpT('monitor(s) DOWN')}</strong> ${fpT('en ce moment — intervention immédiate requise. Latence moyenne :')} ${avgLatency}ms. ${fpT('Uptime global :')} ${avgUptimeTxt}.`;
     if (nWarn > 0) return `⚠️ <strong>${nWarn} ${fpT('alerte(s) actives')}</strong>. ${fpT('Latence moyenne :')} ${avgLatency}ms. ${fpT('Vérifiez les performances avant que les incidents n\u2019impactent vos utilisateurs.')}`;
     if (monitors.length === 0) return `${fpT('Aucun monitor configuré.')} <a class="fp-link-btn" onclick="openFloatPanel(fpT('Nouveau monitor'),renderNewMonitorPanel());setupNewMonitorPanel()">${fpT('Créer votre premier monitor →')}</a> ${fpT('pour surveiller la disponibilité 24/7 et être alerté instantanément.')}`;
-    return `✅ ${fpT('Tous les monitors opérationnels. Uptime global :')} <strong>${avgUptime}%</strong>${fpT(', latence moyenne :')} <strong>${avgLatency}ms</strong>. ${fpT('Infrastructure stable.')}`;
+    if (avgUptime == null) return fpT('Aucune vérification enregistrée pour le moment : disponibilité et latence apparaîtront après les premiers contrôles.');
+    return `✅ ${fpT('Tous les monitors opérationnels. Uptime global :')} <strong>${avgUptimeTxt}</strong>${fpT(', latence moyenne :')} <strong>${avgLatency}ms</strong>. ${fpT('Infrastructure stable.')}`;
   })();
   const deps = (STATE.monitors||[]).slice(0,6).map(m => ({
     name:    (m.name||m.url||'Monitor').replace(/^https?:\/\//,'').slice(0,24),
@@ -7275,10 +7265,14 @@ function renderMonitors() {
     </div>
 
     ${aiBlock(
-      nDown > 0
+      monitors.length === 0
+        ? fpT('Aucun monitor configuré : ajoutez un site pour démarrer la surveillance. Aucune mesure n’est affichée tant qu’aucun contrôle n’a eu lieu.')
+        : nDown > 0
         ? `🚨 <strong>${nDown} ${fpT('site(s) DOWN')}</strong> ${fpT('actuellement. Impact estimé :')} <strong>~${nDown * 8}–${nDown * 15}€/min</strong>.${nWarn > 0 ? ' ' + nWarn + ' ' + fpT('site(s) en dégradation.') : ''} ${fpT('Latence moy. :')} <strong>${avgLatency}ms</strong>.`
-        : `${fpT('Tous les sites opérationnels. Uptime moy. :')} <strong>${avgUptime}%</strong> ${fpT('· Latence moy. :')} <strong>${avgLatency}ms</strong>.${nWarn > 0 ? ' <strong>' + nWarn + ' ' + fpT('alerte(s)') + '</strong> ' + fpT('latence à surveiller.') : ' ' + fpT('Performance nominale.')}`,
-      nDown > 0
+        : `${fpT('Tous les sites opérationnels. Uptime moy. :')} <strong>${avgUptimeTxt}</strong> ${fpT('· Latence moy. :')} <strong>${avgLatency}ms</strong>.${nWarn > 0 ? ' <strong>' + nWarn + ' ' + fpT('alerte(s)') + '</strong> ' + fpT('latence à surveiller.') : ' ' + fpT('Performance nominale.')}`,
+      monitors.length === 0
+        ? []
+        : nDown > 0
         ? [fpT('Diagnostiquer les pannes'), fpT('Notifier les clients'), fpT('Créer un incident')]
         : [fpT('Rapport uptime complet'), fpT('Optimiser la latence'), fpT('Configurer SLA')]
     )}
@@ -7287,9 +7281,9 @@ function renderMonitors() {
       <div style="display:grid;grid-template-columns:repeat(5,minmax(90px,1fr));gap:12px;min-width:430px">
         ${[
           { l: fpT('En ligne'),       v: `${nUp}/${monitors.length}`, c: '#22c55e',                                        sub: fpT('{count} en alerte', {count:nWarn}) },
-          { l: fpT('DOWN'),           v: String(nDown),                  c: nDown > 0 ? '#ef4444' : '#22c55e',             sub: fpT(nDown > 0 ? 'Action requise' : 'Tout OK') },
-          { l: fpT('Latence moy.'),   v: `${avgLatency}ms`,           c: avgLatency > 400 ? '#ef4444' : avgLatency > 200 ? '#f59e0b' : '#22c55e', sub: fpT(monitors.length > 0 ? 'latence moyenne actuelle' : '—') },
-          { l: fpT('Uptime global'),  v: `${avgUptime}%`,             c: parseFloat(avgUptime) >= 99 ? '#22c55e' : '#f59e0b', sub: fpT('SLA 99.0% cible') },
+          { l: fpT('DOWN'),           v: String(nDown),                  c: nDown > 0 ? '#ef4444' : '#22c55e',             sub: monitors.length === 0 ? '—' : fpT(nDown > 0 ? 'Action requise' : 'Tout OK') },
+          { l: fpT('Latence moy.'),   v: monitors.length === 0 ? '—' : `${avgLatency}ms`, c: monitors.length === 0 ? '#94a3b8' : avgLatency > 400 ? '#ef4444' : avgLatency > 200 ? '#f59e0b' : '#22c55e', sub: fpT(monitors.length > 0 ? 'latence moyenne actuelle' : '—') },
+          { l: fpT('Uptime global'),  v: avgUptimeTxt,             c: avgUptime == null ? '#94a3b8' : parseFloat(avgUptime) >= 99 ? '#22c55e' : '#f59e0b', sub: fpT('SLA 99.0% cible') },
           { l: fpT('Incidents/mois'), v: String(monitors.filter(m => m.status === 'down').length + monitors.filter(m => m.status === 'warn').length || (monitors.length > 0 ? 0 : 0)), c: monitors.filter(m=>m.status==='down').length > 0 ? '#ef4444' : '#22c55e', sub: fpT(monitors.length > 0 ? 'ce mois' : '—') },
         ].map(s => `
           <div class="fp-card fp-card-sm">
@@ -7431,8 +7425,8 @@ function renderMonitors() {
         <div style="display:flex;flex-direction:column;gap:9px">
           ${[
             { icon: '📧', name: 'Email',   detail: `${monitors.filter(m => m.alertEmail).length} monitors`, color: '#22c55e',  active: true },
-            { icon: '💬', name: 'Slack',   detail: isPro ? '#flowpoint-alerts' : 'Pro requis →',              color: isPro ? '#22c55e' : '#64748b', active: isPro },
-            { icon: '🎮', name: 'Discord', detail: isPro ? fpT('Webhook configuré') : fpT('Pro requis →'), color: isPro ? '#8b5cf6' : '#64748b', active: isPro },
+            { icon: '💬', name: 'Slack',   detail: isPro ? fpT('À configurer dans Paramètres › Intégrations') : fpT('Pro requis →'), color: '#64748b', active: false },
+            { icon: '🎮', name: 'Discord', detail: isPro ? fpT('À configurer dans Paramètres › Intégrations') : fpT('Pro requis →'), color: '#64748b', active: false },
             { icon: '📱', name: 'SMS',     detail: '⏳ ' + fpT('Bientôt disponible'), color: '#94a3b8', active: false, disabled: true, bdv: true },
           ].map(ch => `
             <div style="display:flex;align-items:center;gap:8px;${ch.disabled ? 'opacity:0.65' : ''}">
@@ -8709,6 +8703,7 @@ function renderReports() {
       <!-- STRATEGIC RECOMMENDATIONS -->
       <div class="fp-card">
         <div class="fp-card-title" style="margin-bottom:14px">🎯 ${fpT('Recommandations stratégiques IA')}</div>
+        ${recs.length === 0 ? `<div style="font-size:12px;color:var(--fp-text-muted)">${fpT('Aucune recommandation : elles apparaissent à partir des audits et monitors mesurés.')}</div>` : ''}
         <div style="display:flex;flex-direction:column;gap:10px">
           ${recs.map(r => `
             <div style="display:flex;align-items:flex-start;gap:12px;padding:14px 16px;border-radius:10px;border-left:3px solid ${r.color};background:${r.color}07">
@@ -10891,48 +10886,59 @@ function renderBilling() {
       .map(a => ({ ...a, quantity: Math.max(0, Number(me.addons?.[a.key]) || 0) }))
       .filter(a => a.quantity > 0);
     const allAddons = [
+      // Catalogue commercial cible : 8 sections / 32 cartes principales (ordre = ordre d'affichage).
+      // Les 5 fonctionnalités exclusivement incluses (advancedSeoLab, backlinkIntelligence, whiteLabel,
+      // enterprisePermissions, advancedWebhooks) et les 4 anciennes clés remplacées n'ont plus de carte ;
+      // les 4 packs de quotas sont regroupés dans la carte « Additional Usage Packs » (usagePackDefs).
       // ── Monitoring ──
       { key:'monitorsPack10', cat:'Monitoring', name:'+10 Monitors', icon:'📡', color:'#f59e0b', active: !!(me.addons?.monitorsPack10),  tag:'Starter',         roi:'Pack de monitors supplémentaires',    desc:'Étendez votre surveillance uptime avec 10 monitors supplémentaires.', features:['10 monitors simultanés','Vérification toutes les minutes','Alertes email instantanées','Historique uptime','Cumulable avec les autres packs'] },
       { key:'monitorsPack50', cat:'Monitoring', name:'+50 Monitors', icon:'📡', color:'#f59e0b', active: !!(me.addons?.monitorsPack50),  tag:'Best value',      roi:'Pack de monitors supplémentaires',    desc:'Pack de monitors supplémentaires avec suivi de disponibilité et rapports.', features:['50 monitors simultanés','Alertes SMS — bientôt disponible','Suivi SLA','Rapport PDF de disponibilité','Escalade par équipe'] },
       { key:'globalMonitoring', cat:'Monitoring', name:'Global Monitoring', icon:'🌍', color:'#f59e0b', active:!!(me.addons?.globalMonitoring), tag:'Ultra',      roi:'Vue agrégée des monitors Better Stack', desc:'Synthèse des statuts des monitors configurés dans les régions Better Stack. Les résultats ne sont pas des mesures indépendantes par région.', features:['Régions configurées sur les monitors','Statuts et disponibilité agrégés','Détail des monitors concernés','Aucune mesure régionale indépendante'] },
       { key:'slaMonitoring', cat:'Monitoring', name:'SLA Monitoring Avancé', icon:'🛡️', color:'#f59e0b', active:!!(me.addons?.slaMonitoring), availability:'coming_soon', tag:'Bientôt disponible', roi:'Bientôt disponible', desc:'Disponibilité Better Stack par moniteur et période, cibles SLA par moniteur, conformité mesurée et export CSV; aucune alerte SLA automatique.', features:['Bientôt disponible'] },
       // ── SEO ──
-      { key:'advancedSeoLab', cat:'SEO',        name:'Advanced SEO Lab', icon:'🔬', color:'#2563EB', active:!!(me.addons?.advancedSeoLab), tag:'Pro inclus',      roi:'Analyse sémantique des pages',    desc:'Lab SEO IA : analyse sémantique, gap analysis et topical authority.', features:['Analyse sémantique IA par page','Analyse des écarts dans les résultats de recherche','Score topical authority','Suggestions de silos thématiques','Rapport de couverture sémantique'] },
-      { key:'keywordDomination', cat:'SEO',        name:'Keyword Domination Engine', icon:'🚀', color:'#2563EB', active:!!(me.addons?.keywordDomination), tag:'Ultra',           roi:'Suivi et analyse des mots-clés', desc:'Suivi des mots-clés, clustering, fonctionnalités SERP et cannibalisation.', features:['Suivi de mots-clés','Clustering sémantique','Détection de cannibalisation','Suivi des fonctionnalités SERP','Alertes de volatilité des résultats'] },
-      { key:'backlinkIntelligence', cat:'SEO',        name:'Backlink Intelligence', icon:'🔗', color:'#2563EB', active:!!(me.addons?.backlinkIntelligence), tag:'Pro inclus',      roi:'Analyse profil de liens',    desc:'Analysez les backlinks de vos concurrents. Opportunités, toxiques, et outreach IA.', features:['Analyse backlinks concurrents en temps réel','Détection liens toxiques automatique','Opportunités d\'outreach IA','Score DA/DR de chaque domaine référent','Alertes nouveaux liens concurrents'] },
-      { key:'aiContentStrategist', cat:'SEO',        name:'AI Content Strategist', icon:'✍️', color:'#7C3AED', active:!!(me.addons?.aiContentStrategist), tag:'IA',              roi:'Stratégie de contenu',                     desc:'Stratégie de contenu assistée par IA. Pas encore disponible à la vente.', features:['Pas encore disponible'] },
-      { key:'seoContentDecayRadar', cat:'SEO',        name:'SEO Content Decay Radar', icon:'📉', color:'#2563EB', active:!!(me.addons?.seoContentDecayRadar), tag:'GSC',             roi:'Détection des baisses de performance',    desc:'Repère les baisses de clics, de positions et les CTR faibles par rapport aux pages GSC comparables.', features:['Comparaison de périodes GSC','Détection des pertes de clics et de positions','Détection des CTR faibles par position moyenne','Priorisation selon les données observées','Aucune génération IA ni appel externe'] },
-        { key:'seoChangeImpact', cat:'SEO',             name:'SEO Change Impact', icon:'↕️', color:'#2563EB', active:!!(me.addons?.seoChangeImpact), availability:'coming_soon', tag:'Audits', roi:'Impact mesuré entre deux audits', desc:'Comparez les variations réellement mesurées entre audits SEO terminés.', features:['Évolution du score SEO','Évolution des problèmes critiques','Évolution du score de vitesse','Paramètres de période et de seuil enregistrés'] },
-        { key:'technicalSeoFixVerification', cat:'SEO', name:'Technical SEO Fix Verification', icon:'🛠️', color:'#2563EB', active:!!(me.addons?.technicalSeoFixVerification), availability:'coming_soon', tag:'Audits', roi:'Vérification mesurée après correction', desc:'Comparez le nombre total de problèmes entre deux audits terminés de la même URL.', features:['Comparaison de deux audits distincts','Nombre de problèmes avant et après','Historique des vérifications sauvegardé','Limite affichée : les audits ne détaillent pas les règles'] },
-        { key:'organicCampaignTracker', cat:'SEO', name:'Organic Campaign Tracker', icon:'🎯', color:'#2563EB', active:!!(me.addons?.organicCampaignTracker), availability:'coming_soon', tag:'GSC', roi:'Suivi des objectifs de campagnes organiques', desc:'Suivez les objectifs de clics et de position à partir des données GSC mesurées.', features:['Objectifs configurables par mot-clé','Clics et position moyenne sur 28 jours','Statuts fondés sur les données GSC','Aucune performance estimée'] },
+      { key:'keywordDomination', openFn:'fpOpenKeywordDomination', cat:'SEO', name:'Keyword Domination Engine', icon:'🚀', color:'#2563EB', active:!!(me.addons?.keywordDomination), tag:'Pro / Ultra',           roi:'Jusqu\'à 10 000 mots-clés suivis', desc:'Suivez jusqu\'à 10 000 mots-clés et priorisez ceux en distance de frappe ou en perte de position.', features:['Jusqu\'à 10 000 mots-clés suivis','Priorisation des mots-clés en positions 4 à 20','Détection des pertes de position','Score de priorité (aide au tri, pas une prévision)','Création de missions en un clic'] },
+      { key:'aiContentStrategist', cat:'SEO', name:'AI Content Strategist', icon:'✍️', color:'#2563EB', active:!!(me.addons?.aiContentStrategist), tag:'IA',              roi:'Plans de contenu assistés par IA',    desc:'Stratégie de contenu IA. Briefs automatiques, SERP gap, et calendrier éditorial.', features:['Briefs SEO générés automatiquement par IA','Calendrier éditorial IA sur 3 mois','SERP gap par article ciblé','Score de pertinence avant publication','Intégration WordPress / Webflow'] },
+      { key:'seoContentDecayRadar', gated:true, openFn:'fpOpenSeoContentDecayRadar', cat:'SEO', name:'SEO Content Decay Radar', icon:'📉', color:'#2563EB', active:!!(me.addons?.seoContentDecayRadar), tag:'GSC', roi:'Détection des baisses de performance', desc:'Repère les baisses de clics, de positions et les CTR faibles par rapport aux pages GSC comparables.', features:['Comparaison de périodes GSC','Détection des pertes de clics et de positions','Détection des CTR faibles par position moyenne','Priorisation selon les données observées','Recommandations IA à la demande par page (quota IA), jamais de chiffres inventés'] },
+      { key:'seoChangeImpact', gated:true, openFn:'fpOpenSEOChangeImpact', cat:'SEO', name:'SEO Change Impact', icon:'↕️', color:'#2563EB', active:!!(me.addons?.seoChangeImpact), tag:'Audits', roi:'Impact mesuré entre deux audits', desc:'Comparez les variations réellement mesurées entre audits SEO terminés.', features:['Évolution du score SEO','Évolution des problèmes critiques','Évolution du score de vitesse','Paramètres de période et de seuil enregistrés'] },
+      { key:'technicalSeoFixVerification', gated:true, openFn:'fpOpenTechnicalSEOFixVerification', cat:'SEO', name:'Technical SEO Fix Verification', icon:'🛠️', color:'#2563EB', active:!!(me.addons?.technicalSeoFixVerification), tag:'Audits', roi:'Vérification mesurée après correction', desc:'Comparez le nombre total de problèmes entre deux audits terminés de la même URL.', features:['Comparaison de deux audits distincts','Nombre de problèmes avant et après','Historique des vérifications sauvegardé','Limite affichée : les audits ne détaillent pas les règles'] },
+      { key:'organicCampaignTracker', gated:true, openFn:'fpOpenOrganicCampaignTracker', cat:'SEO', name:'Organic Campaign Tracker', icon:'🎯', color:'#2563EB', active:!!(me.addons?.organicCampaignTracker), tag:'GSC', roi:'Suivi des objectifs de campagnes organiques', desc:'Suivez les objectifs de clics et de position à partir des données GSC mesurées.', features:['Objectifs configurables par mot-clé','Clics et position moyenne sur 28 jours','Statuts fondés sur les données GSC','Aucune performance estimée'] },
       // ── Local SEO ──
-      { key:'gbpPerformanceLeads', cat:'Local SEO', name:'GBP Performance & Leads', icon:'📊', color:'#22c55e', active:!!(me.addons?.gbpPerformanceLeads), tag:'GBP', roi:'Performances et objectifs locaux mesurés', desc:'Suivez les performances réelles de vos fiches Google Business Profile, définissez des objectifs et repérez les baisses d’actions locales.', features:['Statistiques GBP réellement disponibles','Objectifs configurables','Alertes de baisse des actions locales'] },
-      { key:'aiGbpPosting', cat:'Local SEO',  name:'AI GBP Posting', icon:'🤖', color:'#22c55e', active:!!(me.addons?.aiGbpPosting), tag:'IA Auto',         roi:'Création assistée de publications GBP',    desc:'Posts GBP générés par IA à partir des informations de votre établissement.', features:['Posts GBP rédigés par IA','Calendrier de publication','Adaptation aux événements renseignés','Sélection de photos disponibles','Rapport d’engagement'] },
-      { key:'localPresenceOptimizer', cat:'Local SEO', name:'Local Presence Optimizer', icon:'📍', color:'#22c55e', active:!!(me.addons?.localPresenceOptimizer), tag:'GBP', roi:'Informations de fiches à compléter', desc:'Priorisez les informations manquantes ou incomplètes sur vos fiches Google Business Profile.', features:['État de complétude des fiches','Priorités fondées sur les données disponibles','Recommandations par établissement'] },
-      { key:'localLandingOpportunities', cat:'Local SEO', name:'Local Landing Opportunities', icon:'🗺️', color:'#22c55e', active:!!(me.addons?.localLandingOpportunities), tag:'Local SEO', roi:'Recherches locales propices à une page', desc:'Repérez les recherches locales réelles qui justifient une page de service ou de zone.', features:['Opportunités fondées sur les recherches disponibles','Pages de service ou de zone à examiner','Priorisation par opportunité locale'] },
+      { key:'localDominationMaps', cat:'Local SEO', name:'Local Domination Maps', icon:'🗺️', color:'#22c55e', active:!!(me.addons?.localDominationMaps), tag:'Heatmap',         roi:'Visibilité Maps 360°',    desc:'Heatmaps de visibilité locale. Analysez votre présence dans le Local Pack par zone.', features:['Heatmap de visibilité Maps par zone','Analyse du Local Pack position par position','Comparaison vs concurrents sur la carte','Alertes perte de position Maps','Rapport visibilité locale hebdomadaire'] },
+      { key:'gbpPerformanceLeads', gated:true, openFn:'fpOpenGbpPerformanceLeads', cat:'Local SEO', name:'GBP Performance & Leads', icon:'📊', color:'#22c55e', active:!!(me.addons?.gbpPerformanceLeads), tag:'GBP', roi:'Performances et objectifs locaux mesurés', desc:'Suivez les performances réelles de vos fiches Google Business Profile, définissez des objectifs et repérez les baisses d’actions locales.', features:['Statistiques GBP réellement disponibles','Objectifs configurables','Alertes de baisse des actions locales'] },
+      { key:'localLandingOpportunities', gated:true, openFn:'fpOpenLocalLandingOpportunities', cat:'Local SEO', name:'Local Landing Opportunities', icon:'🗺️', color:'#22c55e', active:!!(me.addons?.localLandingOpportunities), tag:'Local SEO', roi:'Recherches locales propices à une page', desc:'Repérez les recherches locales réelles qui justifient une page de service ou de zone.', features:['Opportunités fondées sur les recherches disponibles','Pages de service ou de zone à examiner','Priorisation par opportunité locale'] },
+      { key:'localPresenceOptimizer', gated:true, openFn:'fpOpenLocalPresenceOptimizer', cat:'Local SEO', name:'Local Presence Optimizer', icon:'📍', color:'#22c55e', active:!!(me.addons?.localPresenceOptimizer), tag:'GBP', roi:'Informations de fiches à compléter', desc:'Priorisez les informations manquantes ou incomplètes sur vos fiches Google Business Profile.', features:['État de complétude des fiches','Priorités fondées sur les données disponibles','Recommandations par établissement'] },
+      { key:'aiGbpPosting', openFn:'fpOpenAiGbpPosting', cat:'Local SEO', name:'AI GBP Posting', icon:'🤖', color:'#22c55e', active:!!(me.addons?.aiGbpPosting), tag:'IA Auto',         roi:'Brouillons de posts assistés par IA',    desc:'Brouillons de posts Google Business Profile assistés par IA, avec calendrier de programmation. La publication sur Google exige une fiche connectée et l’accès API Google Business Profile (non ouvert à la vente pour le moment).', features:['Brouillons de posts rédigés avec l’IA','Calendrier de programmation','Publication sur Google uniquement si l’API est accessible : sinon échec explicite, jamais marqué publié','Posts non programmés conservés en brouillon'] },
       // ── Conversion ──
-      { key:'aiCro', cat:'Conversion', name:'AI CRO Strategist', icon:'📈', color:'#f97316', active:!!(me.addons?.aiCro), availability:'coming_soon', tag:'Données requises', roi:'En attente de données comportementales', desc:'Les recommandations resteront indisponibles tant que les événements visiteurs réels ne sont pas connectés.', features:['Aucune recommandation générique','Aucun score CRO simulé','Données comportementales réelles requises'] },
-      { key:'conversionOpportunityEngine', cat:'Conversion', name:'Conversion Opportunity Engine', icon:'🎯', color:'#f97316', active:!!(me.addons?.conversionOpportunityEngine), tag:'GA4', roi:'Pages avec faible conversion observée', desc:'Priorisez les pages à optimiser à partir des sessions et conversions GA4 réellement mesurées.', features:['Sessions et conversions GA4 mesurées','Seuils de sessions configurables','Taux de conversion maximal configurable','Aucune estimation de revenus non mesurés'], },
-      { key:'behavioralAI', cat:'Conversion', name:'Behavioral AI', icon:'🧠', color:'#f97316', active:!!(me.addons?.behavioralAI), availability:'coming_soon', tag:'Configuration requise', roi:'Snippet de collecte requis', desc:'Les insights ne seront disponibles qu’après installation et validation du snippet sur votre site.', features:['Aucune donnée sans snippet actif','Aucun insight comportemental simulé','Collecte réelle requise'] },
-      { key:'revenueLeak', cat:'Conversion', name:'Revenue Leak AI', icon:'💸', color:'#f97316', active:!!(me.addons?.revenueLeak), availability:'coming_soon', tag:'Données requises', roi:'Aucune perte estimée sans preuve', desc:'Les pertes financières restent masquées tant que des événements de conversion réels ne les mesurent pas.', features:['Aucune perte financière inventée','Aucune estimation sans événements réels','Données comportementales requises'] },
+      { key:'aiCro', openFn:'fpOpenAiCro', cat:'Conversion', name:'AI CRO Strategist', icon:'📈', color:'#f97316', active:!!(me.addons?.aiCro), tag:'IA',              roi:'Recommandations fondées sur vos événements',    desc:'Recommandations CRO issues des événements réellement collectés (snippet Behavioral requis) et de l’analyse de la page, avec suivi de statut et expériences A/B.', features:['Signaux de friction mesurés sur vos visiteurs','Analyse de la page (titres, formulaires, appels à l’action)','Statut de chaque recommandation (à traiter, en cours, appliquée)','Expériences A/B avec lecture statistique','Aucun gain financier estimé sans conversion reliée'] },
+      { key:'conversionOpportunityEngine', gated:true, openFn:'fpOpenConversionOpportunityEngine', cat:'Conversion', name:'Conversion Opportunity Engine', icon:'📈', color:'#f97316', active:!!(me.addons?.conversionOpportunityEngine), tag:'GA4', roi:'Pages avec faible conversion observée', desc:'Priorisez les pages à optimiser à partir des sessions et conversions GA4 réellement mesurées.', features:['Sessions et conversions GA4 mesurées','Seuils de sessions configurables','Taux de conversion maximal configurable','Aucune estimation de revenus non mesurés'] },
+      { key:'behavioralAI', openFn:'fpOpenBehavioralAI', cat:'Conversion', name:'Behavioral AI', icon:'🧠', color:'#f97316', active:!!(me.addons?.behavioralAI), tag:'Ultra',           roi:'Analyse du comportement réel des visiteurs', desc:'Collecte par snippet (après consentement du visiteur) : pages vues, clics, rage clicks, scroll, formulaires. Parcours, friction et segments appareils sont calculés sur les événements reçus.', features:['Snippet de collecte à installer sur votre site','Collecte uniquement après consentement du visiteur','Parcours, abandons de formulaire et friction observés','Segments par appareil','Recommandations IA fondées sur les événements (si l’IA est configurée)'] },
+      { key:'revenueLeak', openFn:'fpOpenRevenueLeak', cat:'Conversion', name:'Revenue Leak AI', icon:'💸', color:'#f97316', active:!!(me.addons?.revenueLeak), tag:'ROI',             roi:'Repère les frictions de conversion observées',    desc:'Repère les pages où des abandons et frictions sont observés dans vos événements. Le revenu GA4 est affiché s’il est connecté ; aucune perte en euros n’est estimée sans donnée reliée.', features:['Opportunités classées par événements observés','Confiance indiquée pour chaque signal','Revenu GA4 affiché séparément quand disponible','Marquage « résolu » par opportunité','Aucune perte financière inventée'] },
       // ── Reporting ──
-      { key:'whiteLabel', cat:'Reporting',  name:'White-Label Exports', icon:'🎨', color:'#eab308', active:me.addons?.whiteLabel, tag:'Pro inclus', roi:'Exports personnalisés à votre marque', desc:'Rapports PDF personnalisés avec le logo et les couleurs de votre agence.', features:['Logo et couleurs de votre agence','Personnalisation des exports','URL de rapport personnalisée','Modèles PDF','Livraison de rapports aux clients'] },
-      { key:'agencyPacks', cat:'Reporting',  name:'Agency Reporting Packs', icon:'📦', color:'#eab308', active:!!(me.addons?.agencyPacks), availability:'coming_soon', tag:'Bientôt disponible', roi:'Bientôt disponible', desc:'Génère des packs persistés, des rapports multi-sites, des portails clients et des livraisons planifiées.', features:['Packs persistés', 'Rapports multi-sites', 'Portail client en lecture seule', 'Livraison planifiée'] },
-      { key:'aiExecutiveReport', cat:'Reporting',  name:'AI Executive Reporting', icon:'📊', color:'#eab308', active:!!(me.addons?.aiExecutiveReport), availability:'coming_soon', tag:'Bientôt disponible', roi:'Bientôt disponible', desc:'Génère à la demande une synthèse IA fondée sur les audits et monitors mesurés, puis la sauvegarde dans Rapports; sans email, Slack ni planning hebdomadaire.', features:['Bientôt disponible'] },
-      { key:'agencyPortfolioPriorities', cat:'Reporting', name:'Agency Portfolio Priorities', icon:'🗂️', color:'#eab308', active:!!(me.addons?.agencyPortfolioPriorities), availability:'coming_soon', tag:'Agence', roi:'Priorisation mesurée des sites clients', desc:'Classez les sites clients selon les audits SEO et les clics organiques GSC réellement mesurés.', features:['Scores et problèmes critiques issus des audits','Clics GSC mesurés sur 30 jours','Pondération de priorité configurable par domaine','Aucune donnée de trafic inventée'] },
-      // ── IA ──
-      { key:'aiForecasting', cat:'IA',         name:'AI Forecasting Engine', icon:'🔮', color:'#8b5cf6', active:!!(me.addons?.aiForecasting), availability:'coming_soon', tag:'Validation requise', roi:'Prévisions non encore certifiées', desc:'Les prévisions restent indisponibles tant que les historiques mesurés et le modèle ne sont pas validés.', features:['Aucune courbe historique inventée','Aucune projection sans données suffisantes','Validation du modèle requise'] },
-      { key:'marketIntelligence', cat:'IA',         name:'AI Market Intelligence', icon:'🌐', color:'#8b5cf6', active:!!(me.addons?.marketIntelligence), availability:'coming_soon', tag:'Données réelles requises', roi:'Sources concurrentielles à valider', desc:'Les résultats restent indisponibles tant que les données concurrentielles réelles ne sont pas connectées.', features:['Aucun concurrent fictif','Aucune tendance fabriquée','Données DFS réelles requises'] },
-      // ── Team ──
-      { key:'extraSeats', cat:'Équipe',     name:'+5 Sièges', icon:'👥', color:'#06b6d4', active:me.addons?.extraSeats > 0, tag:'Collaboration', roi:'5 utilisateurs suppl.', desc:'Ajoutez 5 membres d\'équipe avec rôles et permissions granulaires.', features:['5 sièges supplémentaires immédiats','Rôles Admin / Editor / Viewer','Invitations par email en 1 clic','Permissions granulaires par workspace','Historique d\'activité par membre'] },
-      // ── Storage ──
-      { key:'retention90d', cat:'Storage',    name:'Rétention 90 jours',  icon:'🗄️', color:'#ef4444', active:!!(me.addons?.retention90d), tag:'Pro inclus',      roi:'3 mois d\'historique',    desc:'Conservez 90 jours d\'historique pour tous vos audits, monitors, et rapports.', features:['90 jours d\'historique audits','Historique monitors et alertes','Export CSV de toutes les données','Comparaisons temporelles dans le dashboard','Aucune perte de données garantie'] },
-      { key:'retention365d', cat:'Storage',    name:'Rétention 365 jours', icon:'🗄️', color:'#ef4444', active:!!(me.addons?.retention365d), tag:'Ultra inclus',    roi:'1 an d\'historique complet',    desc:'365 jours d\'historique. Analyses long-terme et tendances annuelles.', features:['1 an d\'historique complet','Analyses de tendances annuelles','Rapport d\'évolution YoY automatique','Export illimité CSV / JSON','Archivage automatique certifié'] },
-      // ── API ──
-      { key:'crmIntegration', cat:'API',        name:'CRM Intégrations', icon:'🏢', color:'#14b8a6', active:!!(me.addons?.crmIntegration), tag:'Ultra',      roi:'HubSpot, Salesforce, Pipedrive',    desc:'Synchronisez vos données SEO avec votre CRM. Leads, opportunités, et reporting.', features:['Sync HubSpot, Salesforce, Pipedrive','Création de deals depuis les opportunités SEO','Enrichissement contacts avec data SEO','Mapping de champs personnalisable','Synchronisation bi-directionnelle en temps réel'] },
-      // ── Enterprise ──
-      { key:'customDomain', cat:'Ultra', name:'Custom Domain',  icon:'🌐', color:'#6366f1', active:me.addons?.customDomain, tag:'Ultra inclus', roi:'portal.votreagence.fr', desc:'Bêta sur Stripe TEST, réservée aux organisations Ultra autorisées.', features:['Sous-domaine personnalisé (portal.votreagence.fr)','Preuve de propriété DNS TXT avant provisionnement','Provisionnement Render, HTTPS et routage isolé en certification Beta'] },
-      { key:'ssoEnterprise', cat:'Ultra', name:'SSO Enterprise', icon:'🔑', color:'#6366f1', active:!!(me.addons?.ssoEnterprise), availability:'coming_soon', tag:'Bientôt disponible', roi:'Bientôt disponible', desc:'Aucun fournisseur SSO opérationnel; les flux de connexion SAML et OIDC ne sont pas encore disponibles.', features:['Bientôt disponible'] },
+      { key:'agencyPacks', cat:'Reporting', name:'Agency Reporting Packs', icon:'📦', color:'#eab308', active:!!(me.addons?.agencyPacks), tag:'Agence',          roi:'12 templates pro inclus',    desc:'Bibliothèque de 12 templates agence premium. Rapports Executive, KPI, et Local SEO.', features:['12 templates premium (Executive, Local, SEO…)','Personnalisation par client','Envoi automatique PDF mensuel','Rapports multi-sites consolidés','Tableau de bord client dédié'] },
+      { key:'aiExecutiveReport', openFn:'fpOpenAiExecutiveReport', cat:'Reporting', name:'AI Executive Reporting', icon:'📊', color:'#eab308', active:!!(me.addons?.aiExecutiveReport), tag:'IA Auto',         roi:'Synthèse exécutive à la demande',    desc:'Génère à la demande une synthèse IA fondée sur les audits, monitors et données GA4/Search Console réellement connectés, puis la sauvegarde dans Rapports (consultation et PDF). Sans email, Slack ni planning automatique.', features:['Synthèse IA à partir des seules données mesurées','Sujet libre (angle du rapport), 120 caractères maximum','Sauvegarde persistante dans Rapports + PDF','Mesures non disponibles affichées comme telles','Quota de rapports et de crédits IA appliqué'] },
+      { key:'agencyPortfolioPriorities', gated:true, openFn:'fpOpenAgencyPortfolioPriorities', cat:'Reporting', name:'Agency Portfolio Priorities', icon:'🗂️', color:'#eab308', active:!!(me.addons?.agencyPortfolioPriorities), tag:'Agence', roi:'Priorisation mesurée des sites clients', desc:'Classez les sites clients selon les audits SEO et les clics organiques GSC réellement mesurés.', features:['Scores et problèmes critiques issus des audits','Clics GSC mesurés sur 30 jours','Pondération de priorité configurable par domaine','Aucune donnée de trafic inventée'] },
+      // ── AI Intelligence ──
+      { key:'aiForecasting', openFn:'fpOpenAiForecasting', cat:'AI Intelligence', name:'AI Forecasting Engine', icon:'🔮', color:'#8b5cf6', active:!!(me.addons?.aiForecasting), tag:'Prédictif',       roi:'Projection de trafic à partir de Search Console', desc:'Projection statistique du trafic (clics Search Console) sur 90 jours en trois scénarios. Conversions et revenu projetés uniquement avec au moins 14 jours GA4 mesurés.', features:['Trafic projeté à 30 et 90 jours','Scénarios prudent, réaliste et ambitieux','Conversion et revenu uniquement si GA4 est mesuré','Indice de confiance affiché','Nécessite Search Console connecté (14 jours minimum)'] },
+      { key:'marketIntelligence', openFn:'fpOpenMarketIntelligence', cat:'AI Intelligence', name:'AI Market Intelligence', icon:'🌐', color:'#8b5cf6', active:!!(me.addons?.marketIntelligence), tag:'Intelligence',    roi:'Tendances mesurées sur vos données GSC',    desc:'Tendances de recherche mesurées sur vos données Google Search Console, mouvements de concurrents observés et rapports enregistrés.', features:['Tendances calculées depuis Google Search Console','Mouvements des concurrents suivis','Opportunités calculées sur vos données','Rapports enregistrés à la demande','Aucune donnée sans source mesurée'] },
+      // ── Capacity & Storage ──
+      { key:'extraSeats', cat:'Capacity & Storage', name:'+5 Sièges', icon:'👥', color:'#06b6d4', active:me.addons?.extraSeats > 0, tag:'Collaboration', roi:'5 utilisateurs suppl.', desc:'Ajoutez 5 membres d\'équipe avec rôles et permissions granulaires.', features:['5 sièges supplémentaires immédiats','Rôles Admin / Editor / Viewer','Invitations par email en 1 clic','Permissions granulaires par workspace','Historique d\'activité par membre'] },
+      { key:'retention90d', cat:'Capacity & Storage', name:'Rétention 90 jours',  icon:'🗄️', color:'#ef4444', active:!!(me.addons?.retention90d), tag:'Pro inclus',      roi:'3 mois d\'historique',    desc:'Conservez 90 jours d\'historique pour tous vos audits, monitors, et rapports.', features:['90 jours d\'historique audits','Historique monitors et alertes','Export CSV de toutes les données','Comparaisons temporelles dans le dashboard','Aucune perte de données garantie'] },
+      { key:'retention365d', cat:'Capacity & Storage', name:'Rétention 365 jours', icon:'🗄️', color:'#ef4444', active:!!(me.addons?.retention365d), tag:'Ultra inclus',    roi:'1 an d\'historique complet',    desc:'365 jours d\'historique. Analyses long-terme et tendances annuelles.', features:['1 an d\'historique complet','Analyses de tendances annuelles','Rapport d\'évolution YoY automatique','Export illimité CSV / JSON','Archivage automatique certifié'] },
+      { key:'additionalUsagePacks', usagePacks:true, cat:'Capacity & Storage', name:'Additional Usage Packs', icon:'📦', color:'#ef4444', active:false, tag:'Capacité', roi:'4 packs de quotas à la carte', desc:'Étendez vos quotas mensuels d\'audits, de rapports PDF et d\'exports avec des packs cumulables, choisis dans une liste unique.', features:['Packs d\'audits +200 et +1 000','Pack PDF +200','Pack exports +1 000','Cumulables (jusqu\'à 20 packs)','Annulables à tout moment'] },
+      // ── Integrations & Enterprise ──
+      { key:'zapierIntegration', cat:'Integrations & Enterprise', name:'Zapier / Make', icon:'⚙️', color:'#14b8a6', active:!!(me.addons?.zapierIntegration), tag:'No-code',         roi:'1000+ intégrations',    desc:'Connectez FlowPoint à 1000+ applications. CRM, Slack, Notion, HubSpot, et plus.', features:['1000+ apps disponibles (Zapier + Make)','Triggers sur audits, alertes, rapports','Actions : créer tâche, envoyer email, notifier','Templates de zaps prêts à l\'emploi','Support no-code dédié'] },
+      { key:'crmIntegration', cat:'Integrations & Enterprise', name:'Intégration CRM', icon:'🏢', color:'#14b8a6', active:!!(me.addons?.crmIntegration), availability:'coming_soon', tag:'Bientôt disponible', roi:'Bientôt disponible', desc:'Connexion HubSpot en lecture seule (contacts). Les autres CRM ne sont pas encore disponibles.', features:['Connexion HubSpot par OAuth (lecture seule)','Synchronisation manuelle des contacts','Mise à jour via webhooks HubSpot signés','Salesforce, Pipedrive, Zoho, Monday, Airtable, Notion, Close : bientôt'] },
+      { key:'customDomain', cat:'Integrations & Enterprise', name:'Custom Domain',  icon:'🌐', color:'#6366f1', active:me.addons?.customDomain, tag:'Ultra inclus', roi:'portal.votreagence.fr', desc:'Portail client sur votre propre domaine. SSL via votre hébergeur/proxy (Cloudflare, Caddy, Nginx).', features:['Sous-domaine personnalisé (portal.votreagence.fr)','Vérification DNS TXT incluse','Page de connexion aux couleurs de votre agence','URL partageable pour vos clients','SSL via Cloudflare, Caddy ou Let\'s Encrypt (configuration manuelle)'] },
+      { key:'ssoEnterprise', cat:'Integrations & Enterprise', name:'SSO Enterprise', icon:'🔑', color:'#6366f1', active:!!(me.addons?.ssoEnterprise), tag:'Enterprise',     roi:'SAML 2.0 / OIDC', desc:'Single Sign-On enterprise. Compatible SAML 2.0, OIDC, Azure AD, et Okta.', features:['SSO SAML 2.0 et OIDC natif','Compatible Azure AD, Okta, Google Workspace','Provisioning/déprovisioning automatique (SCIM)','Logs de connexion centralisés','Support dédié configuration SSO'] },
+    ];
+
+    // ── Additional Usage Packs : les 4 packs de quotas existants (mêmes clés, prix et droits), listés dans
+    //    l'interface ouverte par la carte « Additional Usage Packs » — jamais des cartes individuelles. ──
+    const usagePackDefs = [
+      { key:'auditsPack200', cat:'Capacity & Storage', name:'Pack audits +200', icon:'🔍', color:'#2563EB', active:!!(me.addons?.auditsPack200), tag:'Capacité', roi:'+200 audits mensuels', desc:'Ajoutez 200 audits par mois. Cumulable : chaque pack ajoute sa capacité.', features:['+200 audits mensuels par pack','Cumulable (jusqu\'à 20 packs)','Activation immédiate','Annulable à tout moment'] },
+      { key:'auditsPack1000', cat:'Capacity & Storage', name:'Pack audits +1 000', icon:'🔍', color:'#2563EB', active:!!(me.addons?.auditsPack1000), tag:'Capacité', roi:'+1 000 audits mensuels', desc:'Ajoutez 1 000 audits par mois pour les gros portefeuilles. Cumulable.', features:['+1 000 audits mensuels par pack','Cumulable (jusqu\'à 20 packs)','Activation immédiate','Annulable à tout moment'] },
+      { key:'pdfPack200', cat:'Capacity & Storage', name:'Pack PDF +200', icon:'📄', color:'#eab308', active:!!(me.addons?.pdfPack200), tag:'Capacité', roi:'+200 exports PDF', desc:'Ajoutez 200 exports PDF par mois. Cumulable.', features:['+200 exports PDF par pack','Cumulable (jusqu\'à 20 packs)','Activation immédiate','Annulable à tout moment'] },
+      { key:'exportsPack1000', cat:'Capacity & Storage', name:'Pack exports +1 000', icon:'📤', color:'#eab308', active:!!(me.addons?.exportsPack1000), tag:'Capacité', roi:'+1 000 exports', desc:'Ajoutez 1 000 exports par mois. Cumulable.', features:['+1 000 exports par pack','Cumulable (jusqu\'à 20 packs)','Activation immédiate','Annulable à tout moment'] },
     ];
 
     // ── Money and bundling are injected from the server catalogue; this file
@@ -10947,29 +10953,56 @@ function renderBilling() {
     //    all come from STATE.billingCatalog (fed by GET /api/plans/catalog which
     //    reads lib/plans.ts ADDON_DEFINITIONS + COMING_SOON_ADDONS + BETA_ADDONS).
     //    No hardcoded availability sets anywhere in the frontend. ──
-    allAddons.forEach(a => {
+    allAddons.concat(usagePackDefs).forEach(a => {
+      if (a.usagePacks) return; // carte regroupée : état dérivé de ses quatre packs (ci-dessous)
       const d = _fpCat ? _fpCat.addonsByKey[a.key] : null;
       a.catalogMissing = !d;
       if (d) {
         a.name = d.name;
         a.desc = d.description;
-        a.cat = d.category;
+        a.cat = d.section || a.cat;
       }
       a.priceMinor     = d ? d.priceMinor : null;
       a.oneTime        = d ? !!d.oneTime : false;
+      a.price          = !d ? '—' : (d.purchaseStatus === 'not_sold_separately' ? fpT('Non vendu séparément') : d.purchaseStatus === 'price_unavailable' ? fpT('Prix indisponible dans ce mode') : _fpEurMinor(d.priceMinor) + (d.oneTime ? '' : fpT('/mois')));
       a.includedFrom   = (_fpCat && _fpCat.includedFromByKey[a.key]) || null;
       a.allowedPlans   = d && Array.isArray(d.allowedPlans) ? d.allowedPlans : null;
       a.purchaseStatus = d && d.purchaseStatus || '';
       // availability from server catalog — 'coming_soon' | 'beta' | 'available' | 'live'
-      // Missing catalog state is fail-closed; do not guess that an add-on can be bought.
-      a.availability   = (d && (d.status || d.availability)) || '';
-      a.price = !d
-        ? '—'
-        : a.purchaseStatus === 'not_sold_separately'
-          ? fpT('Non vendu séparément')
-          : a.purchaseStatus === 'price_unavailable'
-            ? fpT('Prix indisponible dans ce mode')
-            : _fpEurMinor(d.priceMinor) + (d.oneTime ? '' : fpT('/mois'));
+      // Fallback 'live' applies only when catalog hasn't loaded yet (d===null).
+      a.availability   = (d && (d.status || d.availability)) || 'live';
+      // Add-on inclus uniquement (catalogue serveur : includedOnly) : jamais de prix ni d'achat.
+      a.includedOnly   = !!(d && d.includedOnly === true);
+      if (a.includedOnly) {
+        a.priceMinor = null;
+        a.price      = 'Inclus à partir de ' + (a.includedFrom ? a.includedFrom.charAt(0).toUpperCase() + a.includedFrom.slice(1) : 'Pro');
+      }
+    });
+    // ── Add-ons « garde prix » (lot 1) : visibles seulement si le catalogue serveur
+    //    les publie (variable de prix Stripe configurée côté serveur). Sinon : retirés. ──
+    for (let _gi = allAddons.length - 1; _gi >= 0; _gi--) {
+      if (allAddons[_gi].gated && allAddons[_gi].catalogMissing) allAddons.splice(_gi, 1);
+    }
+    // ── Fail-closed : aucune classification locale (coming soon / bêta) dans le front.
+    //    La disponibilité vient UNIQUEMENT du catalogue serveur (lib/plans.ts). Si le
+    //    catalogue n'a pas pu être chargé, aucun add-on n'est activable (jamais « Activer »
+    //    deviné) : il s'affiche « Bientôt disponible » jusqu'au rechargement. ──
+    allAddons.concat(usagePackDefs).forEach(a => {
+      if (a.catalogMissing) a.availability = 'coming_soon';
+    });
+    // ── Carte « Additional Usage Packs » : état et prix d'appel dérivés des quatre packs du catalogue
+    //    serveur (aucun prix local, aucun nouveau produit) ; « Dès X€ » = le plus bas des quatre prix. ──
+    allAddons.filter(a => a.usagePacks).forEach(a => {
+      const _live = usagePackDefs.filter(p => !p.catalogMissing);
+      a.catalogMissing = _live.length === 0;
+      a.availability   = a.catalogMissing ? 'coming_soon' : 'available';
+      const _min = _live.reduce((m, p) => (m === null ? p.priceMinor : Math.min(m, p.priceMinor)), null);
+      a.priceMinor     = _min;
+      a.price          = _min === null ? '—' : fpT('Dès') + ' ' + _fpEurMinor(_min) + fpT('/mois');
+      a.allowedPlans   = Array.from(new Set(_live.reduce((acc, p) => acc.concat(p.allowedPlans || []), [])));
+      a.includedFrom   = null;
+      a.includedOnly   = false;
+      a.active         = usagePackDefs.some(p => p.active);
     });
 
     const currentPlan = ((STATE.billing && STATE.billing.plan) || me.plan || '').toLowerCase();
@@ -10978,8 +11011,15 @@ function renderBilling() {
       if (a.includedFrom === 'standard') return true;
       if (a.includedFrom === 'pro'   && planLevel >= 1) return true;
       if (a.includedFrom === 'ultra' && planLevel >= 2) return true;
+      // Inclusion annoncee par le serveur pour CETTE organisation (GET /api/addons -> definitions[key].includedInPlan),
+      // dont les droits acquis (Ultra cree avant le 25/11/2026 : keywordDomination, sans ligne org_addons) : « Inclus ✓ », jamais « Désactiver ».
+      const _srvDef = window.FP_DATA && window.FP_DATA.addons && window.FP_DATA.addons.definitions && window.FP_DATA.addons.definitions[a.key];
+      if (_srvDef && _srvDef.includedInPlan === true) return true;
       return false;
     };
+    // Plan non autorisé à l'achat (catalogue serveur : allowedPlans) : jamais de bouton « Activer ».
+    // Add-on inclus uniquement (catalogue : includedOnly) : jamais achetable, même si le forfait n'est pas encore connu.
+    const isPlanBlocked = a => a.includedOnly === true || (!!currentPlan && Array.isArray(a.allowedPlans) && !a.allowedPlans.includes(currentPlan));
 
     /* addon-catalog-policy:start */
     function _fpAddonPurchaseState(addon, plan, included) {
@@ -11012,7 +11052,7 @@ function renderBilling() {
 
     // Name -> canonical catalogue key, derived from the array above so the
     // mapping can never drift from it.
-    const _ADDON_STRIPE_KEYS = Object.fromEntries(allAddons.map(a => [a.name, a.key]));
+    const _ADDON_STRIPE_KEYS = Object.fromEntries(allAddons.concat(usagePackDefs).map(a => [a.name, a.key]));
     window._fpAddonStripeKeys = _ADDON_STRIPE_KEYS;
 
     // ── Billing lifecycle: upgrade / downgrade / cancel / reactivate ──────────
@@ -11180,6 +11220,11 @@ function renderBilling() {
         showToast(purchaseState === 'included' ? 'info' : 'error', message);
         return;
       }
+      // Jamais de panier pour un add-on bientôt disponible, inclus uniquement ou non autorisé avec le forfait.
+      if (_a.availability === 'coming_soon' || _a.includedOnly || isPlanBlocked(_a)) {
+        showToast('info', fpT('Add-on non disponible à l’achat'));
+        return;
+      }
       // Read the selected pack count BEFORE closing the panel (input lives inside it).
       const _qty = _FP_QTY_ADDON_KEYS[key] ? window._fpAddonQtyRead(key) : 1;
       // Add-on payant : TOUJOURS via la page Tarifs avec le panier pré-rempli
@@ -11216,9 +11261,57 @@ function renderBilling() {
         : deactivate();
     };
     window._fpAllAddons = allAddons;
+    // ── Additional Usage Packs : un seul bouton ouvre la liste des quatre packs de quotas existants.
+    //    Même parcours que toute carte add-on : panier pré-rempli -> pricing.html -> checkout.html -> devis
+    //    serveur (billing-quote). Aucun nouveau prix, produit Stripe ni droit (QTY_ADDON_GRANTS inchangés). ──
+    window.fpOpenUsagePacks = function() {
+      const _rows = usagePackDefs.map(p => {
+        const _n = typeof (me.addons && me.addons[p.key]) === 'number' ? me.addons[p.key] : (p.active ? 1 : 0);
+        const _blocked = p.catalogMissing || p.availability === 'coming_soon' || p.includedOnly || isPlanBlocked(p);
+        const _qty = `<div style="display:flex;align-items:center;gap:4px" title="${fpT('Nombre de packs')}"><button onclick="window._fpAddonQtyStep('${p.key}',-1)" style="width:26px;height:26px;border:1px solid var(--fp-border);background:transparent;border-radius:6px;cursor:pointer;font-size:14px;font-weight:700;color:var(--fp-text)">−</button><input id="fp-addon-qty-${p.key}" type="number" value="1" min="1" max="20" readonly style="width:38px;text-align:center;border:1px solid var(--fp-border);border-radius:6px;padding:3px 4px;font-size:13px;background:transparent;color:var(--fp-text)"><button onclick="window._fpAddonQtyStep('${p.key}',1)" style="width:26px;height:26px;border:1px solid var(--fp-border);background:transparent;border-radius:6px;cursor:pointer;font-size:14px;font-weight:700;color:var(--fp-text)">+</button></div>`;
+        const _buy = _blocked
+          ? `<button class="fp-btn fp-btn-ghost fp-btn-sm" disabled style="opacity:0.6;cursor:not-allowed">${fpT('Non disponible avec votre forfait')}</button>`
+          : `${_qty}<button class="fp-btn fp-btn-primary fp-btn-sm" data-usage-pack-buy="${p.key}" onclick="window.fpActivateUsagePack('${p.key}')">${fpT('Ajouter au panier →')}</button>`;
+        const _off = (p.active && !_blocked)
+          ? `<button class="fp-btn fp-btn-ghost fp-btn-sm" style="font-size:10px;border-color:rgba(239,68,68,0.3);color:#ef4444" data-addon-name="${escHtml(p.name)}" onclick="closeFloatPanel&&closeFloatPanel();window.fpDeactivateAddonByName(this.dataset.addonName)">${fpT('Désactiver')}</button>`
+          : '';
+        return `<div class="fp-usage-pack-row" data-usage-pack="${p.key}" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 0;border-bottom:1px solid var(--fp-border)">
+          <div style="flex:1;min-width:160px">
+            <div style="font-size:13px;font-weight:700;color:var(--fp-text)">${p.icon} ${escHtml(p.name)}${_n > 0 ? ` <span style="font-size:10px;font-weight:700;padding:2px 8px;border-radius:20px;background:rgba(34,197,94,0.12);color:#22c55e">${fpT('Actif')}${_n > 1 ? ' ×' + _n : ''}</span>` : ''}</div>
+            <div style="font-size:11px;color:var(--fp-text-muted);margin-top:2px">${escHtml(fpT(p.roi))}</div>
+          </div>
+          <div data-usage-pack-price style="font-size:14px;font-weight:800;color:var(--fp-text)">${escHtml(p.price)}</div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">${_buy}${_off}</div>
+        </div>`;
+      }).join('');
+      openFloatPanel('📦 ' + fpT('Additional Usage Packs'),
+        `<div style="padding:20px;display:flex;flex-direction:column;gap:12px" data-usage-packs-panel>
+          <p style="font-size:13px;color:var(--fp-text-soft);line-height:1.6;margin:0">${fpT('Choisissez un pack de quotas, la quantité, puis ajoutez-le au panier : le paiement passe par le tunnel standard.')}</p>
+          <div>${_rows}</div>
+        </div>`);
+    };
+    window.fpActivateUsagePack = function(key) {
+      const _p = usagePackDefs.find(x => x.key === key);
+      if (!_p) { fpGoToPricing(); return; }
+      // Même garde que fpActivateAddon : jamais de panier pour un pack indisponible ou non autorisé.
+      if (_p.catalogMissing || _p.availability === 'coming_soon' || _p.includedOnly || isPlanBlocked(_p)) {
+        showToast('info', fpT('Add-on non disponible à l’achat'));
+        return;
+      }
+      const _qty = window._fpAddonQtyRead(key);
+      closeFloatPanel && closeFloatPanel();
+      showToast('info', fpT('Ouverture du panier…'));
+      try {
+        const cart = { plan: null, addons: {}, fromDashboard: true };
+        cart.addons[key] = _qty;
+        localStorage.setItem('fp_cart', JSON.stringify(cart));
+        window.location.href = '/pricing.html?from=dashboard&addon=' + encodeURIComponent(key);
+      } catch(e) { showToast('error', 'Erreur : ' + ((e && e.message) || 'activation impossible')); }
+    };
     window.fpShowAddonDetail = function(idx) {
       const a = window._fpAllAddons[idx];
       if (!a) return;
+      if (a.usagePacks) { window.fpOpenUsagePacks(); return; }
       const inc = isIncluded(a);
       const accessState = _fpAddonPurchaseState(a, currentPlan, inc);
       // currentPlan is already lowercase (set at line ~7766); comparisons must be lowercase too
@@ -11248,7 +11341,6 @@ function renderBilling() {
               ${inclBadge ? `<span style="font-size:11px;font-weight:700;padding:3px 10px;border-radius:20px;background:rgba(34,197,94,0.12);color:#22c55e">✓ ${fpT('Inclus')} — ${inclBadge}</span>` : ''}
               ${a.availability === 'coming_soon' ? `<span style="font-size:11px;font-weight:700;padding:3px 10px;border-radius:20px;background:rgba(245,158,11,0.12);color:#f59e0b">⏳ ${fpT('Bientôt disponible')}</span>` : a.availability === 'beta' ? `<span style="font-size:11px;font-weight:700;padding:3px 10px;border-radius:20px;background:rgba(245,158,11,0.12);color:#f59e0b">🧪 ${fpT('Bêta')}</span>` : ''}
             </div>
-            <button onclick="closeFloatPanel&&closeFloatPanel()" style="width:28px;height:28px;border-radius:50%;border:1px solid rgba(255,255,255,0.12);background:rgba(255,255,255,0.06);color:var(--fp-text-muted);font-size:16px;line-height:1;cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0" title="${fpT('Fermer')}">×</button>
           </div>
           <p style="font-size:13px;color:var(--fp-text-soft);line-height:1.6;margin:0">${escHtml(fpT(a.desc))}</p>
           <div style="background:${accentColor}0d;border:1px solid ${accentColor}33;border-radius:10px;padding:12px 14px">
@@ -11265,8 +11357,8 @@ function renderBilling() {
               <div style="font-size:18px;font-weight:900;color:${accessState === 'included' ? '#22c55e' : 'var(--fp-text)'}">${accessState === 'purchasable' ? escHtml(a.price) : escHtml(_fpAddonAccessLabel(accessState))}</div>
             </div>
             ${accessState === 'included'
-              ? `<button class="fp-btn fp-btn-ghost fp-btn-sm" disabled style="opacity:0.5;cursor:not-allowed">${fpT('Inclus')}</button>`
-              : a.active && !isInc
+              ? (a.openFn ? `<button class="fp-btn fp-btn-primary fp-btn-sm" onclick="closeFloatPanel&&closeFloatPanel();window.${a.openFn}()">${fpT('Ouvrir')}</button> ` : '') + `<button class="fp-btn fp-btn-ghost fp-btn-sm" disabled style="opacity:0.5;cursor:not-allowed">${fpT('Inclus')}</button>`
+              : a.active && !isInc && a.availability !== 'coming_soon'
                 ? a.key === 'conversionOpportunityEngine'
                   ? `<button class="fp-btn fp-btn-primary fp-btn-sm" onclick="window.fpOpenConversionOpportunityEngine()">${fpT('Ouvrir')}</button>`
                   : a.key === 'seoChangeImpact'
@@ -11301,42 +11393,61 @@ function renderBilling() {
       );
     };
 
-    const cats = ['Tous', 'Monitoring', 'SEO', 'Local SEO', 'Conversion', 'Reporting', 'IA', 'Équipe', 'Storage', 'API', 'Ultra'];
+    const cats = ['Tous', 'Monitoring', 'SEO', 'Local SEO', 'Conversion', 'Reporting', 'AI Intelligence', 'Capacity & Storage', 'Integrations & Enterprise'];
     // Count includes: hardcoded isIncluded() + backend includedInPlan:true items from billing API
     const _fpLegacyAddonKeys = new Set(_FP_LEGACY_RETIRED_ADDONS.map(a => a.key));
     const _backendIncluded = Array.isArray(STATE.billing?.addons)
       ? STATE.billing.addons.filter(a => a.includedInPlan && !_fpLegacyAddonKeys.has(a.key)).length : 0;
     const _frontendIncluded = allAddons.filter(a => isIncluded(a)).length;
-    const includedCount = Math.max(_frontendIncluded, _backendIncluded);
+    // Les fonctionnalités exclusivement incluses n'ont plus de carte : le catalogue serveur (includedByPlan) les compte toujours.
+    const _catalogIncluded = (_fpCat && _fpCat.raw && _fpCat.raw.includedByPlan && Array.isArray(_fpCat.raw.includedByPlan[currentPlan])) ? _fpCat.raw.includedByPlan[currentPlan].length : 0;
+    const includedCount = Math.max(_frontendIncluded, _backendIncluded, _catalogIncluded);
     // "Active" derives from the canonical plan catalogue: a plan-included add-on is
     // active for that plan even with no manual purchase. With no extra add-ons an
     // Ultra workspace therefore shows exactly its 10 included = 10 active.
-    const _backendActive = Array.isArray(STATE.billing?.addons)
-      ? STATE.billing.addons.filter(a => (a.active || a.includedInPlan) && !_fpLegacyAddonKeys.has(a.key)).length : 0;
-    const _fpLegacyCount = _fpLegacyActiveAddons.length;
-    const activeCount = Math.max(
-      allAddons.filter(a => a.active || isIncluded(a)).length + _fpLegacyCount,
-      _backendActive + _fpLegacyCount,
-    );
-    // Manual (paid) extras only — never counts plan-included ones twice.
-    const _backendManualActive = Array.isArray(STATE.billing?.addons)
-      ? STATE.billing.addons.filter(a => a.active && !a.includedInPlan && !_fpLegacyAddonKeys.has(a.key)).length : 0;
-    const manualActiveCount = Math.max(
-      allAddons.filter(a => a.active && !isIncluded(a)).length + _fpLegacyCount,
-      _backendManualActive + _fpLegacyCount,
-    );
+    // Manual (paid) extras only — never counts plan-included ones twice. Les packs de quotas (modale) comptent.
+    const manualActiveCount = allAddons.filter(a => !a.usagePacks && a.active && !isIncluded(a)).length + usagePackDefs.filter(a => a.active).length;
+    const activeCount = manualActiveCount + includedCount;
+
+    // Carte regroupée « Additional Usage Packs » : UN seul bouton qui ouvre la liste des 4 packs de quotas.
+    const _fpUsagePacksCardHtml = (a, _rc) => {
+        // Carte regroupée « Additional Usage Packs » : UN seul bouton qui ouvre la liste des 4 packs de quotas.
+        const _ud = document.documentElement.getAttribute('data-theme') !== 'light';
+        const _upOk = !a.catalogMissing && !isPlanBlocked(a);
+        const _upRoi = escHtml(fpT(a.roi));
+        return `
+      <div data-addon-card="additionalUsagePacks" onclick="window.fpOpenUsagePacks()" style="border-radius:14px;border:1px solid ${a.active ? _rc + '88' : _ud ? _rc + '33' : _rc + '44'};background:${_ud ? 'rgba(8,13,27,0.92)' : _rc + '08'};padding:16px;position:relative;overflow:hidden;cursor:pointer;display:flex;flex-direction:column">
+        <div style="display:flex;align-items:flex-start;gap:10px;margin-bottom:10px">
+          <div style="font-size:20px;flex-shrink:0">${a.icon}</div>
+          <div style="flex:1;min-width:0">
+            <div style="font-size:12px;font-weight:700;color:var(--fp-text);line-height:1.3">${escHtml(a.name)}</div>
+            <div style="display:flex;align-items:center;gap:4px;margin-top:3px;flex-wrap:wrap">${badge(a.cat, '#475569')}${badge(a.tag, _rc)}</div>
+          </div>
+        </div>
+        <div style="font-size:10px;color:var(--fp-text-muted);line-height:1.5;margin-bottom:10px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${escHtml(a.desc)}</div>
+        <div style="font-size:10px;color:${_rc};font-weight:600;margin-bottom:10px">✦ ${_upRoi}</div>
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-top:auto;padding-top:6px" onclick="event.stopPropagation()">
+          <span style="font-size:12px;font-weight:800;color:var(--fp-text)">${escHtml(a.price)}</span>
+          ${_upOk
+            ? `<button class="fp-btn fp-btn-primary fp-btn-sm" data-usage-packs-open style="font-size:10px;background:${_rc};border-color:${_rc}" onclick="window.fpOpenUsagePacks()">${fpT('Voir les packs →')}</button>`
+            : a.catalogMissing
+              ? `<button class="fp-btn fp-btn-ghost fp-btn-sm" disabled style="font-size:10px;opacity:0.55;cursor:not-allowed">⏳ Bientôt</button>`
+              : `<button class="fp-btn fp-btn-ghost fp-btn-sm" disabled style="font-size:10px;opacity:0.55;cursor:not-allowed">${fpT('Non disponible avec votre forfait')}</button>`}
+        </div>
+      </div>`;
+      
+    };
 
     return `
       ${aiBlock(
-        fpT(`Vous avez <strong>${activeCount} add-ons actifs ou inclus</strong> dans votre plan {plan}. Consultez le catalogue pour voir les modules réellement disponibles avec votre offre; les modules indisponibles ou à venir ne sont pas proposés ici.`, { plan: escHtml(currentPlan) }),
+        fpT('Vous avez <strong>{count} add-ons actifs ou inclus</strong> dans votre plan {plan}. Consultez le catalogue pour voir les modules réellement disponibles avec votre offre; les modules indisponibles ou à venir ne sont pas proposés ici.', { count: activeCount, plan: escHtml(currentPlan) }),
         [fpT('Voir les add-ons disponibles'), fpT('Voir mon forfait'), fpT('Voir ROI des add-ons')]
       )}
 
       <div class="fp-stat-row fp-mb-20">
-        ${statCard(fpT('Add-ons actifs'), String(activeCount), manualActiveCount > 0 ? manualActiveCount + ' ' + fpT('extra(s)') + ' + ' + includedCount + ' ' + fpT('inclus') : fpT('inclus dans votre plan'), activeCount > 0 ? 'up' : 'neutral')}
-        ${statCard(fpT('Add-ons inclus dans le plan'), String(includedCount), fpT('sans coût additionnel'), includedCount > 0 ? 'up' : 'neutral')}
-        ${statCard(fpT('Modules IA dispo'), String(allAddons.filter(a => a.cat === 'IA').length), fpT('modules d\'intelligence'), 'up')}
-        ${statCard(fpT('ROI estimé'), '—', fpT('Connectez analytics'), 'neutral')}
+        ${statCard('Add-ons actifs', String(activeCount), manualActiveCount > 0 ? fpT('{extra} extra(s) + {included} inclus', { extra: manualActiveCount, included: includedCount }) : 'inclus dans votre plan', activeCount > 0 ? 'up' : 'neutral')}
+        ${statCard('Add-ons inclus dans le plan', String(includedCount), 'sans coût additionnel', includedCount > 0 ? 'up' : 'neutral')}
+        ${statCard('Modules IA dispo', String(allAddons.filter(a => a.cat === 'AI Intelligence').length), 'modules d\'intelligence', 'up')}
       </div>
 
       <!-- CATEGORY FILTER -->
@@ -11349,16 +11460,20 @@ function renderBilling() {
         const _af = STATE.addonsFilter || 'Tous';
         const _visibleAddons = _af === 'Tous' ? allAddons : allAddons.filter(a => a.cat === _af);
         if (!_visibleAddons.length) return `<div style="padding:24px;text-align:center;color:var(--fp-text-muted);font-size:13px">${fpT('Aucun add-on dans cette catégorie.')}</div>`;
-        return `<div class="fp-addon-grid" style="display:grid;grid-template-columns:repeat(4,1fr);gap:12px">
-        ${_visibleAddons.map((a, _i) => {
+        // Rendu par SECTION du catalogue cible (8 sections) : un titre + une grille par section.
+        const _fpCardHtml = (a, _i) => {
           const _rc = ['#f59e0b','#2563EB','#22c55e','#ef4444'][Math.floor(_i / 4) % 4];
+          // Index dans la liste COMPLETE : le panneau de détail et l'activation lisent _fpAllAddons[idx],
+          // jamais l'index de la liste filtrée (sinon une carte ouvrirait/achèterait un autre add-on).
+          const _gi = allAddons.indexOf(a);
+          if (a.usagePacks) return _fpUsagePacksCardHtml(a, _rc);
           const inc = isIncluded(a);
           const purchaseState = _fpAddonPurchaseState(a, currentPlan, inc);
           const addonTag = a.key === 'customDomain'
             ? (a.availability === 'beta'
               ? `${fpT('Bêta')}${inc ? ` · ${fpT('Inclus')}` : ''}`
               : fpT('Bientôt disponible'))
-            : fpT(a.tag);
+            : (a.availability === 'beta' ? `${fpT('Bêta')} · ${fpT(a.tag)}` : fpT(a.tag));
           const cardAccent = _rc;
           const _addonDark = document.documentElement.getAttribute('data-theme') !== 'light';
           const borderColor = (inc || a.active) ? cardAccent + '88' : _addonDark ? cardAccent + '33' : cardAccent + '44';
@@ -11382,7 +11497,9 @@ function renderBilling() {
             <div style="display:flex;align-items:center;justify-content:space-between;margin-top:auto;padding-top:6px" onclick="event.stopPropagation()">
               <span style="font-size:12px;font-weight:800;color:${(purchaseState === 'included' || a.active) ? cardAccent : 'var(--fp-text)'}">${purchaseState === 'purchasable' ? escHtml(a.price) : escHtml(_fpAddonAccessLabel(purchaseState))}</span>
               ${purchaseState === 'included'
-                ? `<button class="fp-btn fp-btn-ghost fp-btn-sm" disabled style="font-size:10px;opacity:0.55;cursor:not-allowed;border-color:${cardAccent}44;color:${cardAccent}">${fpT('Inclus')}</button>`
+                ? (a.openFn ? `<button class="fp-btn fp-btn-primary fp-btn-sm" style="font-size:10px;background:${cardAccent};border-color:${cardAccent}" onclick="event.stopPropagation();window.${a.openFn}()">${fpT('Ouvrir')}</button> ` : '') + `<button class="fp-btn fp-btn-ghost fp-btn-sm" disabled style="font-size:10px;opacity:0.55;cursor:not-allowed;border-color:${cardAccent}44;color:${cardAccent}">${fpT('Inclus')}</button>`
+                : a.availability === 'coming_soon'
+                  ? `<button class="fp-btn fp-btn-ghost fp-btn-sm" disabled style="font-size:10px;opacity:0.55;cursor:not-allowed">⏳ ${fpT('Bientôt')}</button>`
                 : a.active
                   ? (_FP_QTY_ADDON_KEYS[a.key]
                       ? `<div style="display:flex;gap:4px;align-items:center">${purchaseState === 'purchasable' ? `<button class="fp-btn fp-btn-primary fp-btn-sm" style="font-size:10px;background:${cardAccent};border-color:${cardAccent}" onclick="window.fpShowAddonDetail(${_i})">${fpT('Ajouter +1')}</button>` : `<button class="fp-btn fp-btn-ghost fp-btn-sm" disabled>${escHtml(_fpAddonAccessLabel(purchaseState))}</button>`}<button class="fp-btn fp-btn-ghost fp-btn-sm" style="font-size:10px;border-color:rgba(239,68,68,0.3);color:#ef4444" data-addon-name="${escHtml(a.name)}" onclick="window.fpDeactivateAddonByName(this.dataset.addonName)">${fpT('Désactiver')}</button></div>`
@@ -11397,8 +11514,13 @@ function renderBilling() {
               }
             </div>
           </div>`;
-        }).join('')}
-      </div>`;
+        };
+        const _fpGridHtml = list => `<div class="fp-addon-grid" style="display:grid;grid-template-columns:repeat(4,1fr);gap:12px">${list.map(a => _fpCardHtml(a, allAddons.indexOf(a))).join('')}</div>`;
+        return (_af === 'Tous' ? cats.slice(1) : [_af]).map(_sec => {
+          const _list = _visibleAddons.filter(a => a.cat === _sec);
+          if (!_list.length) return '';
+          return `<div class="fp-addon-section" data-section="${escHtml(_sec)}" style="margin-bottom:24px"><div class="fp-addon-section-title" style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:800;color:var(--fp-text);margin:0 0 10px">${escHtml(fpT(_sec))}<span style="font-size:10px;font-weight:700;padding:2px 8px;border-radius:20px;background:rgba(255,255,255,0.07);color:var(--fp-text-muted)">${_list.length}</span></div>${_fpGridHtml(_list)}</div>`;
+        }).join('');
       })()}
       ${_fpLegacyActiveAddons.length ? `
         <section style="margin-top:20px;padding:16px;border:1px solid var(--fp-border);border-radius:12px;background:var(--fp-inner-card)">
@@ -13499,14 +13621,14 @@ function renderSettings() {
           <div class="fp-card fp-mb-16">
             <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px">
               <div class="fp-card-title" style="margin-bottom:0">${fpT('🔗 Webhooks sortants configurés')}</div>
-              <button class="fp-btn fp-btn-primary fp-btn-sm" onclick="window._showNewWebhookModal()">+ ${fpT('New webhook')}</button>
+              ${STATE.me?.addons?.advancedWebhooks ? `<button class="fp-btn fp-btn-primary fp-btn-sm" onclick="window._showNewWebhookModal()">+ ${fpT('New webhook')}</button>` : `<span class="fp-badge" data-fp-included-from-pro style="font-size:11px;color:var(--fp-text-muted)">🔒 ${fpT('Inclus à partir de Pro')}</span>`}
             </div>
             ${intgs.length === 0 ? `
               <div style="text-align:center;padding:32px;color:var(--fp-text-muted)">
                 <div style="font-size:32px;margin-bottom:8px">🔌</div>
                 <div style="font-size:14px;font-weight:600;margin-bottom:6px">${fpT('Aucun webhook configuré')}</div>
                 <div style="font-size:12px">${fpT('Créez votre premier webhook pour déclencher des automatisations externes.')}</div>
-                <button class="fp-btn fp-btn-primary fp-btn-sm" style="margin-top:16px" onclick="window._showNewWebhookModal()">${fpT('+ Créer un webhook')}</button>
+                ${STATE.me?.addons?.advancedWebhooks ? `<button class="fp-btn fp-btn-primary fp-btn-sm" style="margin-top:16px" onclick="window._showNewWebhookModal()">${fpT('+ Créer un webhook')}</button>` : `<div style="margin-top:14px;font-size:12px">${fpT('Les webhooks avancés sont inclus à partir du forfait Pro.')}</div>`}
               </div>
             ` : `
               <div style="overflow-x:auto">
@@ -16404,7 +16526,7 @@ const PAGE_NAMES = {
   'github-integration': 'GitHub', 'code-analysis': 'Code Analysis',
   'deployments': 'Déploiements', 'repository-health': 'Repo Health',
   'search-console': 'Search Console',
-  'crm': 'CRM Hub', 'market-intelligence': 'Market Intelligence', 'permissions': 'Permissions & Accès',
+  'crm': 'CRM Hub', 'market-intelligence': 'Market Intelligence', 'keyword-domination': 'Keyword Domination Engine', 'advanced-seo-lab': 'Advanced SEO Lab', 'backlink-intelligence': 'Backlink Intelligence', 'permissions': 'Permissions & Accès',
 };
 
 const SUB_NAVS = {
@@ -16524,7 +16646,7 @@ function navigate(route, subRoute) {
 function _fpRefreshCroViewData() {
   if (STATE.route !== 'conversion' || STATE.subRoute !== 'cro' || !window.FP_CRO_API) return;
   if (window._fpCroViewLoad) return;
-  const siteUrl = window.FP_DATA?.activeSite || STATE.me?.org?.website || '';
+  const siteUrl = fpActiveSiteUrl();
   const load = Promise.resolve(window.FP_CRO_API.load(siteUrl));
   window._fpCroViewLoad = load;
   load.finally(() => {
@@ -16615,10 +16737,10 @@ function _fpLocalCompLimit() {
 function statCard(label, value, delta, dir = 'up', sub = '') {
   const arrow = dir === 'up' ? '↑' : dir === 'down' ? '↓' : '→';
   return `<div class="fp-stat-card">
-    <div class="fp-stat-card-label">${escHtml(label)}</div>
+    <div class="fp-stat-card-label">${escHtml(fpT(label))}</div>
     <div class="fp-stat-card-value">${escHtml(String(value))}</div>
-    <div class="fp-stat-card-delta ${dir}">${arrow} ${escHtml(String(delta))}</div>
-    ${sub ? `<div style="font-size:11px;color:var(--fp-text-faint);margin-top:2px">${escHtml(sub)}</div>` : ''}
+    <div class="fp-stat-card-delta ${dir}">${arrow} ${escHtml(fpT(String(delta)))}</div>
+    ${sub ? `<div style="font-size:11px;color:var(--fp-text-faint);margin-top:2px">${escHtml(fpT(sub))}</div>` : ''}
   </div>`;
 }
 
@@ -16831,13 +16953,56 @@ function fpSyncAccessBanner() {
   el.append(strong, span, btn);
 }
 let _fpLastRenderedKey = null;
-// Routes whose content is a bare add-on root filled by window.FP_ADDON_RENDERERS (see _doRender).
+
+// Garde d'acces des panneaux d'add-ons : un panneau ouvert directement (URL, favori) sans add-on actif affiche un
+// etat verrouille clair au lieu d'appeler l'API (402) et d'afficher un message technique.
+window.fpAddonGate = function(root, key) {
+  const me = (typeof STATE !== 'undefined' && STATE.me) || null;
+  if (!me || !me.addons || me.addons[key]) return true;
+  const def = (typeof STATE !== 'undefined' && STATE.billingCatalog && STATE.billingCatalog.addonsByKey && STATE.billingCatalog.addonsByKey[key]) || null;
+  const plan = String(me.plan || '').toLowerCase();
+  const blocked = !!(def && Array.isArray(def.allowedPlans) && plan && !def.allowedPlans.includes(plan));
+  const name = (def && def.name) || key;
+  const eur = def && Number.isFinite(Number(def.priceMinor)) ? (function(v){ return (v % 1 === 0 ? String(v) : v.toFixed(2).replace('.', ',')) + ' €/mois'; })(Number(def.priceMinor) / 100) : '';
+  const _catLoaded = !!(typeof STATE !== 'undefined' && STATE.billingCatalog);
+  const msg = (!def && _catLoaded)
+    ? fpT("Cet add-on n'est pas encore ouvert à la vente pour votre organisation.")
+    : blocked
+      ? fpT('Cet add-on n’est pas disponible avec votre forfait actuel.')
+      : fpT("Cet add-on n’est pas activé pour votre organisation.");
+  root.innerHTML = '<section class="fp-card" role="status" aria-live="polite">'
+    + '<h2 class="fp-card-title">🔒 ' + escHtml(fpT(name)) + '</h2>'
+    + '<p>' + escHtml(msg) + (eur && !blocked ? ' ' + escHtml(eur) + '.' : '') + '</p>'
+    + ((def || !_catLoaded) && !blocked ? '<button type="button" class="fp-btn fp-btn-primary" style="margin:8px 8px 0 0" data-fp-addon-lock-cta>' + escHtml(fpT('Voir les add-ons')) + '</button>' : '')
+    + '<button type="button" class="fp-btn fp-btn-ghost" style="margin-top:8px" data-fp-addon-lock-back>' + escHtml(fpT("← Retour à l'accueil")) + '</button>'
+    + '</section>';
+  const cta = root.querySelector('[data-fp-addon-lock-cta]');
+  if (cta) cta.addEventListener('click', function() { navigate('billing', 'addons'); });
+  const back = root.querySelector('[data-fp-addon-lock-back]');
+  if (back) back.addEventListener('click', function() { navigate('overview'); });
+  return false;
+};
+// Routes dont le contenu est une racine vide remplie par window.FP_ADDON_RENDERERS (add-ons du lot 1).
 const FP_SELF_RENDERED_ADDON_ROUTES = new Set([
   'conversion-opportunity-engine',
-  'seo-change-impact',
-  'technical-seo-fix-verification',
-  'organic-campaign-tracker',
+
+  // [lot2:agencyPortfolioPriorities]
   'agency-portfolio-priorities',
+
+  // [lot2:localLandingOpportunities]
+  'local-landing-opportunities',
+
+  // [lot2:localPresenceOptimizer]
+  'local-presence-optimizer',
+
+  // [lot2:gbpPerformanceLeads]
+  'gbp-performance-leads',
+  // [portage:seoContentDecayRadar]
+  'seo-content-decay-radar',
+  // [v2:seoDataAddons]
+  'keyword-domination',
+  'advanced-seo-lab',
+  'backlink-intelligence',
 ]);
 
 function _doRender() {
@@ -17021,17 +17186,9 @@ function _doRender() {
     case 'conversion-opportunity-engine':
       html = '<div id="fp-addon-conversion-opportunity-engine"></div>';
       setTimeout(() => {
-        const root = document.getElementById('fp-addon-conversion-opportunity-engine');
-        const renderAddon = window.FP_ADDON_RENDERERS?.conversionOpportunityEngine;
-        if (root && renderAddon) renderAddon(root);
-      }, 0);
-      break;
-    case 'seo-change-impact':
-      html = '<div id="fp-addon-seo-change-impact"></div>';
-      setTimeout(() => {
-        const root = document.getElementById('fp-addon-seo-change-impact');
-        const renderAddon = window.FP_ADDON_RENDERERS?.seoChangeImpact;
-        if (root && renderAddon) renderAddon(root);
+        const root = document.getElementById('fp-addon-organic-campaign-tracker');
+        const renderAddon = window.FP_ADDON_RENDERERS?.organicCampaignTracker;
+        if (root && renderAddon && window.fpAddonGate(root, 'organicCampaignTracker')) renderAddon(root);
       }, 0);
       break;
     case 'technical-seo-fix-verification':
@@ -17039,25 +17196,89 @@ function _doRender() {
       setTimeout(() => {
         const root = document.getElementById('fp-addon-technical-seo-fix-verification');
         const renderAddon = window.FP_ADDON_RENDERERS?.technicalSeoFixVerification;
-        if (root && renderAddon) renderAddon(root);
+        if (root && renderAddon && window.fpAddonGate(root, 'technicalSeoFixVerification')) renderAddon(root);
       }, 0);
       break;
     case 'organic-campaign-tracker':
       html = '<div id="fp-addon-organic-campaign-tracker"></div>';
       setTimeout(() => {
-        const root = document.getElementById('fp-addon-organic-campaign-tracker');
-        const renderAddon = window.FP_ADDON_RENDERERS?.organicCampaignTracker;
-        if (root && renderAddon) renderAddon(root);
+        const root = document.getElementById('fp-addon-seo-change-impact');
+        const renderAddon = window.FP_ADDON_RENDERERS?.seoChangeImpact;
+        if (root && renderAddon && window.fpAddonGate(root, 'seoChangeImpact')) renderAddon(root);
       }, 0);
       break;
     case 'agency-portfolio-priorities':
       html = '<div id="fp-addon-agency-portfolio-priorities"></div>';
       setTimeout(() => {
+        const root = document.getElementById('fp-addon-conversion-opportunity-engine');
+        const renderAddon = window.FP_ADDON_RENDERERS?.conversionOpportunityEngine;
+        if (root && renderAddon && window.fpAddonGate(root, 'conversionOpportunityEngine')) renderAddon(root);
+      }, 0);
+      break;
+
+    // [lot2:agencyPortfolioPriorities]
+    case 'agency-portfolio-priorities':
+      html = '<div id="fp-addon-agency-portfolio-priorities"></div>';
+      setTimeout(() => {
         const root = document.getElementById('fp-addon-agency-portfolio-priorities');
         const renderAddon = window.FP_ADDON_RENDERERS?.agencyPortfolioPriorities;
+        if (root && renderAddon && window.fpAddonGate(root, 'agencyPortfolioPriorities')) renderAddon(root);
+      }, 0);
+      break;
+
+    // [lot2:localLandingOpportunities]
+    case 'local-landing-opportunities':
+      html = '<div id="fp-addon-local-landing-opportunities"></div>';
+      setTimeout(() => {
+        const root = document.getElementById('fp-addon-local-landing-opportunities');
+        const renderAddon = window.FP_ADDON_RENDERERS?.localLandingOpportunities;
+        if (root && renderAddon && window.fpAddonGate(root, 'localLandingOpportunities')) renderAddon(root);
+      }, 0);
+      break;
+
+    // [lot2:localPresenceOptimizer]
+    case 'local-presence-optimizer':
+      html = '<div id="fp-addon-local-presence-optimizer"></div>';
+      setTimeout(() => {
+        const root = document.getElementById('fp-addon-local-presence-optimizer');
+        const renderAddon = window.FP_ADDON_RENDERERS?.localPresenceOptimizer;
+        if (root && renderAddon && window.fpAddonGate(root, 'localPresenceOptimizer')) renderAddon(root);
+      }, 0);
+      break;
+
+    // [lot2:gbpPerformanceLeads]
+    case 'gbp-performance-leads':
+      html = '<div id="fp-addon-gbp-performance-leads"></div>';
+      setTimeout(() => {
+        const root = document.getElementById('fp-addon-gbp-performance-leads');
+        const renderAddon = window.FP_ADDON_RENDERERS?.gbpPerformanceLeads;
+        if (root && renderAddon && window.fpAddonGate(root, 'gbpPerformanceLeads')) renderAddon(root);
+      }, 0);
+      break;
+
+    // [portage:seoContentDecayRadar]
+    case 'seo-content-decay-radar':
+      html = '<div id="fp-addon-seo-content-decay-radar"></div>';
+      setTimeout(() => {
+        const root = document.getElementById('fp-addon-seo-content-decay-radar');
+        const renderAddon = window.FP_ADDON_RENDERERS?.seoContentDecayRadar;
         if (root && renderAddon) renderAddon(root);
       }, 0);
       break;
+
+    // [v2:seoDataAddons]
+    case 'keyword-domination':
+    case 'advanced-seo-lab':
+    case 'backlink-intelligence': {
+      const _fpV2Key = { 'keyword-domination': 'keywordDomination', 'advanced-seo-lab': 'advancedSeoLab', 'backlink-intelligence': 'backlinkIntelligence' }[STATE.route];
+      html = '<div id="fp-addon-' + STATE.route + '"></div>';
+      setTimeout(() => {
+        const root = document.getElementById('fp-addon-' + STATE.route);
+        const renderAddon = window.FP_ADDON_RENDERERS?.[_fpV2Key];
+        if (root && renderAddon) renderAddon(root);
+      }, 0);
+      break;
+    }
     case 'alerts-center':  html = renderAlertsCenter(); break;
     case 'activity-feed':  html = renderActivityFeed(); break;
     case 'data-explorer':  html = renderDataExplorer(); break;
@@ -17101,7 +17322,12 @@ function _doRender() {
   requestAnimationFrame(() => { _fpApplyLayout(); initPageAnimations(STATE.route, STATE.subRoute); });
 
   // Inject sub-nav after section header if route has sub-pages
-  const subItems = SUB_NAVS[STATE.route];
+  // Market Intelligence verrouillé / en erreur / en chargement : aucune sous-navigation générique
+  // (les sous-pages n'existent pas tant que les données de marché ne sont pas accessibles).
+  const _miState = window.FP_DATA && window.FP_DATA.marketIntel;
+  const _miSubNavHidden = STATE.route === 'market-intelligence'
+    && (!_miState || !_miState.status || _miState.status === 'locked' || _miState.status === 'error');
+  const subItems = _miSubNavHidden ? null : SUB_NAVS[STATE.route];
   if (subItems) {
     const animated = page.querySelector('.fp-page-animated');
     const sectionHeader = animated?.querySelector('.fp-section-header');
@@ -20686,6 +20912,20 @@ function bindGlobalEvents() {
   };
   // ── FP_I18N_EN_EXTRA — auto-generated sweep of previously untranslated FR strings (task: 100% dashboard translation) ──
   var FP_I18N_EN_EXTRA = {
+    "Pack de monitors supplémentaires": "Additional monitors pack",
+    "Étendez votre surveillance uptime avec 10 monitors supplémentaires.": "Extend your uptime monitoring with 10 additional monitors.",
+    "Pack de monitors supplémentaires avec suivi de disponibilité et rapports.": "Additional monitors pack with availability tracking and reports.",
+    "Vue agrégée des monitors Better Stack": "Aggregated view of Better Stack monitors",
+    "Synthèse des statuts des monitors configurés dans les régions Better Stack. Les résultats ne sont pas des mesures indépendantes par région.": "Summary of the statuses of monitors configured in Better Stack regions. Results are not independent per-region measurements.",
+    "Disponibilité Better Stack par moniteur et période, cibles SLA par moniteur, conformité mesurée et export CSV; aucune alerte SLA automatique.": "Better Stack availability per monitor and period, SLA targets per monitor, measured compliance and CSV export; no automatic SLA alerts.",
+    "Historique uptime": "Uptime history",
+    "Suivi SLA": "SLA tracking",
+    "Rapport PDF de disponibilité": "Availability PDF report",
+    "Escalade par équipe": "Escalation by team",
+    "Régions configurées sur les monitors": "Regions configured on monitors",
+    "Statuts et disponibilité agrégés": "Aggregated statuses and availability",
+    "Détail des monitors concernés": "Details of the monitors concerned",
+    "Aucune mesure régionale indépendante": "No independent regional measurement",
     "Génère trois rapports persistés (Executive, SEO et Local) à partir d’un audit sélectionné; sans envoi planifié, portail client ni consolidation multi-sites.": "Creates three saved reports (Executive, SEO, and Local) from a selected audit; no scheduled delivery, client portal, or multi-site consolidation.",
     "Génère à la demande une synthèse IA fondée sur les audits et monitors mesurés, puis la sauvegarde dans Rapports; sans email, Slack ni planning hebdomadaire.": "Generates an on-demand AI summary from measured audits and monitors and saves it in Reports; no email, Slack, or weekly schedule.",
     "Disponibilité Better Stack par moniteur et période, cibles SLA par moniteur, conformité mesurée et export CSV; aucune alerte SLA automatique.": "Better Stack availability statistics by monitor and period; no SLA alert rules or dedicated export.",
@@ -20812,6 +21052,349 @@ function bindGlobalEvents() {
     "Comparaisons SEO mesurées": "Measured SEO comparisons",
     "Score SEO": "SEO score",
     "Problèmes critiques mesurés": "Measured critical issues",
+    "Score de vitesse": "Speed score",
+    "Deux audits terminés sont nécessaires pour afficher un impact mesuré.": "Two completed audits are needed to show measured impact.",
+    "Paramètres enregistrés.": "Settings saved.",
+    "Impossible d’enregistrer les paramètres.": "Could not save settings.",
+    "Impossible de charger les audits SEO.": "Could not load SEO audits.",
+    "SEO Change Impact": "SEO Change Impact",
+    "Impact mesuré entre deux audits": "Measured impact between two audits",
+    "Comparez les variations réellement mesurées entre audits SEO terminés.": "Compare changes actually measured between completed SEO audits.",
+    "Évolution du score SEO": "SEO score change",
+    "Évolution des problèmes critiques": "Critical issues change",
+    "Évolution du score de vitesse": "Speed score change",
+    "Paramètres de période et de seuil enregistrés": "Saved lookback and threshold settings",
+    "Ouvrir": "Open",
+    "Opportunités de pages locales": "Local landing opportunities",
+    "Chargement des requêtes Google Search Console…": "Loading Google Search Console queries…",
+    "Réessayer": "Retry",
+    "Requêtes réellement observées dans Google Search Console. Les recommandations ne prédisent pas de gains et ne supposent pas qu’une page est absente.": "Queries actually observed in Google Search Console. Recommendations do not predict gains or assume a page is missing.",
+    "Services ciblés": "Target services",
+    "Villes ou zones": "Cities or areas",
+    "Impressions minimum": "Minimum impressions",
+    "Position maximum": "Maximum position",
+    "Enregistrer les critères": "Save criteria",
+    "impressions": "impressions",
+    "clics": "clicks",
+    "Position moyenne {value}": "Average position {value}",
+    "Aucune requête ne correspond aux critères enregistrés sur les 28 derniers jours. Vérifiez la connexion Search Console ou ajustez les services, zones et seuils.": "No queries match the saved criteria in the last 28 days. Check the Search Console connection or adjust services, areas, and thresholds.",
+    "Enregistrement impossible.": "Could not save settings.",
+    "Critères locaux enregistrés.": "Local criteria saved.",
+    "Données réelles de requêtes Google Search Console sur les 28 derniers jours.": "Real Google Search Console query data from the last 28 days.",
+    "Vérifiez si une page dédiée à ce service et à cette zone existe; sinon, créez-en une.": "Check whether a dedicated page for this service and area exists; if not, create one.",
+    "Modifier le rôle": "Edit role",
+    "Couleur": "Color",
+    "Permissions par ressource": "Permissions by resource",
+    "Ressource": "Resource",
+    "Les permissions sont enregistrées avec le rôle et affichées dans la liste. Leur application automatique aux accès de chaque membre n’est pas encore active : le rôle attribué sert aujourd’hui de référence d’organisation.": "Permissions are saved with the role and shown in the list. Their automatic application to each member's access is not active yet: the assigned role currently serves as the organization reference.",
+    "Standard inclus": "Included in Standard",
+    "Enterprise Permissions": "Enterprise Permissions",
+    "Zapier / Make": "Zapier / Make",
+    "Intégration CRM": "CRM integration",
+    "SSO Enterprise": "Enterprise SSO",
+    "Clics GSC : non disponibles": "GSC clicks: not available",
+    "Actualiser": "Refresh",
+    "Actualiser les packs": "Refresh packs",
+    "Au": "To",
+    "Aucun monitor Better Stack appartenant à cette organisation.": "No Better Stack monitors belong to this organization.",
+    "Aucun monitor en alerte": "No monitors in alert",
+    "Aucun pack chargé.": "No packs loaded.",
+    "Aucune cible SLA définie pour ce monitor.": "No SLA target is set for this monitor.",
+    "Aucune région de contrôle configurée dans Better Stack.": "No check regions are configured in Better Stack.",
+    "Aucune vérification enregistrée pour le moment : disponibilité et latence apparaîtront après les premiers contrôles.": "No check has been recorded yet: availability and latency will appear after the first checks.",
+    "Audit à inclure dans les rapports": "Audit to include in reports",
+    "Better Stack n’a pas renvoyé de mesures SLA exploitables pour cette période.": "Better Stack returned no usable SLA measurements for this period.",
+    "Better Stack n’est pas configuré pour ce serveur.": "Better Stack is not configured for this server.",
+    "Cette fonction nécessite l’add-on actif sur votre organisation.": "This feature requires the active add-on on your organization.",
+    "Chargement des monitors Better Stack…": "Loading Better Stack monitors…",
+    "Chargement…": "Loading…",
+    "Charger le rapport": "Load report",
+    "Charger les monitors…": "Loading monitors…",
+    "Charger les packs": "Load packs",
+    "expire le {date}": "expires on {date}",
+    "Chargez les régions configurées pour ce workspace.": "Load the regions configured for this workspace.",
+    "Choisissez une période valide, du plus ancien au plus récent.": "Choose a valid time period, from oldest to newest.",
+    "Cible SLA non respectée : {availability} pour une cible de {target} (écart {margin} pt).": "SLA target missed: {availability} against a target of {target} (gap {margin} pt).",
+    "Cible SLA respectée : {availability} pour une cible de {target} (marge {margin} pt).": "SLA target met: {availability} against a target of {target} (margin {margin} pt).",
+    "Cible de disponibilité (%)": "Availability target (%)",
+    "Créer le pack complet (3 rapports)": "Create complete pack (3 reports)",
+    "Créer le rapport": "Create report",
+    "Disponibilité": "Availability",
+    "Disponibilité et incidents mesurés par Better Stack pour un monitor de cette organisation.": "Availability and incidents measured by Better Stack for a monitor in this organization.",
+    "Données insuffisantes pour évaluer la cible SLA sur cette période.": "Not enough data to assess the SLA target for this period.",
+    "Du": "From",
+    "Durée moyenne d’incident": "Average incident duration",
+    "Enregistrer la cible": "Save target",
+    "Export impossible pour le moment.": "Export is not possible right now.",
+    "Export impossible.": "Export failed.",
+    "Exporter en CSV": "Export as CSV",
+    "Fuseau horaire": "Time zone",
+    "Impossible de charger le rapport SLA Better Stack.": "Could not load the Better Stack SLA report.",
+    "Impossible de charger les packs. Vérifiez l’accès à l’add-on.": "Could not load packs. Check add-on access.",
+    "Impossible de charger les régions. Vérifiez Better Stack et l’accès à l’add-on.": "Could not load regions. Check Better Stack and access to the add-on.",
+    "Impossible de créer le rapport": "Unable to create report",
+    "Impossible de supprimer la cible.": "Could not delete the target.",
+    "Impossible d’enregistrer la cible.": "Could not save the target.",
+    "Incident le plus long": "Longest incident",
+    "Incidents": "Incidents",
+    "La cible doit être un pourcentage entre 90 et 99,999.": "The target must be a percentage between 90 and 99.999.",
+    "La conformité SLA est momentanément indisponible.": "SLA compliance is temporarily unavailable.",
+    "Lancez d’abord un audit pour générer les rapports.": "Run an audit first to generate the reports.",
+    "Le pack complet n’a pas pu être créé": "The full pack could not be created",
+    "Le quota de rapports est atteint : le pack complet nécessite trois rapports disponibles.": "The report quota is reached: the complete pack needs three available reports.",
+    "Le service de monitoring est momentanément indisponible. Réessayez dans quelques instants.": "The monitoring service is temporarily unavailable. Please try again shortly.",
+    "L’audit sélectionné doit être terminé.": "The selected audit must be completed.",
+    "Mesures Better Stack du {from} au {to}.": "Better Stack measurements from {from} to {to}.",
+    "Modèles réutilisables pour les rapports clients": "Reusable templates for client reports",
+    "Monitor Better Stack pour le rapport SLA": "Better Stack monitor for the SLA report",
+    "Monitor introuvable pour cette organisation.": "Monitor not found for this organization.",
+    "Nom du client pour le pack complet": "Client name for the complete pack",
+    "Pack créé : 3 rapports vérifiés pour {client}": "Pack created: 3 verified reports for {client}",
+    "Packs de rapports d’agence": "Agency reporting packs",
+    "Reprendre": "Resume",
+    "Régions de contrôle configurées dans Better Stack": "Check regions configured in Better Stack",
+    "SLA Better Stack": "Better Stack SLA",
+    "Saisissez le nom du client": "Enter client name",
+    "Score {score}": "Score {score}",
+    "Site": "Site",
+    "Supprimer la cible": "Delete target",
+    "Sélectionnez un audit": "Select an audit",
+    "Sélectionnez un monitor et une période pour charger les mesures.": "Select a monitor and time period to load measurements.",
+    "Temps d’indisponibilité": "Downtime",
+    "Votre rôle ne permet pas d’accéder à cette fonction.": "Your role does not allow access to this feature.",
+    "score indisponible": "score unavailable",
+    "{count} monitor(s)": "{count} monitor(s)",
+    "{count} monitor(s) en alerte": "{count} monitor(s) in alert",
+    "{count} statuts inconnus": "{count} unknown statuses",
+    "{regions} régions · {monitors} monitors": "{regions} regions · {monitors} monitors",
+    "Cette intégration CRM n’est pas encore disponible.": "This CRM integration is not available yet.",
+    "La liste des CRM disponibles est momentanément indisponible.": "The list of available CRMs is temporarily unavailable.",
+    "Indisponible pour le moment": "Unavailable for now",
+    "Données GA4 requises": "GA4 data required",
+    "Données de revenu requises": "Revenue data required",
+    "Conv. prévue": "Forecast conv.",
+    "Revenue prévu": "Forecast revenue",
+    "30 jours · GA4": "30 days · GA4",
+    "90 jours · GA4": "90 days · GA4",
+    "Revenu": "Revenue",
+    // ── CRM Hub (module #7) ──
+    "Reconnexion requise : l’autorisation du CRM a expiré ou a été révoquée.": "Reconnection required: the CRM authorization has expired or been revoked.",
+    "Ce CRM n’est pas connecté.": "This CRM is not connected.",
+    "Dernière sync : {date} · Contacts : {count}": "Last sync: {date} · Contacts: {count}",
+    "Ce CRM n’est pas configuré sur ce serveur : contactez l’administrateur Flowpoint.": "This CRM is not configured on this server: contact your Flowpoint administrator.",
+    "Ce CRM n’est pas encore disponible.": "This CRM is not available yet.",
+    "Une synchronisation est déjà en cours.": "A synchronization is already in progress.",
+    "Le CRM est momentanément indisponible. Réessayez dans un instant.": "The CRM is temporarily unavailable. Please try again in a moment.",
+    "La synchronisation a échoué. Réessayez dans un instant.": "The synchronization failed. Please try again in a moment.",
+    "Le CRM limite temporairement les requêtes. Réessayez dans un instant.": "The CRM is temporarily rate-limiting requests. Please try again in a moment.",
+    "Le module CRM Integrations n’est pas activé pour cette organisation.": "The CRM Integrations module is not enabled for this organization.",
+    "Vous n’avez pas les droits nécessaires pour cette action.": "You do not have the required permissions for this action.",
+    "Une erreur est survenue. Réessayez.": "An error occurred. Please try again.",
+    "Autorisation refusée : aucun CRM n’a été connecté.": "Authorization denied: no CRM was connected.",
+    "La connexion au CRM a échoué. Réessayez.": "The CRM connection failed. Please try again.",
+    "La connexion au CRM a échoué ou a été refusée.": "The CRM connection failed or was declined.",
+    "Connecter {name}": "Connect {name}",
+    "Redirection vers le CRM…": "Redirecting to the CRM…",
+    "Connexion impossible pour le moment.": "Unable to connect right now.",
+    "Déconnecter {name} ?": "Disconnect {name}?",
+    "CRM déconnecté.": "CRM disconnected.",
+    "Déconnecter": "Disconnect",
+    "Synchronisation des contacts en cours…": "Syncing contacts…",
+    "{created} créés, {updated} mis à jour": "{created} created, {updated} updated",
+    "{failed} en échec": "{failed} failed",
+    "Limite atteinte : seuls les 2 000 premiers contacts ont été synchronisés.": "Limit reached: only the first 2,000 contacts were synchronized.",
+    "Connexion au CRM vérifiée.": "CRM connection verified.",
+    "Chargement des intégrations CRM…": "Loading CRM integrations…",
+    "Les intégrations CRM sont momentanément indisponibles. Réessayez dans un instant.": "CRM integrations are temporarily unavailable. Please try again in a moment.",
+    "Seuls les propriétaires et administrateurs peuvent connecter ou déconnecter un CRM.": "Only owners and administrators can connect or disconnect a CRM.",
+    "Votre rôle est en lecture seule : connexion, déconnexion et synchronisation sont réservées aux membres autorisés.": "Your role is read-only: connecting, disconnecting and synchronizing are reserved for authorized members.",
+    "Synchronisation manuelle des contacts (lecture seule)": "Manual contact synchronization (read-only)",
+    "Mise à jour instantanée via webhooks HubSpot signés": "Instant updates via signed HubSpot webhooks",
+    "Synchronisation automatique planifiée": "Scheduled automatic synchronization",
+    "Synchronisation bidirectionnelle (écriture vers le CRM)": "Two-way synchronization (writing back to the CRM)",
+    "Mapping de champs personnalisé": "Custom field mapping",
+    "Leads, deals et entreprises": "Leads, deals and companies",
+    "Disponible": "Available",
+    "Pas encore disponible": "Not available yet",
+    "{count} connecté": "{count} connected",
+    "{count} connectés": "{count} connected",
+    "Réussie": "Succeeded",
+    "Échec": "Failed",
+    "Partielle": "Partial",
+    "HubSpot disponible en lecture seule · autres CRM bientôt": "HubSpot available read-only · other CRMs coming soon",
+    "sur {limit} max ({plan})": "of {limit} max ({plan})",
+    "{count} contacts": "{count} contacts",
+    "Reconnexion requise": "Reconnection required",
+    "Non configuré sur ce serveur": "Not configured on this server",
+    "Ancienne connexion non vérifiable": "Legacy connection that cannot be verified",
+    "Aucune connexion réelle n’a pu être vérifiée pour ce CRM.": "No real connection could be verified for this CRM.",
+    "Intégration en préparation : non disponible pour le moment.": "Integration in progress: not available at the moment.",
+    "Lecture seule des contacts HubSpot via OAuth. Synchronisation manuelle et webhooks signés.": "Read-only access to HubSpot contacts via OAuth. Manual sync and signed webhooks.",
+    "Reconnecter": "Reconnect",
+    "Synchronisation manuelle": "Manual synchronization",
+    "Seuls les contacts sont synchronisés (lecture seule, 2 000 contacts maximum par synchronisation). Aucune synchronisation automatique : lancez-la ici ou laissez les webhooks HubSpot mettre à jour les contacts.": "Only contacts are synchronized (read-only, up to 2,000 contacts per synchronization). There is no automatic synchronization: start it here or let HubSpot webhooks update contacts.",
+    "Synchroniser les contacts": "Sync contacts",
+    "Tester la connexion": "Test connection",
+    "Capacités de synchronisation": "Synchronization capabilities",
+    "Mapping de champs": "Field mapping",
+    "Le mapping personnalisé n’est pas encore disponible : la synchronisation utilise les champs standard HubSpot (nom, e-mail, téléphone, étape).": "Custom mapping is not available yet: synchronization uses the standard HubSpot fields (name, email, phone, stage).",
+    "Historique de synchronisation": "Synchronization history",
+    "Direction": "Direction",
+    "Import": "Import",
+    "Contacts": "Contacts",
+    "Vous allez être redirigé vers votre CRM pour autoriser Flowpoint en lecture seule. Aucun jeton n’est à copier : il est échangé et chiffré côté serveur.": "You will be redirected to your CRM to authorize Flowpoint read-only. No token needs to be copied: it is exchanged and encrypted server-side.",
+    "CRM connectés": "CRMs connected",
+    "Contacts synchronisés": "Contacts synchronized",
+    "Syncs réalisées": "Syncs completed",
+    "au total": "in total",
+    "opérations": "operations",
+    "par sync": "per sync",
+    "Connexion HubSpot en lecture seule (contacts). Les autres CRM ne sont pas encore disponibles.": "Read-only HubSpot connection (contacts). Other CRMs are not available yet.",
+    "Connexion HubSpot par OAuth (lecture seule)": "HubSpot connection via OAuth (read-only)",
+    "Synchronisation manuelle des contacts": "Manual contact synchronization",
+    "Mise à jour via webhooks HubSpot signés": "Updates via signed HubSpot webhooks",
+    "Salesforce, Pipedrive, Zoho, Monday, Airtable, Notion, Close : bientôt": "Salesforce, Pipedrive, Zoho, Monday, Airtable, Notion, Close: coming soon",
+    "Génère trois rapports persistés (Executive, SEO et Local) à partir d’un audit sélectionné; sans envoi planifié, portail client ni consolidation multi-sites.": "Creates three saved reports (Executive, SEO, and Local) from a selected audit; no scheduled delivery, client portal, or multi-site consolidation.",
+    "Génère à la demande une synthèse IA fondée sur les audits et monitors mesurés, puis la sauvegarde dans Rapports; sans email, Slack ni planning hebdomadaire.": "Generates an on-demand AI summary from measured audits and monitors and saves it in Reports; no email, Slack, or weekly schedule.",
+    "Disponibilité Better Stack par moniteur et période, cibles SLA par moniteur, conformité mesurée et export CSV; aucune alerte SLA automatique.": "Better Stack availability statistics by monitor and period; no SLA alert rules or dedicated export.",
+    "Vérification du TXT DNS et de la négociation TLS uniquement; le routage FlowPoint et le certificat géré ne sont pas fournis.": "Checks DNS TXT and TLS negotiation only; FlowPoint routing and managed certificates are not provided.",
+    "Aucun fournisseur SSO opérationnel; les flux de connexion SAML et OIDC ne sont pas encore disponibles.": "No SSO provider is operational; SAML and OIDC sign-in flows are not yet available.",
+    "Génère une stratégie et des missions depuis le profil du workspace. Les rapports planifiés exigent aussi AI Workflows et sont enregistrés sans envoi email ou Slack.": "Generates a strategy and missions from the workspace profile. Scheduled reports also require AI Workflows and are saved without email or Slack delivery.",
+    "Aucun concurrent — Ajoutez des concurrents": "No competitors — add competitors",
+    "Connectez GA4 pour analyser la conversion": "Connect GA4 to analyze conversions",
+    "Aucune alerte configurée": "No alerts configured",
+    "Aucun abonnement actif": "No active subscription",
+    "Aucune mission IA — Lancez votre première mission": "No AI missions — start your first mission",
+    "Créer une règle d'alerte": "Create an alert rule",
+    "→ Connectez vos sources": "→ Connect your sources",
+    "Aucun incident actif — tous les sites sont opérationnels.": "No active incidents — all sites are operating normally.",
+    "→ Connectez analytics": "→ Connect analytics",
+    "→ Aucun incident résolu": "→ No resolved incidents",
+    "Données de classement indisponibles pour surveiller les fluctuations de positions de vos mots-clés en temps réel.": "Ranking data is unavailable for monitoring real-time changes in your keyword positions.",
+    "→ Données de classement indisponibles": "→ Ranking data unavailable",
+    "Aucune alerte conversion observée. Connectez le suivi comportemental pour commencer la collecte.": "No conversion alerts detected. Connect behavioral tracking to start collecting data.",
+    "→ Aucun revenu relié aux événements": "→ No revenue linked to events",
+    "→ Aucune friction mesurée": "→ No measured friction",
+    "→ Aucune donnée disponible": "→ No data available",
+    "Aucune alerte locale critique. Connectez Google Business Profile pour une surveillance continue de vos fiches.": "No critical local alerts. Connect Google Business Profile to keep your listings monitored.",
+    "→ Connectez GBP": "→ Connect GBP",
+    "Aucun concurrent configuré. Ajoutez des concurrents pour activer l'intelligence concurrentielle.": "No competitors configured. Add competitors to enable competitive intelligence.",
+    "Aucun concurrent configuré. Ajoutez des concurrents pour activer la veille concurrentielle.": "No competitors configured. Add competitors to enable competitor monitoring.",
+    "→ Aucun concurrent configuré": "→ No competitors configured",
+    "Rapport risques complet": "Full risk report",
+    "Plan défensif IA": "AI defense plan",
+    "Alerter équipe": "Alert the team",
+    "→ basés sur vos données réelles": "→ based on your real data",
+    "Connectez vos mots-clés": "Connect your keywords",
+    "Aucune action Quick Win ne peut être confirmée avec les données disponibles.": "No Quick Win action can be confirmed with the available data.",
+    "Ajoutez vos concurrents pour obtenir une analyse comparative détaillée.": "Add competitors for a detailed comparative analysis.",
+    "Aucun thème récurrent détecté dans les avis enregistrés.": "No recurring themes found in saved reviews.",
+    "Ajouter des attributs alt descriptifs sur toutes les images": "Add descriptive alt attributes to all images",
+    "Données structurées Schema.org": "Schema.org structured data",
+    "Données insuffisantes": "Insufficient data",
+    "Rapport multi-sites": "Multi-site report",
+    "Sélectionnez les audits terminés à inclure; seules ces mesures seront consolidées.": "Select the completed audits to include; only these measurements will be consolidated.",
+    "Consolider les sites et créer un portail": "Consolidate sites and create a portal",
+    "Email client": "Client email",
+    "Expression cron": "Cron expression",
+    "Planifier la génération et l’envoi": "Schedule generation and delivery",
+    "La livraison planifiée est désactivée par la configuration du serveur.": "Scheduled delivery is disabled by the server configuration.",
+    "Révoqué": "Revoked",
+    "Révoquer le portail": "Revoke portal",
+    "Jamais exécuté": "Never run",
+    "Suspendre": "Pause",
+    "Rapport multi-sites créé. Portail client : {url}": "Multi-site report created. Client portal: {url}",
+    "Impossible de créer le rapport et le portail": "Could not create the report and portal",
+    "Génération et livraison planifiées": "Generation and delivery scheduled",
+    "Impossible de planifier la livraison": "Could not schedule delivery",
+    "Impossible de révoquer le portail": "Could not revoke the portal",
+    "Impossible de modifier la planification": "Could not update the schedule",
+    "Génère des packs persistés, des rapports multi-sites, des portails clients en lecture seule et des livraisons planifiées.": "Creates saved packs, multi-site reports, read-only client portals, and scheduled deliveries.",
+    "Génère des packs persistés, des rapports multi-sites, des portails clients et des livraisons planifiées.": "Creates saved packs, multi-site reports, client portals, and scheduled deliveries.",
+    "Packs persistés": "Saved packs",
+    "Rapports multi-sites": "Multi-site reports",
+    "Portail client en lecture seule": "Read-only client portal",
+    "Livraison planifiée": "Scheduled delivery",
+    "Prévision indisponible — données insuffisantes": "Forecast unavailable — insufficient data",
+    "Au moins 14 jours de données GSC et GA4 valides (sessions, conversions et revenus) sont nécessaires.": "At least 14 days of valid GSC and GA4 data (sessions, conversions, and revenue) are required.",
+    "Attribution financière : données insuffisantes": "Financial attribution: insufficient data",
+    "Les événements comportementaux utilisent un identifiant de session du tracker; les revenus GA4 disponibles sont agrégés et ne permettent pas une jointure exacte. Aucune perte observée ou estimée ne sera affichée sans cette preuve.": "Behavioral events use a tracker session identifier; available GA4 revenue is aggregated and cannot be joined exactly. No observed or estimated loss will be shown without this evidence.",
+    "Créer un dashboard": "Create a dashboard",
+    "Ajouter des widgets": "Add widgets",
+    "Données historiques insuffisantes pour générer une prévision.": "Not enough historical data to generate a forecast.",
+    "→ Données insuffisantes": "→ Insufficient data",
+    "Aucun rapport généré pour le moment. Créez votre premier rapport depuis la section Rapports.": "No reports generated yet. Create your first report in the Reports section.",
+    "→ Aucun rapport": "→ No reports",
+    "Aucune alerte SSL": "No SSL alerts",
+    "Activité et rôles équipe": "Team activity and roles",
+    "Aucune automatisation configurée. Les actions IA apparaîtront ici dès leur exécution.": "No automations configured. AI actions will appear here once they run.",
+    "Créer une automatisation": "Create an automation",
+    "→ Aucune automatisation": "→ No automations",
+    "Aucun rapport généré ce mois. Créez votre premier rapport pour partager les résultats avec vos clients.": "No reports generated this month. Create your first report to share results with your clients.",
+    "→ Aucune": "→ None",
+    "→ Aucun": "→ None",
+    "📄 Créer un rapport mensuel": "📄 Create a monthly report",
+    "Créer un rapport mensuel pour mon client": "Create a monthly report for my client",
+    "↑ Aucun": "↑ None",
+    "Sans GBP configuré, votre visibilité locale sur Google Maps est limitée. Connectez votre fiche GBP pour surveiller les avis et positions locales.": "Without a configured Google Business Profile, your local Google Maps visibility is limited. Connect your listing to monitor reviews and local rankings.",
+    "Sans suivi de positions, vous ne pouvez pas détecter les chutes de ranking. Ajoutez vos mots-clés cibles pour activer la veille.": "Without rank tracking, you can't detect ranking drops. Add your target keywords to enable monitoring.",
+    "Aucun concurrent configuré": "No competitors configured",
+    "Sans veille concurrentielle, vous ne détectez pas les mouvements de vos concurrents. Ajoutez vos concurrents principaux.": "Without competitor monitoring, you can't detect competitors' moves. Add your main competitors.",
+    "{count} site{plural} · Score moyen {score}/100": "{count} site{plural} · Average score {score}/100",
+    "Score {score}/100": "Score {score}/100",
+    "{down} DOWN · {count} monitor{plural} actif{plural}": "{down} DOWN · {count} active monitor{plural}",
+    "Aucun audit — Lancez votre premier audit": "No audits — run your first audit",
+    "Données de classement disponibles": "Ranking data available",
+    "Données locales indisponibles": "Local data unavailable",
+    "{name} — {count} concurrent{plural} suivi{plural}": "{name} — {count} competitor{plural} tracked",
+    "Taux global : {rate}": "Overall rate: {rate}",
+    "{count} rapport{plural} généré{plural}": "{count} report{plural} generated",
+    "{active} alerte{activePlural} · {firing} déclenchée{firingPlural}": "{active} alert{activePlural} · {firing} triggered{firingPlural}",
+    "{total} mission{totalPlural} · {done} terminée{donePlural}": "{total} mission{totalPlural} · {done} completed",
+    "{count} workflow{plural} actif{plural}": "{count} active workflow{plural}",
+    "Aucun workflow actif": "No active workflows",
+    "{count} avis Google sans réponse{plural}": "{count} unanswered Google review{plural}",
+    "Les avis sans réponse dégradent votre note moyenne et la confiance client. Répondez dans les 48h pour maintenir votre réputation.": "Unanswered reviews lower your average rating and customer trust. Reply within 48 hours to protect your reputation.",
+    "Latence élevée — {count} site{plural}": "High latency — {count} site{plural}",
+    "dépasse le seuil {threshold}ms. Cela impacte les Core Web Vitals et la conversion.": "exceeds the {threshold} ms threshold. This affects Core Web Vitals and conversions.",
+    "{critical} risque{criticalPlural} critique{criticalPlural} et {alerts} alerte{alertPlural} détectée{alertPlural} à partir de vos données réelles.": "{critical} critical risk{criticalPlural} and {alerts} alert{alertPlural} detected from your real data.",
+    "Aucun risque détecté pour le moment — les analyses s'affineront avec vos données.": "No risks detected yet — insights will improve as more data becomes available.",
+    "Les analyses s'affineront avec vos données — ajoutez monitors, mots-clés et concurrents pour activer la détection.": "Insights will improve as you add data — add monitors, keywords, and competitors to enable detection.",
+    "Conversion Opportunity Engine": "Conversion Opportunity Engine",
+    "Opportunités de conversion": "Conversion opportunities",
+    "Pages avec suffisamment de sessions mais un taux de conversion mesuré faible.": "Pages with enough sessions but a measured low conversion rate.",
+    "Chargement des données GA4…": "Loading GA4 data…",
+    "Sessions minimales": "Minimum sessions",
+    "Taux maximal (%)": "Maximum rate (%)",
+    "Données GA4 mesurées sur les 28 derniers jours.": "Measured GA4 data for the last 28 days.",
+    "Aucune page mesurée ne correspond aux critères.": "No measured pages match the criteria.",
+    "Impossible de charger les données GA4.": "Could not load GA4 data.",
+    "Impact des changements SEO": "SEO Change Impact",
+    "Comparez les scores et métriques mesurés entre les deux derniers audits terminés.": "Compare scores and measured metrics between the two latest completed audits.",
+    "Chargement des audits…": "Loading audits…",
+    "Paramètres de comparaison": "Comparison settings",
+    "Période observée (jours)": "Lookback window (days)",
+    "Seuil minimal de variation du score": "Minimum score change threshold",
+    "Enregistrer": "Save",
+    "Comparaisons fondées uniquement sur les audits terminés de votre organisation.": "Comparisons are based only on completed audits in your organization.",
+    "Comparaisons SEO mesurées": "Measured SEO comparisons",
+    "Score SEO": "SEO score",
+    "Problèmes critiques mesurés": "Measured critical issues",
+    "Aucun audit plus récent pour cette URL": "No more recent audit for this URL",
+    "Cet add-on n'est pas encore ouvert à la vente pour votre organisation.": "This add-on is not yet available for sale for your organization.",
+    "Cet add-on n’est pas disponible avec votre forfait actuel.": "This add-on is not available with your current plan.",
+    "Cet add-on n’est pas activé pour votre organisation.": "This add-on is not enabled for your organization.",
+    "Voir les add-ons": "View add-ons",
+    "Problèmes signalés par l’audit": "Issues flagged by the audit",
+    "problèmes signalés": "issues flagged",
+    "Session expirée. Reconnectez-vous.": "Session expired. Please sign in again.",
+    "Google Analytics 4 n’est pas connecté : aucune donnée de conversion à analyser.": "Google Analytics 4 is not connected: no conversion data to analyze.",
+    "Connecter Google Analytics 4": "Connect Google Analytics 4",
+    "Google Analytics 4 est connecté, mais aucune page n’a été renvoyée sur les 28 derniers jours.": "Google Analytics 4 is connected, but no page was returned for the last 28 days.",
+    "Google Search Console n’est pas connecté : aucune mesure à comparer à vos objectifs.": "Google Search Console is not connected: no measurements to compare with your goals.",
+    "Google Search Console est connecté, mais aucune donnée n’a été synchronisée sur les 28 derniers jours.": "Google Search Console is connected, but no data was synced for the last 28 days.",
+    "Ouvrir Local SEO": "Open Local SEO",
+    "Synchronisez les fiches Google avant de charger leurs performances.": "Sync your Google profiles before loading their performance.",
     "Score de vitesse": "Speed score",
     "Deux audits terminés sont nécessaires pour afficher un impact mesuré.": "Two completed audits are needed to show measured impact.",
     "Paramètres enregistrés.": "Settings saved.",
@@ -24289,8 +24872,6 @@ function bindGlobalEvents() {
     "🔔 Canaux d’alerte multi-canal": "🔔 Multi-channel alerting",
     "Escalade intelligente · Groupage d’alertes · Réduction du bruit IA": "Smart escalation · Alert grouping · AI noise reduction",
     "{count} monitors configurés": "{count} monitors configured",
-    "#flowpoint-alerts actif": "#flowpoint-alerts active",
-    "Bot FlowPoint connecté": "FlowPoint bot connected",
     "URL non configurée": "URL not configured",
     "Intégration active": "Integration active",
     "Disponible Ultra": "Available on Ultra",
@@ -24718,7 +25299,6 @@ function bindGlobalEvents() {
     "{count} monitors sélectionnés": "{count} monitors selected",
     "Tout tester": "Test all",
     "Impossible de charger les régions. Vérifiez Better Stack et l’accès à l’add-on.": "Could not load regions. Check Better Stack and access to the add-on.",
-    "Webhook configuré": "Webhook configured",
     "Pro requis →": "Pro required →",
     "🤖 Surveillance prédictive": "🤖 Predictive monitoring",
     "Détection d’anomalies par IA avant les incidents": "AI anomaly detection before incidents",
@@ -25022,6 +25602,30 @@ function bindGlobalEvents() {
     "Aucune perte en euros n’est calculée sans donnée de revenu reliée à ces événements.": "No euro losses are calculated without revenue data linked to these events.",
     "Aucune perte financière n’est affichée en aperçu sans données de revenus mesurées.": "No financial loss is shown in preview without measured revenue data.",
     "Aucune prévision affichée : il faut des conversions observées et une période de référence suffisante.": "No forecast is shown: observed conversions and a sufficient baseline period are required.",
+    "À configurer dans Paramètres › Intégrations": "Configure in Settings › Integrations",
+    "Rôle modifié !": "Role updated!",
+    "Aucune tendance mesurée. Connectez Google Search Console et synchronisez au moins deux périodes de 28 jours.": "No trend measured. Connect Google Search Console and sync at least two 28-day periods.",
+    "Aucune opportunité calculée pour le moment.": "No opportunity calculated yet.",
+    "Aucune tendance mesurée pour le moment. Connectez Google Search Console et synchronisez vos données.": "No trend measured yet. Connect Google Search Console and sync your data.",
+    "Forecasting Lab — Ultra ou add-on AI Forecasting requis": "Forecasting Lab — Ultra or AI Forecasting add-on required",
+    "Journal d'accès": "Access log",
+    "📋 Enregistrer un rapport": "📋 Save a report",
+    "Optimisation de contenu SEO": "SEO content optimization",
+    "Générer des missions SEO": "Generate SEO missions",
+    "Génération de missions indisponible": "Mission generation unavailable",
+    "Impossible de retrouver l’URL de cet audit.": "Unable to find this audit's URL.",
+    "Cette analyse utilise le quota DataForSEO. Continuer ?": "This analysis uses your DataForSEO quota. Continue?",
+    "Score contenu": "Content score",
+    "Mots": "Words",
+    "Titres": "Headings",
+    "Analyse indisponible": "Analysis unavailable",
+    "Aucun domaine disponible pour générer les missions.": "No domain available to generate missions.",
+    "Cette action utilise le quota DataForSEO. Continuer ?": "This action uses your DataForSEO quota. Continue?",
+    "Génération des missions SEO…": "Generating SEO missions…",
+    "Génération indisponible": "Generation unavailable",
+    "Créer du contenu optimisé pour": "Create optimized content for",
+    "Aucune nouvelle mission SEO à créer.": "No new SEO mission to create.",
+    "missions SEO créées.": "SEO missions created.",
     "Bientôt disponible — visualisez votre entonnoir de conversion étape par étape depuis vos sources analytics.": "Coming soon — view your conversion funnel step by step using your analytics sources.",
     "Bon niveau technique. Connectez GA4 ou Matomo pour voir votre entonnoir en temps réel et identifier les étapes perdantes.": "Your technical foundation is in good shape. Connect GA4 or Matomo to view your funnel in real time and identify drop-off points.",
     "Bouton mort": "Dead button",
@@ -25504,9 +26108,740 @@ function bindGlobalEvents() {
     "Seuls les administrateurs peuvent gérer les domaines.": "Only administrators can manage domains.",
     "Saisissez un nom de domaine valide, sans protocole ni chemin.": "Enter a valid domain name without a protocol or path.",
     "Sous-domaine enregistré. Ajoutez le TXT puis vérifiez la propriété.": "Subdomain saved. Add the TXT record, then verify ownership.",
-    "Bêta sur Stripe TEST, réservée aux organisations Ultra autorisées.": "Stripe TEST beta; authorized Ultra organizations only.",
+    "Domaine personnalisé pour vos portails clients — bientôt disponible.": "Custom domain for your client portals — coming soon.",
     "Preuve de propriété DNS TXT avant provisionnement": "DNS TXT ownership verification before provisioning",
     "Provisionnement Render, HTTPS et routage isolé en certification Beta": "Render provisioning, HTTPS, and tenant-isolated routing in Beta certification",
+    // ── F3: traductions EN des panneaux modifiés (add-ons, facturation, rapports) ──
+    "Ce que vous obtenez": "What you get",
+    "Prix": "Price",
+    // Catalogue des add-ons (Facturation) : noms, descriptions, atouts et fonctionnalités.
+    "+1 000 audits mensuels": "+1,000 monthly audits",
+    "+1 000 audits mensuels par pack": "+1,000 monthly audits per pack",
+    "+1 000 exports": "+1,000 exports",
+    "+1 000 exports par pack": "+1,000 exports per pack",
+    "+10 Emplacements GBP": "+10 GBP locations",
+    "+10 Monitors": "+10 Monitors",
+    "+200 audits mensuels": "+200 monthly audits",
+    "+200 audits mensuels par pack": "+200 monthly audits per pack",
+    "+200 exports PDF": "+200 PDF exports",
+    "+200 exports PDF par pack": "+200 PDF exports per pack",
+    "+5 Sièges": "+5 Seats",
+    "+50 Monitors": "+50 Monitors",
+    "1 an d'historique complet": "1 year of full history",
+    "10 fiches GBP gérées depuis FlowPoint": "10 GBP listings managed from FlowPoint",
+    "10 fiches GBP optimisées": "10 optimized GBP listings",
+    "10 monitors simultanés": "10 simultaneous monitors",
+    "10 sites couverts": "10 sites covered",
+    "1000+ apps disponibles (Zapier + Make)": "1000+ apps available (Zapier + Make)",
+    "1000+ intégrations": "1000+ integrations",
+    "12 templates premium (Executive, Local, SEO…)": "12 premium templates (Executive, Local, SEO…)",
+    "12 templates pro inclus": "12 pro templates included",
+    "15 régions de monitoring (EU, US, APAC…)": "15 monitoring regions (EU, US, APAC…)",
+    "3 mois d'historique": "3 months of history",
+    "365 jours d'historique. Analyses long-terme et tendances annuelles.": "365 days of history. Long-term analyses and yearly trends.",
+    "5 sièges supplémentaires immédiats": "5 extra seats immediately",
+    "5 utilisateurs suppl.": "5 extra users",
+    "50 monitors simultanés": "50 simultaneous monitors",
+    "50 sites couverts": "50 sites covered",
+    "90 jours d'historique audits": "90 days of audit history",
+    "AB Testing IA": "AI A/B Testing",
+    "AI Automation Workflows": "AI Automation Workflows",
+    "AI CRO Strategist": "AI CRO Strategist",
+    "AI Content Strategist": "AI Content Strategist",
+    "AI Executive Reporting": "AI Executive Reporting",
+    "AI Forecasting Engine": "AI Forecasting Engine",
+    "AI GBP Posting": "AI GBP Posting",
+    "AI Market Intelligence": "AI Market Intelligence",
+    "API": "API",
+    "Accès par rôle": "Role-based access",
+    "Actions : créer tâche, envoyer email, notifier": "Actions: create task, send email, notify",
+    "Activation immédiate": "Immediate activation",
+    "Advanced SEO Lab": "Advanced SEO Lab",
+    "Agence": "Agency",
+    "Agency Portfolio Priorities": "Agency Portfolio Priorities",
+    "Agency Reporting Packs": "Agency Reporting Packs",
+    "Ajoutez 1 000 audits par mois pour les gros portefeuilles. Cumulable.": "Add 1,000 audits per month for large portfolios. Stackable.",
+    "Ajoutez 1 000 exports par mois. Cumulable.": "Add 1,000 exports per month. Stackable.",
+    "Ajoutez 200 audits par mois. Cumulable : chaque pack ajoute sa capacité.": "Add 200 audits per month. Stackable: each pack adds its own capacity.",
+    "Ajoutez 200 exports PDF par mois. Cumulable.": "Add 200 PDF exports per month. Stackable.",
+    "Ajoutez 5 membres d'équipe avec rôles et permissions granulaires.": "Add 5 team members with granular roles and permissions.",
+    "Alertes avis non répondus": "Unanswered review alerts",
+    "Alertes avis négatifs en temps réel": "Real-time negative review alerts",
+    "Alertes conditionnelles avancées": "Advanced conditional alerts",
+    "Alertes de baisse des actions locales": "Local action drop alerts",
+    "Alertes email instantanées": "Instant email alerts",
+    "Alertes géo-localisées": "Geo-located alerts",
+    "Alertes perte de position Maps": "Maps position loss alerts",
+    "Alertes seuils SLA personnalisables": "Customizable SLA threshold alerts",
+    "Alertes vers vos outils": "Alerts to your tools",
+    "Analyse de la page (titres, formulaires, appels à l’action)": "Page analysis (titles, forms, calls to action)",
+    "Analyse du Local Pack position par position": "Position-by-position Local Pack analysis",
+    "Analyse du comportement réel des visiteurs": "Analysis of real visitor behavior",
+    "Analyse sentiment de chaque avis": "Sentiment analysis of each review",
+    "Analyses de tendances annuelles": "Yearly trend analyses",
+    "Annulable à tout moment": "Cancel at any time",
+    "Archivage automatique certifié": "Certified automatic archiving",
+    "Attribution d'un rôle à chaque membre de l'équipe": "Assign a role to each team member",
+    "Aucun gain financier estimé sans conversion reliée": "No estimated financial gain without a linked conversion",
+    "Aucune donnée de trafic inventée": "No made-up traffic data",
+    "Aucune donnée sans source mesurée": "No data without a measured source",
+    "Aucune estimation de revenus non mesurés": "No estimate of unmeasured revenue",
+    "Aucune mission sans données réelles": "No mission without real data",
+    "Aucune performance estimée": "No estimated performance",
+    "Aucune perte de données garantie": "No data loss guaranteed",
+    "Aucune perte financière inventée": "No made-up financial loss",
+    "Audits automatiques planifiés": "Scheduled automatic audits",
+    "Automation": "Automation",
+    "Backlink Intelligence": "Backlink Intelligence",
+    "Behavioral AI": "Behavioral AI",
+    "Best value": "Best value",
+    "Bibliothèque de 12 templates agence premium. Rapports Executive, KPI, et Local SEO.": "Library of 12 premium agency templates. Executive, KPI and Local SEO reports.",
+    "Briefs SEO générés automatiquement par IA": "SEO briefs generated automatically by AI",
+    "Brouillons de posts Google Business Profile assistés par IA, avec calendrier de programmation. La publication sur Google exige une fiche connectée et l’accès API Google Business Profile (non ouvert à la vente pour le moment).": "AI-assisted Google Business Profile post drafts, with a scheduling calendar. Publishing to Google requires a connected listing and Google Business Profile API access (not yet open for sale).",
+    "Brouillons de posts assistés par IA": "AI-assisted post drafts",
+    "Brouillons de posts rédigés avec l’IA": "Post drafts written with AI",
+    "CRM Intégrations": "CRM Integrations",
+    "Calcul de significativité en temps réel": "Real-time significance calculation",
+    "Calendrier de programmation": "Scheduling calendar",
+    "Calendrier éditorial IA sur 3 mois": "3-month AI editorial calendar",
+    "Capacité": "Capacity",
+    "Classez les sites clients selon les audits SEO et les clics organiques GSC réellement mesurés.": "Rank client sites using the SEO audits and organic GSC clicks actually measured.",
+    "Clics GSC mesurés sur 30 jours": "GSC clicks measured over 30 days",
+    "Clics et position moyenne sur 28 jours": "Clicks and average position over 28 days",
+    "Collaboration": "Collaboration",
+    "Collecte par snippet (après consentement du visiteur) : pages vues, clics, rage clicks, scroll, formulaires. Parcours, friction et segments appareils sont calculés sur les événements reçus.": "Snippet-based collection (after visitor consent): page views, clicks, rage clicks, scroll, forms. Journeys, friction and device segments are computed from the events received.",
+    "Collecte uniquement après consentement du visiteur": "Collection only after visitor consent",
+    "Comparaison de deux audits distincts": "Comparison of two distinct audits",
+    "Comparaison de périodes GSC": "GSC period comparison",
+    "Comparaison vs concurrents sur la carte": "Comparison vs competitors on the map",
+    "Comparaisons temporelles dans le dashboard": "Time comparisons in the dashboard",
+    "Compatible Azure AD, Okta, Google Workspace": "Compatible with Azure AD, Okta, Google Workspace",
+    "Confiance indiquée pour chaque signal": "Confidence shown for each signal",
+    "Connectez FlowPoint à 1000+ applications. CRM, Slack, Notion, HubSpot, et plus.": "Connect FlowPoint to 1000+ applications. CRM, Slack, Notion, HubSpot, and more.",
+    "Conservez 90 jours d'historique pour tous vos audits, monitors, et rapports.": "Keep 90 days of history for all your audits, monitors and reports.",
+    "Contrôle d'accès par rôle : rôles personnalisés, permissions par section et journal d'accès. Inclus avec Pro et Ultra.": "Role-based access control: custom roles, per-section permissions and an access log. Included with Pro and Ultra.",
+    "Conversion": "Conversion",
+    "Conversion et revenu uniquement si GA4 est mesuré": "Conversion and revenue only if GA4 is measured",
+    "Création automatique des variantes": "Automatic variant creation",
+    "Création de missions en un clic": "One-click mission creation",
+    "Cumulable (jusqu'à 20 packs)": "Stackable (up to 20 packs)",
+    "Cumulable avec les autres packs": "Stackable with the other packs",
+    "Custom Domain": "Custom Domain",
+    "Difficulté et volume mesurés par DataForSEO": "Difficulty and volume measured by DataForSEO",
+    "Données fournies par DataForSEO": "Data provided by DataForSEO",
+    "Détection CDN et cache edge": "CDN and edge cache detection",
+    "Détection des CTR faibles par position moyenne": "Detection of low CTRs by average position",
+    "Détection des baisses de performance": "Detection of performance drops",
+    "Détection des pertes de clics et de positions": "Detection of click and position losses",
+    "Détection des pertes de position": "Detection of position losses",
+    "En-têtes personnalisés par webhook": "Custom headers per webhook",
+    "Enterprise": "Enterprise",
+    "Envoi automatique PDF mensuel": "Monthly automatic PDF delivery",
+    "Escalade automatique par équipe": "Automatic escalation by team",
+    "Export CSV de toutes les données": "CSV export of all data",
+    "Export PDF pour vos clients": "PDF export for your clients",
+    "Export illimité CSV / JSON": "Unlimited CSV / JSON export",
+    "Expériences A/B avec lecture statistique": "A/B experiments with statistical reading",
+    "Expérimentation": "Experimentation",
+    "Filtre par type d'événement": "Filter by event type",
+    "GA4": "GA4",
+    "GBP": "GBP",
+    "GBP Performance & Leads": "GBP Performance & Leads",
+    "GSC": "GSC",
+    "Global Monitoring": "Global Monitoring",
+    "Génère des missions SEO à partir de vos mots-clés Google Search Console récents, avec difficulté et volume mesurés par DataForSEO.": "Generates SEO missions from your recent Google Search Console keywords, with difficulty and volume measured by DataForSEO.",
+    "Génère à la demande une synthèse IA fondée sur les audits, monitors et données GA4/Search Console réellement connectés, puis la sauvegarde dans Rapports (consultation et PDF). Sans email, Slack ni planning automatique.": "Generates on demand an AI summary based on the audits, monitors and GA4/Search Console data actually connected, then saves it in Reports (view and PDF). No email, Slack or automatic schedule.",
+    "Gérez 10 fiches Google Business Profile supplémentaires avec automatisation IA.": "Manage 10 extra Google Business Profile listings with AI automation.",
+    "Heatmap": "Heatmap",
+    "Heatmap de visibilité Maps par zone": "Maps visibility heatmap by area",
+    "Heatmaps de visibilité locale. Analysez votre présence dans le Local Pack par zone.": "Local visibility heatmaps. Analyze your Local Pack presence by area.",
+    "Historique d'activité par membre": "Activity history per member",
+    "Historique des vérifications sauvegardé": "Check history saved",
+    "Historique monitors et alertes": "Monitor and alert history",
+    "Historique uptime complet": "Full uptime history",
+    "Hypothèses A/B générées par IA": "AI-generated A/B hypotheses",
+    "IA": "AI",
+    "IA Auto": "Auto AI",
+    "IA de sentiment sur vos avis Google. Réponses automatiques et alertes critiques.": "AI sentiment analysis of your Google reviews. Automatic replies and critical alerts.",
+    "Indice de confiance affiché": "Confidence index shown",
+    "Indisponible sans fournisseur configuré, jamais estimé": "Unavailable without a configured provider, never estimated",
+    "Informations de fiches à compléter": "Listing information to complete",
+    "Intégration WordPress / Webflow": "WordPress / Webflow integration",
+    "Invitations par email en 1 clic": "One-click email invitations",
+    "Journal d'accès des actions sur les rôles": "Access log of role actions",
+    "Jusqu'à 10 000 mots-clés suivis": "Up to 10,000 tracked keywords",
+    "Keyword Domination Engine": "Keyword Domination Engine",
+    "Latence par région en temps réel": "Real-time latency by region",
+    "Liens dofollow": "Dofollow links",
+    "Limite affichée : les audits ne détaillent pas les règles": "Limit shown: audits do not detail the rules",
+    "Liste de vos webhooks enregistrés": "List of your registered webhooks",
+    "Livraison automatique aux clients": "Automatic delivery to clients",
+    "Local": "Local",
+    "Local Domination Maps": "Local Domination Maps",
+    "Local Landing Opportunities": "Local Landing Opportunities",
+    "Local Presence Optimizer": "Local Presence Optimizer",
+    "Logo et couleurs de votre agence": "Your agency's logo and colors",
+    "Logs de connexion centralisés": "Centralized login logs",
+    "Marquage « résolu » par opportunité": "“Resolved” marking per opportunity",
+    "Mesures non disponibles affichées comme telles": "Unavailable measurements shown as such",
+    "Missions SEO issues de vos mots-clés GSC": "SEO missions from your GSC keywords",
+    "Monitoring": "Monitoring",
+    "Monitoring 15 régions": "15-region monitoring",
+    "Mots-clés issus de Google Search Console": "Keywords from Google Search Console",
+    "Mouvements des concurrents suivis": "Tracked competitor movements",
+    "No-code": "No-code",
+    "Nombre de backlinks et de domaines référents": "Number of backlinks and referring domains",
+    "Nombre de problèmes avant et après": "Number of issues before and after",
+    "Nécessite Search Console connecté (14 jours minimum)": "Requires a connected Search Console (14 days minimum)",
+    "Objectifs configurables": "Configurable goals",
+    "Objectifs configurables par mot-clé": "Goals configurable per keyword",
+    "Opportunités calculées sur vos données": "Opportunities computed from your data",
+    "Opportunités classées par événements observés": "Opportunities ranked by observed events",
+    "Opportunités fondées sur les recherches disponibles": "Opportunities based on available searches",
+    "Organic Campaign Tracker": "Organic Campaign Tracker",
+    "Pack PDF +200": "+200 PDF pack",
+    "Pack audits +1 000": "+1,000 audits pack",
+    "Pack audits +200": "+200 audits pack",
+    "Pack exports +1 000": "+1,000 exports pack",
+    "Pack monitoring massif pour agences. Alertes avancées, SLA, et rapport disponibilité.": "Massive monitoring pack for agencies. Advanced alerts, SLA and availability report.",
+    "Page de connexion aux couleurs de votre agence": "Login page in your agency's colors",
+    "Pages avec faible conversion observée": "Pages with low observed conversion",
+    "Pages de service ou de zone à examiner": "Service or area pages to review",
+    "Parcours, abandons de formulaire et friction observés": "Observed journeys, form abandonment and friction",
+    "Performances et objectifs locaux mesurés": "Measured local performance and goals",
+    "Permissions Avancées": "Advanced Permissions",
+    "Permissions granulaires par workspace": "Granular permissions per workspace",
+    "Personnalisation par client": "Per-client customization",
+    "Plan d'actions par mot-clé": "Action plan per keyword",
+    "Pondération de priorité configurable par domaine": "Configurable priority weighting per domain",
+    "Portail client sur votre propre domaine. SSL via votre hébergeur/proxy (Cloudflare, Caddy, Nginx).": "Client portal on your own domain. SSL via your host/proxy (Cloudflare, Caddy, Nginx).",
+    "Posts non programmés conservés en brouillon": "Unscheduled posts kept as drafts",
+    "Priorisation des mots-clés en positions 4 à 20": "Prioritization of keywords in positions 4 to 20",
+    "Priorisation mesurée des sites clients": "Measured prioritization of client sites",
+    "Priorisation par opportunité locale": "Prioritization by local opportunity",
+    "Priorisation selon les données observées": "Prioritization based on observed data",
+    "Priorisez les informations manquantes ou incomplètes sur vos fiches Google Business Profile.": "Prioritize missing or incomplete information on your Google Business Profile listings.",
+    "Priorisez les pages à optimiser à partir des sessions et conversions GA4 réellement mesurées.": "Prioritize the pages to optimize based on the GA4 sessions and conversions actually measured.",
+    "Priorités fondées sur les données disponibles": "Priorities based on available data",
+    "Pro": "Pro",
+    "Pro / Ultra": "Pro / Ultra",
+    "Pro inclus": "Pro included",
+    "Projection de trafic à partir de Search Console": "Traffic projection from Search Console",
+    "Projection statistique du trafic (clics Search Console) sur 90 jours en trois scénarios. Conversions et revenu projetés uniquement avec au moins 14 jours GA4 mesurés.": "Statistical traffic projection (Search Console clicks) over 90 days in three scenarios. Conversions and revenue are projected only with at least 14 days of measured GA4.",
+    "Provisioning/déprovisioning automatique (SCIM)": "Automatic provisioning/deprovisioning (SCIM)",
+    "Prédictif": "Predictive",
+    "Publication de posts GBP automatisée": "Automated GBP post publishing",
+    "Publication sur Google uniquement si l’API est accessible : sinon échec explicite, jamais marqué publié": "Publishing to Google only if the API is reachable: otherwise an explicit failure, never marked as published",
+    "Quota de rapports et de crédits IA appliqué": "Report and AI credit quota applied",
+    "ROI": "ROI",
+    "Rang du domaine": "Domain rank",
+    "Rapport PDF disponibilité mensuel": "Monthly availability PDF report",
+    "Rapport d'évolution YoY automatique": "Automatic YoY evolution report",
+    "Rapport géo-disponibilité PDF": "Geo-availability PDF report",
+    "Rapport impact par test": "Impact report per test",
+    "Rapport incidents horodaté": "Timestamped incident report",
+    "Rapport tendance note mensuel": "Monthly rating trend report",
+    "Rapport visibilité locale hebdomadaire": "Weekly local visibility report",
+    "Rapports PDF 100% white-label. Logo, couleurs, et domaine personnalisés.": "100% white-label PDF reports. Custom logo, colors and domain.",
+    "Rapports SLA automatiques, incidents, et analytics disponibilité avancés.": "Automatic SLA reports, incidents and advanced availability analytics.",
+    "Rapports enregistrés à la demande": "Reports saved on demand",
+    "Rapports envoyés sans intervention": "Reports sent without intervention",
+    "Rapports multi-sites consolidés": "Consolidated multi-site reports",
+    "Rapports à votre marque": "Reports under your brand",
+    "Recherches locales propices à une page": "Local searches suited to a page",
+    "Recommandations CRO issues des événements réellement collectés (snippet Behavioral requis) et de l’analyse de la page, avec suivi de statut et expériences A/B.": "CRO recommendations drawn from the events actually collected (Behavioral snippet required) and from the page analysis, with status tracking and A/B experiments.",
+    "Recommandations IA fondées sur les événements (si l’IA est configurée)": "AI recommendations based on events (if AI is configured)",
+    "Recommandations IA à la demande par page (quota IA), jamais de chiffres inventés": "On-demand AI recommendations per page (AI quota), never made-up figures",
+    "Recommandations fondées sur vos événements": "Recommendations based on your events",
+    "Recommandations par établissement": "Recommendations per business",
+    "Reporting": "Reporting",
+    "Repère les baisses de clics, de positions et les CTR faibles par rapport aux pages GSC comparables.": "Spots drops in clicks and positions, and low CTRs compared with comparable GSC pages.",
+    "Repère les frictions de conversion observées": "Spots observed conversion friction",
+    "Repère les pages où des abandons et frictions sont observés dans vos événements. Le revenu GA4 est affiché s’il est connecté ; aucune perte en euros n’est estimée sans donnée reliée.": "Spots pages where abandonment and friction are observed in your events. GA4 revenue is shown if connected; no loss in euros is estimated without linked data.",
+    "Repérez les recherches locales réelles qui justifient une page de service ou de zone.": "Spot the real local searches that justify a service or area page.",
+    "Revenu GA4 affiché séparément quand disponible": "GA4 revenue shown separately when available",
+    "Revenue Leak AI": "Revenue Leak AI",
+    "Review Intelligence": "Review Intelligence",
+    "Réponses IA personnalisées en 1 clic": "Personalized AI replies in 1 click",
+    "Rôles Admin / Editor / Viewer": "Admin / Editor / Viewer roles",
+    "Rôles par défaut : Administrateur, Membre, Observateur": "Default roles: Administrator, Member, Observer",
+    "Rôles personnalisés avec permissions par section": "Custom roles with per-section permissions",
+    "SAML 2.0 / OIDC": "SAML 2.0 / OIDC",
+    "SEO": "SEO",
+    "SERP gap par article ciblé": "SERP gap per targeted article",
+    "SLA tracking automatique par client": "Automatic SLA tracking per client",
+    "SSL via Cloudflare, Caddy ou Let's Encrypt (configuration manuelle)": "SSL via Cloudflare, Caddy or Let's Encrypt (manual configuration)",
+    "SSO SAML": "SAML SSO",
+    "SSO SAML 2.0 et OIDC natif": "SAML 2.0 and native OIDC SSO",
+    "Sauvegarde persistante dans Rapports + PDF": "Persistent saving in Reports + PDF",
+    "Score complétude fiche en temps réel": "Real-time listing completeness score",
+    "Score de pertinence avant publication": "Relevance score before publishing",
+    "Score de priorité (aide au tri, pas une prévision)": "Priority score (sorting aid, not a forecast)",
+    "Score disponibilité mensuel": "Monthly availability score",
+    "Score réputation par établissement": "Reputation score per business",
+    "Scores et problèmes critiques issus des audits": "Scores and critical issues from the audits",
+    "Scénarios prudent, réaliste et ambitieux": "Cautious, realistic and ambitious scenarios",
+    "Segments par appareil": "Segments by device",
+    "Sentiment IA": "AI sentiment",
+    "Sessions et conversions GA4 mesurées": "Measured GA4 sessions and conversions",
+    "Seuils de sessions configurables": "Configurable session thresholds",
+    "Signaux de friction mesurés sur vos visiteurs": "Friction signals measured on your visitors",
+    "Single Sign-On enterprise. Compatible SAML 2.0, OIDC, Azure AD, et Okta.": "Enterprise Single Sign-On. Compatible with SAML 2.0, OIDC, Azure AD and Okta.",
+    "Snippet de collecte à installer sur votre site": "Collection snippet to install on your site",
+    "Sous-domaine personnalisé (portal.votreagence.fr)": "Custom subdomain (portal.youragency.com)",
+    "Starter": "Starter",
+    "Statistiques GBP réellement disponibles": "GBP statistics actually available",
+    "Statistiques de contrôle d'accès": "Access control statistics",
+    "Statut de chaque recommandation (à traiter, en cours, appliquée)": "Status of each recommendation (to do, in progress, applied)",
+    "Statuts fondés sur les données GSC": "Statuses based on GSC data",
+    "Storage": "Storage",
+    "Stratégie de contenu IA. Briefs automatiques, SERP gap, et calendrier éditorial.": "AI content strategy. Automatic briefs, SERP gap and editorial calendar.",
+    "Suivez jusqu'à 10 000 mots-clés et priorisez ceux en distance de frappe ou en perte de position.": "Track up to 10,000 keywords and prioritize those within striking distance or losing position.",
+    "Suivez les objectifs de clics et de position à partir des données GSC mesurées.": "Track click and position goals from the GSC data measured.",
+    "Suivez les performances réelles de vos fiches Google Business Profile, définissez des objectifs et repérez les baisses d’actions locales.": "Track the real performance of your Google Business Profile listings, set goals and spot drops in local actions.",
+    "Suivi des objectifs de campagnes organiques": "Organic campaign goal tracking",
+    "Sujet libre (angle du rapport), 120 caractères maximum": "Free topic (report angle), 120 characters maximum",
+    "Support dédié configuration SSO": "Dedicated SSO setup support",
+    "Support no-code dédié": "Dedicated no-code support",
+    "Suppression de la marque FlowPoint": "Removal of the FlowPoint branding",
+    "Surveillez depuis 15 régions mondiales. Latence, CDN, et géo-disponibilité.": "Monitor from 15 regions worldwide. Latency, CDN and geo-availability.",
+    "Synchronisation horaires et infos NAP": "Hours and NAP info synchronization",
+    "Synthèse IA à partir des seules données mesurées": "AI summary based only on measured data",
+    "Synthèse du profil de liens": "Link profile summary",
+    "Synthèse du profil de liens d'un domaine (backlinks, domaines référents, rang) fournie par DataForSEO.": "Summary of a domain's link profile (backlinks, referring domains, rank) provided by DataForSEO.",
+    "Synthèse exécutive à la demande": "On-demand executive summary",
+    "Sélection du gagnant statistiquement validée": "Statistically validated winner selection",
+    "Tableau de bord SLA automatique": "Automatic SLA dashboard",
+    "Tableau de bord client dédié": "Dedicated client dashboard",
+    "Taux de conversion maximal configurable": "Configurable maximum conversion rate",
+    "Technical SEO Fix Verification": "Technical SEO Fix Verification",
+    "Templates PDF premium inclus": "Premium PDF templates included",
+    "Templates de zaps prêts à l'emploi": "Ready-to-use zap templates",
+    "Tendances calculées depuis Google Search Console": "Trends computed from Google Search Console",
+    "Tendances de recherche mesurées sur vos données Google Search Console, mouvements de concurrents observés et rapports enregistrés.": "Search trends measured on your Google Search Console data, observed competitor movements and saved reports.",
+    "Tendances mesurées sur vos données GSC": "Trends measured on your GSC data",
+    "Test d'envoi (ping) avant mise en service": "Test send (ping) before going live",
+    "Tests A/B automatisés par IA. Hypothèses générées, variantes créées, et gagnant sélectionné automatiquement.": "AI-automated A/B tests. Hypotheses generated, variants created and winner selected automatically.",
+    "Trafic projeté à 30 et 90 jours": "Projected traffic at 30 and 90 days",
+    "Triggers sur audits, alertes, rapports": "Triggers on audits, alerts, reports",
+    "URL de rapport personnalisée": "Custom report URL",
+    "URL partageable pour vos clients": "Shareable URL for your clients",
+    "Ultra": "Ultra",
+    "Ultra inclus": "Ultra included",
+    "Visibilité Maps 360°": "360° Maps visibility",
+    "Vérification DNS TXT incluse": "DNS TXT verification included",
+    "Vérification mesurée après correction": "Measured verification after the fix",
+    "Vérification toutes les minutes": "Check every minute",
+    "Webhooks Avancés": "Advanced Webhooks",
+    "Webhooks sortants vers vos endpoints HTTPS": "Outgoing webhooks to your HTTPS endpoints",
+    "Webhooks sortants vers vos propres endpoints : enregistrement d'URL avec filtre d'événements, en-têtes personnalisés et test d'envoi. Inclus avec Pro et Ultra.": "Outgoing webhooks to your own endpoints: URL registration with event filtering, custom headers and a test send. Included with Pro and Ultra.",
+    "White-Label Exports": "White-Label Exports",
+    "Workflows d'automatisation IA. Audits, rapports, et alertes entièrement automatisés.": "AI automation workflows. Audits, reports and alerts fully automated.",
+    "Workflows no-code drag-and-drop": "No-code drag-and-drop workflows",
+    "Zapier/Make Integration": "Zapier/Make Integration",
+    "portal.votreagence.fr": "portal.youragency.com",
+    "Économie estimée 6h/semaine par agence": "Estimated saving of 6h/week per agency",
+    "Économise 6h/semaine": "Saves 6h/week",
+    "État de complétude des fiches": "Listing completeness status",
+    "Étendez votre surveillance uptime avec 10 monitors supplémentaires. Cumulable sans limite.": "Extend your uptime monitoring with 10 additional monitors. Stackable without limit.",
+    "La clé secrète n’est affichée qu’une fois, à sa création. Régénérez-la pour en obtenir une nouvelle.": "The secret key is only shown once, when it is created. Regenerate it to get a new one.",
+    "Session expirée — rechargez la page": "Session expired — reload the page",
+    "Atout principal": "Key benefit",
+    "Tests de variantes orientés conversion": "Variant tests focused on conversion",
+    "Analyse et réponses aux avis": "Review analysis and replies",
+    "Plans de contenu assistés par IA": "AI-assisted content plans",
+    "Rapports SLA mesurés": "Measured SLA reports",
+    "Aucun monitor configuré : ajoutez un site pour démarrer la surveillance. Aucune mesure n’est affichée tant qu’aucun contrôle n’a eu lieu.": "No monitor configured: add a site to start monitoring. No measurement is shown until a check has run.",
+    "Intensité {lvl} appliquée": "Intensity {lvl} applied",
+    "Distribution : moy. {avg}/100 — cliquez sur un site pour les détails": "Distribution: avg. {avg}/100 — click a site for details",
+    "Relance envoyée à {client}…": "Reminder sent to {client}…",
+    "Erreur lors du changement de rôle": "Error while changing the role",
+    "Email invalide": "Invalid email",
+    "Erreur lors de l'envoi": "Error while sending",
+    "Impossible de résoudre l'incident": "Unable to resolve the incident",
+    "URL invalide — format attendu : https://status.monsite.fr": "Invalid URL — expected format: https://status.mysite.com",
+    "URL invalide": "Invalid URL",
+    "Supprimée localement — synchronisation échouée (réessayez en ligne)": "Deleted locally — sync failed (retry online)",
+    "🚀 Mission créée": "🚀 Mission created",
+    "Paramètres enregistrés localement — synchronisation serveur échouée": "Settings saved locally — server sync failed",
+    "Audit": "Audit",
+    "Monitor": "Monitor",
+    "Rapport": "Report",
+    "Alerte": "Alert",
+    "Réglages": "Settings",
+    "Export": "Export",
+    "Mission accomplie :": "Mission completed:",
+    "Mission supprimée :": "Mission deleted:",
+    "Audit lancé :": "Audit launched:",
+    "Keyword ajouté :": "Keyword added:",
+    "Keyword retiré :": "Keyword removed:",
+    "Monitor créé :": "Monitor created:",
+    "Connecteur connecté :": "Connector connected:",
+    "Connecteur déconnecté :": "Connector disconnected:",
+    "Score SEO&nbsp;": "SEO score&nbsp;",
+    "Répondre aux avis Google en attente": "Reply to pending Google reviews",
+    "Urgent": "Urgent",
+    "Corriger CLS mobile": "Fix mobile CLS",
+    "Créer des pages locales ciblées": "Create targeted local pages",
+    "Corriger balises meta manquantes": "Fix missing meta tags",
+    "Lancer un nouvel audit SEO": "Run a new SEO audit",
+    "Urgente": "Urgent",
+    "Fiche Google Business Profile incomplète — optimiser pour le Local Pack": "Incomplete Google Business Profile listing — optimize it for the Local Pack",
+    "Impossible de charger ce rapport.": "Unable to load this report.",
+    "Ce rapport ne contient pas de contenu consultable.": "This report has no viewable content.",
+    "Synthèse exécutive": "Executive summary",
+    "Télécharger le PDF": "Download the PDF",
+    "Consulter le rapport": "View the report",
+    "{count} envoi{plural} automatique{plural} actif{plural}.": "{count} active automatic send{plural}.",
+    "Configurez des rapports automatiques pour vos clients.": "Set up automatic reports for your clients.",
+    "<strong>{count} rapport{plural} généré{plural}</strong> — {shared} rapport{sharedPlural} partagé{sharedPlural}. Dernier : <strong>{name}</strong> ({date}). {scheduleSummary}": "<strong>{count} report{plural} generated</strong> — {shared} report{sharedPlural} shared. Latest: <strong>{name}</strong> ({date}). {scheduleSummary}",
+    "Créez votre premier rapport PDF pour partager vos résultats SEO avec vos clients ou votre équipe.": "Create your first PDF report to share your SEO results with your clients or your team.",
+    "Le sujet ne peut pas dépasser 120 caractères.": "The subject cannot exceed 120 characters.",
+    "Génération de la synthèse exécutive…": "Generating the executive summary…",
+    "La synthèse n’a pas pu être générée.": "The summary could not be generated.",
+    "Synthèse exécutive IA": "AI executive summary",
+    "Une génération à partir des audits et monitors réellement enregistrés. Les mesures restent calculées depuis les données vérifiées.": "A summary generated from the audits and monitors actually recorded. Metrics are still computed from verified data.",
+    "Sujet du rapport (facultatif)": "Report subject (optional)",
+    "Ex. : acquisition organique": "E.g. organic acquisition",
+    "Générer la synthèse": "Generate the summary",
+    "Add-on non disponible à l’achat": "Add-on not available for purchase",
+    "Aucune recommandation : elles apparaissent à partir des audits et monitors mesurés.": "No recommendations: they appear from measured audits and monitors.",
+    ". Tous les sites respectent leur SLA. Latence moyenne :": ". All sites meet their SLA. Average latency:",
+    "Impossible de charger vos clients — réessayez.": "Unable to load your clients — try again.",
+    "Aucun client configuré. Ajoutez votre premier client pour activer le reporting.": "No clients configured. Add your first client to enable reporting.",
+    "rapport(s) généré(s)": "report(s) generated",
+    "Prochain envoi auto": "Next automatic send",
+    "Créez et partagez vos rapports PDF en un clic": "Create and share your PDF reports in one click",
+    "Nouveau rapport": "New report",
+    "Lien généré": "Link generated",
+    "Erreur partage": "Sharing error",
+    "Supprimer ce rapport ?": "Delete this report?",
+    "Envois automatiques": "Automatic sends",
+    "Prochain": "Next",
+    "En pause": "Paused",
+    "Classement pour": "Ranking for",
+    "Recharger": "Reload",
+    "Annulation en cours…": "Cancelling…",
+    "Essai annulé — redirection…": "Trial cancelled — redirecting…",
+    "Ton abonnement a expiré. Tes données sont conservées.": "Your subscription has expired. Your data is kept.",
+    "Choisis un plan ci-dessous pour reprendre ton accès Premium — tes projets, audits et données restent intacts.": "Choose a plan below to regain your Premium access — your projects, audits and data remain intact.",
+    "Choisir un plan et reprendre →": "Choose a plan and resume →",
+    "Add-on inconnu": "Unknown add-on",
+    "Non disponible avec votre forfait": "Not available with your plan",
+    "Ajouter +1": "Add +1",
+    "Portail Stripe": "Stripe portal",
+    "Ajouter un workspace": "Add a workspace",
+    "Portail Stripe ouvert": "Stripe portal opened",
+    "IA Billing Insights — Pro requis": "AI Billing Insights — Pro required",
+    "Aucun membre dans l'équipe. Invitez des collaborateurs pour partager l'accès au tableau de bord et gérer les permissions.": "No team members. Invite collaborators to share dashboard access and manage permissions.",
+    "Disponible prochainement": "Coming soon",
+    "Workflow invalide : identifiant manquant": "Invalid workflow: missing identifier",
+    "Activez le workflow avant de l'exécuter": "Enable the workflow before running it",
+    "Inclus à partir de Pro": "Included from Pro",
+    "Les webhooks avancés sont inclus à partir du forfait Pro.": "Advanced webhooks are included from the Pro plan.",
+    "IA Config Lab complet — Ultra requis": "Full AI Config Lab — Ultra required",
+    "Synchronisation serveur échouée": "Server sync failed",
+    "Erreur sauvegarde module": "Module save error",
+    "sur": "of",
+    "disponibles": "available",
+    "Quota mensuel — Crédits IA inclus": "Monthly quota — AI credits included",
+    "Analyse en cours…": "Analysis in progress…",
+    "Analyse IA indisponible": "AI analysis unavailable",
+    "Ping en cours…": "Ping in progress…",
+    "Erreur lors de la suppression — réessayez": "Error while deleting — try again",
+    "🔍 Audit lancé": "🔍 Audit launched",
+    "📡 Monitor créé": "📡 Monitor created",
+    "📄 Rapport PDF prêt": "📄 PDF report ready",
+    "Abonnement expiré": "Subscription expired",
+    "Votre abonnement a expiré. Vos données sont conservées — projets, audits et paramètres restent intacts.": "Your subscription has expired. Your data is kept — projects, audits and settings remain intact.",
+    "Choisissez un plan pour retrouver un accès complet à toutes les fonctionnalités.": "Choose a plan to regain full access to all features.",
+    "Choisir un plan →": "Choose a plan →",
+    "Voir ma facturation": "View my billing",
+    "Manager": "Manager",
+    "Erreur d'actualisation": "Refresh error",
+    "Épingle enregistrée localement — synchronisation serveur échouée": "Pin saved locally — server sync failed",
+    "API non disponible": "API unavailable",
+    "Scan IA en cours…": "AI scan in progress…",
+    "Service IA temporairement indisponible — réessayez dans quelques instants.": "AI service temporarily unavailable — try again in a few moments.",
+    "Aucune nouvelle mission — vous avez déjà 8 missions actives ou plus.": "No new missions — you already have 8 or more active missions.",
+    "Erreur lors du scan IA — réessayez dans quelques instants.": "Error during the AI scan — try again in a few moments.",
+    "Envoyer message": "Send message",
+    "Email introuvable — reconnectez-vous": "Email not found — please sign in again",
+    "Abonnement résilié. Contactez le support pour finaliser la suppression.": "Subscription cancelled. Contact support to finalize the deletion.",
+    "Cet avis a déjà été analysé": "This review has already been analyzed",
+    "Analyse IA en cours…": "AI analysis in progress…",
+    "📊 Analyse IA — résultat": "📊 AI analysis — result",
+    "URL webhook requise": "Webhook URL required",
+    "Connexion en cours…": "Connecting…",
+    "Concurrent ajouté. Les données sont en cours de récupération.": "Competitor added. Data is being retrieved.",
+    "Concurrent supprimé": "Competitor removed",
+    "Impossible de récupérer les données du concurrent. Réessayez plus tard.": "Unable to retrieve the competitor's data. Try again later.",
+    "Données du concurrent actualisées.": "Competitor data refreshed.",
+    "Concurrent conservé, mais les données restent indisponibles.": "Competitor kept, but data remains unavailable.",
+    "Analyse IA terminée — ": "AI analysis complete — ",
+    "Erreur analyse IA": "AI analysis error",
+    "Mission créée : ": "Mission created: ",
+    "Audit en cours…": "Audit in progress…",
+    "Erreur audit": "Audit error",
+    "Intervalle sauvegardé": "Interval saved",
+    "Erreur suppression": "Deletion error",
+    "Récupération en cours": "Retrieval in progress",
+    "Données disponibles": "Data available",
+    "Données indisponibles": "Data unavailable",
+    "Données de domaine vérifiées par fournisseur externe, jamais estimées par FlowPoint.": "Domain data verified by an external provider, never estimated by FlowPoint.",
+    "Backlinks": "Backlinks",
+    "Présence locale": "Local presence",
+    "Alertes concurrents": "Competitor alerts",
+    "Les données de profil de liens entrants seront disponibles une fois la récupération fournisseur terminée pour vos concurrents.": "Inbound link profile data will be available once the provider retrieval is complete for your competitors.",
+    "La comparaison de présence locale sera disponible après configuration de votre zone Local SEO.": "The local presence comparison will be available after you configure your Local SEO area.",
+    "Configurez des règles d'alerte depuis Centre d'alertes → Concurrents pour être notifié automatiquement des mouvements.": "Set up alert rules from Alert Center → Competitors to be notified automatically of movements.",
+    "Aucun concurrent suivi": "No competitors tracked",
+    "concurrents utilisés": "competitors used",
+    "Ajoutez un domaine public pour lancer une récupération réelle de ses métriques.": "Add a public domain to start a real retrieval of its metrics.",
+    "Concurrent": "Competitor",
+    "État": "Status",
+    "Trafic organique": "Organic traffic",
+    "Concurrent sans nom": "Unnamed competitor",
+    "Erreur fournisseur": "Provider error",
+    "Analyse…": "Analyzing…",
+    "Relancer la récupération des métriques fournisseur": "Retry the provider metrics retrieval",
+    "Réessayer métriques": "Retry metrics",
+    "Analyse enregistrée indisponible": "Saved analysis unavailable",
+    "confiance": "confidence",
+    "Aucune contribution individuelle enregistrée.": "No individual contribution recorded.",
+    "jours": "days",
+    "sessions": "sessions",
+    "abandons": "abandonments",
+    "formulaires": "forms",
+    "Export…": "Export…",
+    "PDF non disponible": "PDF unavailable",
+    "SLA Monitoring Avancé": "Advanced SLA Monitoring",
+    "rapports SLA Better Stack : add-on non actif sur cette organisation. Bientôt disponible.": "Better Stack SLA reports: add-on not active on this organization. Coming soon.",
+    "Aucun monitor : créez un monitor pour suivre son SLA.": "No monitors: create a monitor to track its SLA.",
+    "Sync...": "Sync...",
+    "Connexion…": "Connecting…",
+    "Connexion OAuth…": "OAuth connection…",
+    "Chargement...": "Loading...",
+    "Demande d'autorisation GPS…": "Requesting GPS permission…",
+    "Synchronisation GBP…": "Syncing GBP…",
+    "Fonctionnalité Premium": "Premium feature",
+    "La Conversion GA4 est réservée aux abonnés actifs. Reprenez un abonnement pour accéder à vos données.": "GA4 Conversion is reserved for active subscribers. Resume a subscription to access your data.",
+    "Choisir un abonnement": "Choose a subscription",
+    "Ajout en cours…": "Adding…",
+    "Destination non disponible": "Destination unavailable",
+    "Analyse PageSpeed en cours…": "PageSpeed analysis in progress…",
+    "URL OAuth GitHub introuvable": "GitHub OAuth URL not found",
+    "Réponse copiée": "Reply copied",
+    "Écrivez ou générez une réponse d'abord": "Write or generate a reply first",
+    "Publication de la réponse…": "Publishing the reply…",
+    "Export GA4 en cours…": "GA4 export in progress…",
+    "Synchronisation GSC en cours…": "GSC sync in progress…",
+    "Redirection vers Google OAuth…": "Redirecting to Google OAuth…",
+    "Connectez Google Search Console et choisissez un site actif pour générer une prévision.": "Connect Google Search Console and choose an active site to generate a forecast.",
+    "Génération du rapport…": "Generating the report…",
+    "Rapport enregistré.": "Report saved.",
+    "Impossible de générer le rapport.": "Unable to generate the report.",
+    "Ce module n’est pas encore ouvert à la vente.": "This module is not yet open for sale.",
+    "Inclus dans le forfait Ultra, ou disponible en add-on.": "Included in the Ultra plan, or available as an add-on.",
+    "Disponible en add-on.": "Available as an add-on.",
+    "add-on requis": "add-on required",
+    "Aucun site suivi. Générez le snippet Behavioral AI de votre site pour collecter des signaux ; aucune donnée n’est affichée sans événement réel.": "No tracked site. Generate your site's Behavioral AI snippet to collect signals; no data is shown without a real event.",
+    "Aucun signal comportemental exploitable sur les 30 derniers jours. Aucune recommandation n’est inventée.": "No usable behavioral signal over the last 30 days. No recommendation is made up.",
+    "Configurer le site": "Configure the site",
+    "Liste des sites suivis indisponible pour le moment.": "The list of tracked sites is unavailable for now.",
+    "Saisissez une adresse de site valide (ex. https://www.votre-site.fr).": "Enter a valid site address (e.g. https://www.your-site.com).",
+    "Régénérer le snippet remplace le jeton actuel : le snippet déjà installé cessera d’envoyer des événements. Continuer ?": "Regenerating the snippet replaces the current token: the snippet already installed will stop sending events. Continue?",
+    "Snippet généré. Copiez-le maintenant : le jeton n’est affiché qu’une fois.": "Snippet generated. Copy it now: the token is only shown once.",
+    "Ce site est déjà enregistré par une autre organisation.": "This site is already registered by another organization.",
+    "Behavioral AI n’est pas actif sur ce compte.": "Behavioral AI is not active on this account.",
+    "Le snippet n’a pas pu être généré.": "The snippet could not be generated.",
+    "Snippet copié": "Snippet copied",
+    "Sélectionnez le texte et copiez-le (Ctrl+C).": "Select the text and copy it (Ctrl+C).",
+    "{count} événements reçus": "{count} events received",
+    "Aucun événement reçu : installez le snippet sur toutes les pages du site, puis attendez les premières visites consenties.": "No events received: install the snippet on all pages of the site, then wait for the first consented visits.",
+    "Snippet pour": "Snippet for",
+    "Collez ce code juste avant la balise </body> de chaque page.": "Paste this code just before the </body> tag of every page.",
+    "Aucune donnée n’est collectée avant l’accord du visiteur : appelez window.dispatchEvent(new CustomEvent('fp:behavioral-consent',{detail:{granted:true}})) depuis votre bandeau de consentement.": "No data is collected before the visitor consents: call window.dispatchEvent(new CustomEvent('fp:behavioral-consent',{detail:{granted:true}})) from your consent banner.",
+    "Publiez le site : les premiers événements apparaissent ici après les premières visites.": "Publish the site: the first events appear here after the first visits.",
+    "Copier le snippet": "Copy the snippet",
+    "Adresse du site à suivre": "Address of the site to track",
+    "Générer / régénérer le snippet": "Generate / regenerate the snippet",
+    "Générer le snippet": "Generate the snippet",
+    "Seuls les propriétaires, administrateurs et membres peuvent générer un snippet.": "Only owners, administrators and members can generate a snippet.",
+    "Site suivi et snippet de collecte": "Tracked site and collection snippet",
+    "Chargement des sites…": "Loading sites…",
+    "Site actif": "Active site",
+    "Aucun site suivi. Générez un snippet pour commencer la collecte ; aucune donnée n’est affichée tant qu’aucun événement réel n’est reçu.": "No tracked site. Generate a snippet to start collecting; no data is shown until a real event is received.",
+    "Générer la prévision": "Generate the forecast",
+    "Posts GBP indisponibles": "GBP posts unavailable",
+    "Add-on AI Market Intelligence non activé": "AI Market Intelligence add-on not enabled",
+    "Activez l’add-on depuis Facturation pour accéder aux tendances, opportunités et rapports de marché.": "Enable the add-on from Billing to access market trends, opportunities and reports.",
+    "Données de marché indisponibles": "Market data unavailable",
+    "Réessayez dans un instant.": "Try again in a moment.",
+    "Chargement des données de marché…": "Loading market data…",
+    "Permissions avancées": "Advanced permissions",
+    "Référence des droits par défaut de chaque rôle FlowPoint.": "Reference of the default rights of each FlowPoint role.",
+    "Impossible de charger le journal d’accès.": "Unable to load the access log.",
+    "Aucune action enregistrée pour le moment.": "No action recorded yet.",
+    "Les brouillons et la programmation sont enregistrés dans Flowpoint. La publication sur Google exige une fiche connectée et l’accès API Google Business Profile : sans cela, elle échoue avec un message explicite et le post reste en brouillon ou en échec, jamais marqué publié.": "Drafts and scheduling are saved in Flowpoint. Publishing to Google requires a connected listing and Google Business Profile API access: without it, publishing fails with an explicit message and the post stays a draft or failed, never marked as published.",
+    "Chargement des posts…": "Loading posts…",
+    "Accès refusé": "Access denied",
+    "AI GBP Posting nécessite un accès actif à cette option. Vérifiez votre forfait ou vos droits.": "AI GBP Posting requires active access to this option. Check your plan or your permissions.",
+    "Optimisation en cours…": "Optimization in progress…",
+    "Configuration SSO en cours…": "SSO setup in progress…",
+    "Template de rapport indisponible": "Report template unavailable",
+    "Copiez ce lien de partage": "Copy this share link",
+    "Lien de partage copié": "Share link copied",
+    "Lien de partage généré": "Share link generated",
+    "Cet add-on n’est pas actif pour votre organisation.": "This add-on is not active for your organization.",
+    "Vous n’avez pas accès à ces données.": "You do not have access to this data.",
+    "Priorités du portefeuille d’agences": "Agency portfolio priorities",
+    "Classez vos sites à partir des audits SEO et des clics GSC réellement mesurés.": "Rank your sites using the SEO audits and GSC clicks actually measured.",
+    "Chargement des priorités…": "Loading priorities…",
+    "Pondérations de priorité": "Priority weightings",
+    "clics GSC / 30 jours": "GSC clicks / 30 days",
+    "Aucun signal de baisse détecté.": "No decline signal detected.",
+    "Pondération (1 à 5)": "Weighting (1 to 5)",
+    "Pondération pour": "Weighting for",
+    "Enregistrer les priorités": "Save priorities",
+    "Aucun audit SEO terminé n’est disponible pour les sites de votre organisation.": "No completed SEO audit is available for your organization's sites.",
+    "conversions": "conversions",
+    "Actions et performances mesurées par Google Business Profile. Les clics ne sont pas assimilés à des conversions.": "Actions and performance measured by Google Business Profile. Clicks are not treated as conversions.",
+    "Chargement des performances GBP…": "Loading GBP performance…",
+    "Impossible d’enregistrer ces paramètres.": "Unable to save these settings.",
+    "Objectifs GBP enregistrés.": "GBP goals saved.",
+    "Synchronisez vos fiches Google Business Profile pour commencer.": "Sync your Google Business Profile listings to get started.",
+    "vs période précédente": "vs previous period",
+    "Pas de comparaison disponible": "No comparison available",
+    "Baisse observée de": "Observed drop of",
+    "Objectif :": "Goal:",
+    "Performances GBP mesurées": "Measured GBP performance",
+    "Objectifs GBP": "GBP goals",
+    "Fiche": "Listing",
+    "Aucune fiche synchronisée": "No listing synced",
+    "Seuil de baisse pour alerte (%)": "Drop threshold for alert (%)",
+    "Objectif —": "Goal —",
+    "Aucun objectif": "No goal",
+    "Enregistrer les objectifs": "Save goals",
+    "Période mesurée :": "Measured period:",
+    "jusqu’au": "until",
+    "Critères locaux": "Local criteria",
+    "Google Search Console n’est pas connecté : aucune requête réelle à analyser.": "Google Search Console is not connected: no real query to analyze.",
+    "Connecter Google Search Console": "Connect Google Search Console",
+    "Google Search Console est connecté, mais aucune requête n’a encore été synchronisée sur les 28 derniers jours.": "Google Search Console is connected, but no query has been synced yet over the last 28 days.",
+    "Aucune requête ne correspond aux critères enregistrés sur les 28 derniers jours. Ajustez les services, zones et seuils.": "No query matches the saved criteria over the last 28 days. Adjust the services, areas and thresholds.",
+    "Priorités calculées à partir des champs présents dans votre fiche GBP synchronisée.": "Priorities computed from the fields present in your synced GBP listing.",
+    "Analyse des fiches GBP…": "Analyzing GBP listings…",
+    "Critères de présence enregistrés.": "Presence criteria saved.",
+    "Aucune synchronisation": "No sync",
+    "Aucune fiche GBP synchronisée. Connectez Google Business Profile puis synchronisez vos fiches.": "No GBP listing synced. Connect Google Business Profile, then sync your listings.",
+    "critères renseignés": "criteria filled in",
+    "Critères de présence": "Presence criteria",
+    "Établissement": "Business",
+    "Enregistrer mes critères": "Save my criteria",
+    "Prochaines actions": "Next actions",
+    "Tous les critères suivis sont présents dans les dernières données synchronisées.": "All tracked criteria are present in the latest synced data.",
+    "Dernière synchronisation :": "Last sync:",
+    "Suivi des campagnes organiques": "Organic campaign tracking",
+    "Fixez des objectifs par requête et comparez-les aux données Search Console mesurées sur 28 jours.": "Set goals per query and compare them with the Search Console data measured over 28 days.",
+    "Chargement des campagnes…": "Loading campaigns…",
+    "Aucune mesure GSC pour cette requête sur la période.": "No GSC measurement for this query over the period.",
+    "position moyenne": "average position",
+    "Objectif": "Goal",
+    "position": "position",
+    "Dernière mesure": "Last measurement",
+    "Position cible": "Target position",
+    "Clics minimum (28 jours)": "Minimum clicks (28 days)",
+    "Enregistrer l’objectif": "Save the goal",
+    "Campagnes suivies": "Tracked campaigns",
+    "Aucun objectif enregistré.": "No goal saved.",
+    "Objectif enregistré.": "Goal saved.",
+    "SEO Content Decay Radar": "SEO Content Decay Radar",
+    "Pages qui perdent des clics ou des positions, et pages à CTR faible parmi des positions comparables — données GSC réelles.": "Pages losing clicks or positions, and low-CTR pages among comparable positions — real GSC data.",
+    "Analyse des données Google Search Console…": "Analyzing Google Search Console data…",
+    "Lancez une synchronisation depuis les intégrations ; la comparaison nécessite au moins deux périodes de 28 jours de données.": "Start a sync from the integrations; the comparison requires at least two 28-day periods of data.",
+    "Ouvrir les intégrations": "Open integrations",
+    "Aucune baisse significative détectée sur les pages analysées. Une synchronisation GSC récente est nécessaire pour comparer les deux périodes de 28 jours.": "No significant decline detected on the analyzed pages. A recent GSC sync is needed to compare the two 28-day periods.",
+    "Pages en recul": "Declining pages",
+    "Clics :": "Clicks:",
+    "Impressions :": "Impressions:",
+    "CTR :": "CTR:",
+    "Position :": "Position:",
+    "Générer les recommandations IA": "Generate AI recommendations",
+    "Pages à faible CTR": "Low-CTR pages",
+    "Médiane des pages comparables :": "Median of comparable pages:",
+    "Position moyenne :": "Average position:",
+    "Génération IA…": "AI generation…",
+    "Réponse IA invalide.": "Invalid AI response.",
+    "À vérifier :": "To check:",
+    "La recommandation IA est indisponible. Réessayez.": "The AI recommendation is unavailable. Try again.",
+    "Add-on non activé": "Add-on not enabled",
+    "Cette fonctionnalité nécessite l’add-on correspondant. Activez-le depuis Facturation pour accéder à ce panneau.": "This feature requires the corresponding add-on. Enable it from Billing to access this panel.",
+    "Données Search Console indisponibles ou accès à cette fonction non activé.": "Search Console data unavailable or access to this feature not enabled.",
+    "Disponible avec les forfaits": "Available with plans",
+    "mois": "month",
+    "Une analyse récente est déjà en cours de refroidissement. Patientez quelques instants avant de relancer.": "A recent analysis is still in its cooldown. Wait a few moments before running it again.",
+    "Le fournisseur de données est indisponible ou non configuré. Aucune donnée n’est affichée tant qu’il ne répond pas.": "The data provider is unavailable or not configured. No data is shown until it responds.",
+    "Données indisponibles. Réessayez.": "Data unavailable. Try again.",
+    "Chargement des mots-clés suivis…": "Loading tracked keywords…",
+    "Aucun mot-clé suivi pour le moment. Ajoutez des mots-clés dans Croissance > Mots-clés pour obtenir une priorisation.": "No tracked keyword yet. Add keywords in Growth > Keywords to get a prioritization.",
+    "Ajouter des mots-clés": "Add keywords",
+    "Position": "Position",
+    "Volume": "Volume",
+    "Score de priorité": "Priority score",
+    "Mots-clés suivis": "Tracked keywords",
+    "Top 3": "Top 3",
+    "Distance de frappe": "Striking distance",
+    "En perte de position": "Losing position",
+    "Opportunités prioritaires": "Priority opportunities",
+    "Aucun mot-clé entre les positions 4 et 20 pour le moment.": "No keyword between positions 4 and 20 for now.",
+    "Mots-clés en perte de position": "Keywords losing position",
+    "Aucune perte de position de 3 rangs ou plus détectée.": "No drop of 3 or more ranks detected.",
+    "Optimiser le mot-clé : ": "Optimize the keyword: ",
+    "Domaine à analyser": "Domain to analyze",
+    "Générer les missions": "Generate the missions",
+    "Saisissez un domaine à analyser.": "Enter a domain to analyze.",
+    "Aucune mission générée : le fournisseur n’a renvoyé aucune donnée exploitable.": "No mission generated: the provider returned no usable data.",
+    "Actions proposées": "Suggested actions",
+    "Aucun mot-clé Google Search Console récent n’est disponible. Connectez Google Search Console et lancez une synchronisation.": "No recent Google Search Console keyword is available. Connect Google Search Console and start a sync.",
+    "Analyser les backlinks": "Analyze backlinks",
+    "Le fournisseur de données de backlinks (DataForSEO) n’est pas configuré pour cette organisation.": "The backlink data provider (DataForSEO) is not configured for this organization.",
+    "Le fournisseur de données de backlinks est momentanément indisponible. Réessayez plus tard.": "The backlink data provider is temporarily unavailable. Try again later.",
+    "Le fournisseur n’a renvoyé aucune donnée de backlinks pour ce domaine.": "The provider returned no backlink data for this domain.",
+    "Données de backlinks indisponibles.": "Backlink data unavailable.",
+    "Source : DataForSEO — domaine": "Source: DataForSEO — domain",
+    "problèmes": "issues",
+    "Vérification SEO technique": "Technical SEO verification",
+    "Comparez le nombre total de problèmes entre deux audits terminés de la même URL.": "Compare the total number of issues between two completed audits of the same URL.",
+    "Les audits enregistrent un total agrégé, pas le détail par règle. La comparaison ne confirme donc pas une correction spécifique.": "Audits record an aggregated total, not the per-rule detail. The comparison therefore does not confirm a specific fix.",
+    "Il faut au moins deux audits terminés pour comparer une URL.": "At least two completed audits are needed to compare a URL.",
+    "Audit de référence": "Reference audit",
+    "Audit après la correction": "Audit after the fix",
+    "Comparer les audits": "Compare the audits",
+    "Comparaisons enregistrées": "Saved comparisons",
+    "Dès": "From",
+    "Add-ons inclus dans le plan": "Add-ons included in the plan",
+    "Modules IA dispo": "AI modules available",
+    "sans coût additionnel": "at no extra cost",
+    "modules d'intelligence": "intelligence modules",
+    "{extra} extra(s) + {included} inclus": "{extra} extra + {included} included",
+    "Vous avez <strong>{count} add-ons actifs ou inclus</strong> dans votre plan {plan}. Consultez le catalogue pour voir les modules réellement disponibles avec votre offre; les modules indisponibles ou à venir ne sont pas proposés ici.": "You have <strong>{count} active or included add-ons</strong> on your {plan} plan. Browse the catalogue to see the modules actually available with your offer; unavailable or upcoming modules are not offered here.",
+    "Voir les add-ons disponibles": "View available add-ons",
+    "Voir mon forfait": "View my plan",
+    "Voir ROI des add-ons": "View add-on ROI",
+    "/mois": "/mo",
+    "Ajouter au panier →": "Add to cart →",
+    "Additional Usage Packs": "Additional Usage Packs",
+    "Choisissez un pack de quotas, la quantité, puis ajoutez-le au panier : le paiement passe par le tunnel standard.": "Choose a quota pack and a quantity, then add it to your cart: payment goes through the standard checkout.",
+    "Voir les packs →": "View packs →",
+    "AI Intelligence": "AI Intelligence",
+    "Capacity & Storage": "Capacity & Storage",
+    "Integrations & Enterprise": "Integrations & Enterprise",
+    "4 packs de quotas à la carte": "4 à-la-carte quota packs",
+    "Étendez vos quotas mensuels d'audits, de rapports PDF et d'exports avec des packs cumulables, choisis dans une liste unique.": "Extend your monthly audit, PDF report and export quotas with stackable packs, chosen from a single list.",
+    "Packs d'audits +200 et +1 000": "+200 and +1,000 audit packs",
+    "Cumulables (jusqu'à 20 packs)": "Stackable (up to 20 packs)",
+    "Annulables à tout moment": "Cancel anytime",
   };
   if (window.FP_I18N_EN_BILLING) {
     Object.keys(window.FP_I18N_EN_BILLING).forEach(function(k) {
@@ -25535,6 +26870,227 @@ function bindGlobalEvents() {
   var FP_I18N = {
     en: FP_I18N_EN,
     es: {
+      "1 membre d'équipe": "1 miembro del equipo",
+      "5 membres d'équipe": "5 miembros del equipo",
+      "10 membres d'équipe": "10 miembros del equipo",
+      "Marque blanche": "Marca blanca",
+      "Domaine custom": "Dominio personalizado",
+      "Terminer l\'essai": "Terminar la prueba",
+      "Vue d'ensemble": "Resumen",
+      "Surveillance": "Supervisión",
+      "Monitors actifs": "Monitores activos",
+      "Flux en direct": "Flujo en directo",
+      "Voir toute l'activité →": "Ver toda la actividad →",
+      "IA Copilot": "Copiloto de IA",
+      "IA Scoring": "Puntuación por IA",
+      "IA Powered": "Con tecnología de IA",
+      "Trafic GSC": "Tráfico GSC",
+      "Premier audit": "Primera auditoría",
+      "Score moyen ≥ 80": "Puntuación media ≥ 80",
+      "5 moniteurs actifs": "5 monitores activos",
+      "Débloqué !": "¡Desbloqueado!",
+      "Audit SEO": "Auditoría SEO",
+      "Conversion IA": "Conversión con IA",
+      "À +30 jours": "A 30 días",
+      "L’IA analyse vos audits, mots-clés et monitors pour créer un plan de croissance adapté à votre situation": "La IA analiza tus auditorías, palabras clave y monitores para crear un plan de crecimiento adaptado a tu situación",
+    "Pack de monitors supplémentaires": "Pack de monitores adicionales",
+    "Étendez votre surveillance uptime avec 10 monitors supplémentaires.": "Amplía tu monitorización de disponibilidad con 10 monitores adicionales.",
+    "Pack de monitors supplémentaires avec suivi de disponibilité et rapports.": "Pack de monitores adicionales con seguimiento de disponibilidad e informes.",
+    "Vue agrégée des monitors Better Stack": "Vista agregada de los monitores de Better Stack",
+    "Synthèse des statuts des monitors configurés dans les régions Better Stack. Les résultats ne sont pas des mesures indépendantes par région.": "Resumen de los estados de los monitores configurados en las regiones de Better Stack. Los resultados no son mediciones independientes por región.",
+    "Disponibilité Better Stack par moniteur et période, cibles SLA par moniteur, conformité mesurée et export CSV; aucune alerte SLA automatique.": "Disponibilidad de Better Stack por monitor y período, objetivos SLA por monitor, cumplimiento medido y exportación CSV; sin alertas SLA automáticas.",
+    "Historique uptime": "Historial de disponibilidad",
+    "Suivi SLA": "Seguimiento de SLA",
+    "Rapport PDF de disponibilité": "Informe PDF de disponibilidad",
+    "Escalade par équipe": "Escalado por equipo",
+    "Régions configurées sur les monitors": "Regiones configuradas en los monitores",
+    "Statuts et disponibilité agrégés": "Estados y disponibilidad agregados",
+    "Détail des monitors concernés": "Detalle de los monitores afectados",
+    "Aucune mesure régionale indépendante": "Ninguna medición regional independiente",
+    "Données insuffisantes": "Datos insuficientes",
+    "Modifier le rôle": "Editar el rol",
+    "Couleur": "Color",
+    "Permissions par ressource": "Permisos por recurso",
+    "Ressource": "Recurso",
+    "Les permissions sont enregistrées avec le rôle et affichées dans la liste. Leur application automatique aux accès de chaque membre n’est pas encore active : le rôle attribué sert aujourd’hui de référence d’organisation.": "Los permisos se guardan con el rol y se muestran en la lista. Su aplicación automática a los accesos de cada miembro aún no está activa: el rol asignado sirve hoy de referencia de la organización.",
+    "Standard inclus": "Incluido en Standard",
+    "Enterprise Permissions": "Enterprise Permissions",
+    "Zapier / Make": "Zapier / Make",
+    "Intégration CRM": "Integración CRM",
+    "SSO Enterprise": "SSO Enterprise",
+    "Clics GSC : non disponibles": "Clics GSC: no disponibles",
+    "Actualiser les packs": "Actualizar los packs",
+    "Au": "Al",
+    "Aucun monitor Better Stack appartenant à cette organisation.": "Ningún monitor de Better Stack pertenece a esta organización.",
+    "Aucun monitor en alerte": "Ningún monitor en alerta",
+    "Aucun pack chargé.": "Ningún pack cargado.",
+    "Aucune cible SLA définie pour ce monitor.": "No hay ningún objetivo SLA definido para este monitor.",
+    "Aucune région de contrôle configurée dans Better Stack.": "No hay ninguna región de control configurada en Better Stack.",
+    "Aucune vérification enregistrée pour le moment : disponibilité et latence apparaîtront après les premiers contrôles.": "Todavía no se ha registrado ninguna verificación: la disponibilidad y la latencia aparecerán tras los primeros controles.",
+    "Audit à inclure dans les rapports": "Auditoría que se incluirá en los informes",
+    "Better Stack n’a pas renvoyé de mesures SLA exploitables pour cette période.": "Better Stack no devolvió mediciones SLA utilizables para este período.",
+    "Better Stack n’est pas configuré pour ce serveur.": "Better Stack no está configurado en este servidor.",
+    "Cette fonction nécessite l’add-on actif sur votre organisation.": "Esta función requiere el add-on activo en tu organización.",
+    "Chargement des monitors Better Stack…": "Cargando los monitores de Better Stack…",
+    "Charger le rapport": "Cargar el informe",
+    "Charger les monitors…": "Cargar los monitores…",
+    "Charger les packs": "Cargar los packs",
+    "expire le {date}": "caduca el {date}",
+    "Chargez les régions configurées pour ce workspace.": "Carga las regiones configuradas para este espacio de trabajo.",
+    "Choisissez une période valide, du plus ancien au plus récent.": "Elige un período válido, del más antiguo al más reciente.",
+    "Cible SLA non respectée : {availability} pour une cible de {target} (écart {margin} pt).": "Objetivo SLA incumplido: {availability} frente a un objetivo de {target} (diferencia {margin} pt).",
+    "Cible SLA respectée : {availability} pour une cible de {target} (marge {margin} pt).": "Objetivo SLA cumplido: {availability} frente a un objetivo de {target} (margen {margin} pt).",
+    "Cible de disponibilité (%)": "Objetivo de disponibilidad (%)",
+    "Consolider les sites et créer un portail": "Consolidar los sitios y crear un portal",
+    "Créer le pack complet (3 rapports)": "Crear el pack completo (3 informes)",
+    "Créer le rapport": "Crear el informe",
+    "Disponibilité": "Disponibilidad",
+    "Disponibilité et incidents mesurés par Better Stack pour un monitor de cette organisation.": "Disponibilidad e incidentes medidos por Better Stack para un monitor de esta organización.",
+    "Données insuffisantes pour évaluer la cible SLA sur cette période.": "Datos insuficientes para evaluar el objetivo SLA en este período.",
+    "Du": "Del",
+    "Durée moyenne d’incident": "Duración media de los incidentes",
+    "Email client": "Correo del cliente",
+    "Enregistrer la cible": "Guardar el objetivo",
+    "Export impossible pour le moment.": "La exportación no es posible por el momento.",
+    "Export impossible.": "Exportación imposible.",
+    "Exporter en CSV": "Exportar a CSV",
+    "Expression cron": "Expresión cron",
+    "Génération et livraison planifiées": "Generación y entrega programadas",
+    "Impossible de charger le rapport SLA Better Stack.": "No se pudo cargar el informe SLA de Better Stack.",
+    "Impossible de charger les packs. Vérifiez l’accès à l’add-on.": "No se pudieron cargar los packs. Comprueba el acceso al add-on.",
+    "Impossible de charger les régions. Vérifiez Better Stack et l’accès à l’add-on.": "No se pudieron cargar las regiones. Comprueba Better Stack y el acceso al add-on.",
+    "Impossible de créer le rapport": "No se pudo crear el informe",
+    "Impossible de créer le rapport et le portail": "No se pudo crear el informe y el portal",
+    "Impossible de modifier la planification": "No se pudo modificar la programación",
+    "Impossible de planifier la livraison": "No se pudo programar la entrega",
+    "Impossible de révoquer le portail": "No se pudo revocar el portal",
+    "Impossible de supprimer la cible.": "No se pudo eliminar el objetivo.",
+    "Impossible d’enregistrer la cible.": "No se pudo guardar el objetivo.",
+    "Incident le plus long": "Incidente más largo",
+    "Jamais exécuté": "Nunca ejecutado",
+    "La cible doit être un pourcentage entre 90 et 99,999.": "El objetivo debe ser un porcentaje entre 90 y 99,999.",
+    "La conformité SLA est momentanément indisponible.": "El cumplimiento del SLA no está disponible momentáneamente.",
+    "La livraison planifiée est désactivée par la configuration du serveur.": "La entrega programada está desactivada por la configuración del servidor.",
+    "Lancez d’abord un audit pour générer les rapports.": "Lanza primero una auditoría para generar los informes.",
+    "Le pack complet n’a pas pu être créé": "No se pudo crear el pack completo",
+    "Le quota de rapports est atteint : le pack complet nécessite trois rapports disponibles.": "Se alcanzó la cuota de informes: el pack completo necesita tres informes disponibles.",
+    "Le service de monitoring est momentanément indisponible. Réessayez dans quelques instants.": "El servicio de monitorización no está disponible momentáneamente. Inténtalo de nuevo en unos instantes.",
+    "L’audit sélectionné doit être terminé.": "La auditoría seleccionada debe estar terminada.",
+    "Mesures Better Stack du {from} au {to}.": "Mediciones de Better Stack del {from} al {to}.",
+    "Modèles réutilisables pour les rapports clients": "Plantillas reutilizables para los informes de clientes",
+    "Monitor Better Stack pour le rapport SLA": "Monitor de Better Stack para el informe SLA",
+    "Monitor introuvable pour cette organisation.": "Monitor no encontrado para esta organización.",
+    "Nom du client pour le pack complet": "Nombre del cliente para el pack completo",
+    "Pack créé : 3 rapports vérifiés pour {client}": "Pack creado: 3 informes verificados para {client}",
+    "Packs de rapports d’agence": "Packs de informes de agencia",
+    "Planifier la génération et l’envoi": "Programar la generación y el envío",
+    "Rapport multi-sites": "Informe multisitio",
+    "Rapport multi-sites créé. Portail client : {url}": "Informe multisitio creado. Portal del cliente: {url}",
+    "Reprendre": "Reanudar",
+    "Régions de contrôle configurées dans Better Stack": "Regiones de control configuradas en Better Stack",
+    "Révoquer le portail": "Revocar el portal",
+    "Révoqué": "Revocado",
+    "SLA Better Stack": "SLA de Better Stack",
+    "Saisissez le nom du client": "Introduce el nombre del cliente",
+    "Score {score}": "Puntuación {score}",
+    "Site": "Sitio",
+    "Supprimer la cible": "Eliminar el objetivo",
+    "Suspendre": "Suspender",
+    "Sélectionnez les audits terminés à inclure; seules ces mesures seront consolidées.": "Selecciona las auditorías terminadas que quieras incluir; solo se consolidarán esas mediciones.",
+    "Sélectionnez un audit": "Selecciona una auditoría",
+    "Sélectionnez un monitor et une période pour charger les mesures.": "Selecciona un monitor y un período para cargar las mediciones.",
+    "Temps d’indisponibilité": "Tiempo de inactividad",
+    "Votre rôle ne permet pas d’accéder à cette fonction.": "Tu rol no permite acceder a esta función.",
+    "score indisponible": "puntuación no disponible",
+    "{count} monitor(s)": "{count} monitor(es)",
+    "{count} monitor(s) en alerte": "{count} monitor(es) en alerta",
+    "{count} statuts inconnus": "{count} estados desconocidos",
+    "{regions} régions · {monitors} monitors": "{regions} regiones · {monitors} monitores",
+    "Cette intégration CRM n’est pas encore disponible.": "Esta integración de CRM aún no está disponible.",
+    "La liste des CRM disponibles est momentanément indisponible.": "La lista de CRM disponibles no está disponible temporalmente.",
+    "Indisponible pour le moment": "No disponible por ahora",
+    "Données GA4 requises": "Se requieren datos de GA4",
+    "Données de revenu requises": "Se requieren datos de ingresos",
+    "Conv. prévue": "Conv. prevista",
+    "Revenue prévu": "Ingresos previstos",
+    "30 jours · GA4": "30 días · GA4",
+    "90 jours · GA4": "90 días · GA4",
+    "Revenu": "Ingresos",
+    // ── CRM Hub (module #7) ──
+    "Reconnexion requise : l’autorisation du CRM a expiré ou a été révoquée.": "Reconexión necesaria: la autorización del CRM ha caducado o ha sido revocada.",
+    "Ce CRM n’est pas connecté.": "Este CRM no está conectado.",
+    "Ce CRM n’est pas configuré sur ce serveur : contactez l’administrateur Flowpoint.": "Este CRM no está configurado en este servidor: póngase en contacto con el administrador de Flowpoint.",
+    "Ce CRM n’est pas encore disponible.": "Este CRM aún no está disponible.",
+    "Une synchronisation est déjà en cours.": "Ya hay una sincronización en curso.",
+    "Le CRM est momentanément indisponible. Réessayez dans un instant.": "El CRM no está disponible temporalmente. Inténtelo de nuevo en un momento.",
+    "La synchronisation a échoué. Réessayez dans un instant.": "La sincronización ha fallado. Inténtelo de nuevo en un momento.",
+    "Le CRM limite temporairement les requêtes. Réessayez dans un instant.": "El CRM limita temporalmente las solicitudes. Inténtelo de nuevo en un momento.",
+    "Le module CRM Integrations n’est pas activé pour cette organisation.": "El módulo CRM Integrations no está activado para esta organización.",
+    "Vous n’avez pas les droits nécessaires pour cette action.": "No tiene los permisos necesarios para esta acción.",
+    "Une erreur est survenue. Réessayez.": "Se ha producido un error. Inténtelo de nuevo.",
+    "Autorisation refusée : aucun CRM n’a été connecté.": "Autorización denegada: no se ha conectado ningún CRM.",
+    "La connexion au CRM a échoué. Réessayez.": "La conexión con el CRM ha fallado. Inténtelo de nuevo.",
+    "La connexion au CRM a échoué ou a été refusée.": "La conexión con el CRM ha fallado o fue rechazada.",
+    "Connecter {name}": "Conectar {name}",
+    "Redirection vers le CRM…": "Redirigiendo al CRM…",
+    "Connexion impossible pour le moment.": "No se puede conectar por el momento.",
+    "Déconnecter {name} ?": "¿Desconectar {name}?",
+    "CRM déconnecté.": "CRM desconectado.",
+    "Synchronisation des contacts en cours…": "Sincronizando contactos…",
+    "{created} créés, {updated} mis à jour": "{created} creados, {updated} actualizados",
+    "{failed} en échec": "{failed} con error",
+    "Limite atteinte : seuls les 2 000 premiers contacts ont été synchronisés.": "Límite alcanzado: solo se sincronizaron los primeros 2000 contactos.",
+    "Connexion au CRM vérifiée.": "Conexión con el CRM verificada.",
+    "Chargement des intégrations CRM…": "Cargando integraciones CRM…",
+    "Les intégrations CRM sont momentanément indisponibles. Réessayez dans un instant.": "Las integraciones CRM no están disponibles temporalmente. Inténtelo de nuevo en un momento.",
+    "Seuls les propriétaires et administrateurs peuvent connecter ou déconnecter un CRM.": "Solo los propietarios y administradores pueden conectar o desconectar un CRM.",
+    "Votre rôle est en lecture seule : connexion, déconnexion et synchronisation sont réservées aux membres autorisés.": "Su rol es de solo lectura: conectar, desconectar y sincronizar están reservados a los miembros autorizados.",
+    "Synchronisation manuelle des contacts (lecture seule)": "Sincronización manual de contactos (solo lectura)",
+    "Mise à jour instantanée via webhooks HubSpot signés": "Actualización instantánea mediante webhooks de HubSpot firmados",
+    "Synchronisation automatique planifiée": "Sincronización automática programada",
+    "Synchronisation bidirectionnelle (écriture vers le CRM)": "Sincronización bidireccional (escritura hacia el CRM)",
+    "Mapping de champs personnalisé": "Mapeo de campos personalizado",
+    "Leads, deals et entreprises": "Leads, negocios y empresas",
+    "Disponible": "Disponible",
+    "Pas encore disponible": "Aún no disponible",
+    "{count} connecté": "{count} conectado",
+    "{count} connectés": "{count} conectados",
+    "Réussie": "Correcta",
+    "Échec": "Error",
+    "Partielle": "Parcial",
+    "HubSpot disponible en lecture seule · autres CRM bientôt": "HubSpot disponible en solo lectura · otros CRM próximamente",
+    "sur {limit} max ({plan})": "de {limit} máx. ({plan})",
+    "{count} contacts": "{count} contactos",
+    "Reconnexion requise": "Reconexión necesaria",
+    "Non configuré sur ce serveur": "No configurado en este servidor",
+    "Ancienne connexion non vérifiable": "Conexión antigua no verificable",
+    "Aucune connexion réelle n’a pu être vérifiée pour ce CRM.": "No se pudo verificar ninguna conexión real para este CRM.",
+    "Intégration en préparation : non disponible pour le moment.": "Integración en preparación: no disponible por el momento.",
+    "Lecture seule des contacts HubSpot via OAuth. Synchronisation manuelle et webhooks signés.": "Lectura de solo los contactos de HubSpot mediante OAuth. Sincronización manual y webhooks firmados.",
+    "Reconnecter": "Reconectar",
+    "Synchronisation manuelle": "Sincronización manual",
+    "Seuls les contacts sont synchronisés (lecture seule, 2 000 contacts maximum par synchronisation). Aucune synchronisation automatique : lancez-la ici ou laissez les webhooks HubSpot mettre à jour les contacts.": "Solo se sincronizan los contactos (solo lectura, hasta 2000 contactos por sincronización). No hay sincronización automática: inícela aquí o deje que los webhooks de HubSpot actualicen los contactos.",
+    "Dernière sync : {date} · Contacts : {count}": "Última sincronización: {date} · Contactos: {count}",
+    "Synchroniser les contacts": "Sincronizar contactos",
+    "Tester la connexion": "Probar la conexión",
+    "Capacités de synchronisation": "Capacidades de sincronización",
+    "Mapping de champs": "Mapeo de campos",
+    "Le mapping personnalisé n’est pas encore disponible : la synchronisation utilise les champs standard HubSpot (nom, e-mail, téléphone, étape).": "El mapeo personalizado aún no está disponible: la sincronización utiliza los campos estándar de HubSpot (nombre, correo, teléfono, etapa).",
+    "Direction": "Dirección",
+    "Import": "Importación",
+    "Contacts": "Contactos",
+    "Vous allez être redirigé vers votre CRM pour autoriser Flowpoint en lecture seule. Aucun jeton n’est à copier : il est échangé et chiffré côté serveur.": "Será redirigido a su CRM para autorizar a Flowpoint en solo lectura. No hay que copiar ningún token: se intercambia y cifra en el servidor.",
+    "CRM connectés": "CRM conectados",
+    "Contacts synchronisés": "Contactos sincronizados",
+    "Syncs réalisées": "Sincronizaciones realizadas",
+    "au total": "en total",
+    "opérations": "operaciones",
+    "par sync": "por sincronización",
+    "Connexion HubSpot en lecture seule (contacts). Les autres CRM ne sont pas encore disponibles.": "Conexión de solo lectura con HubSpot (contactos). Los demás CRM aún no están disponibles.",
+    "Connexion HubSpot par OAuth (lecture seule)": "Conexión con HubSpot mediante OAuth (solo lectura)",
+    "Synchronisation manuelle des contacts": "Sincronización manual de contactos",
+    "Mise à jour via webhooks HubSpot signés": "Actualización mediante webhooks de HubSpot firmados",
+    "Salesforce, Pipedrive, Zoho, Monday, Airtable, Notion, Close : bientôt": "Salesforce, Pipedrive, Zoho, Monday, Airtable, Notion, Close: próximamente",
     "Sites critiques à corriger": "Sitios críticos a corregir",
     "Certains sites ont un score SEO inférieur à 50/100. Corrigez en priorité les balises manquantes et la vitesse mobile.": "Algunos sitios tienen una puntuación SEO inferior a 50/100. Corrige primero las etiquetas faltantes y la velocidad móvil.",
     "À prioriser": "A priorizar",
@@ -28495,8 +30051,1015 @@ function bindGlobalEvents() {
     "Priorité locale": "Prioridad local",
     "Désactivée": "Desactivada",
     "Agressive": "Agresiva",
+    // ── Behavioral AI / Revenue Leak / AI CRO (PR #551) ──
+    "siteUrl requis": "URL del sitio requerida",
+    "Aucun signal comportemental exploitable sur les 30 derniers jours. Les revenus ne sont pas mesurés par ces événements.": "No se encontraron señales de comportamiento utilizables en los últimos 30 días. Estos eventos no miden los ingresos.",
+    "Attribution financière : données insuffisantes": "Atribución financiera: datos insuficientes",
+    "Les événements comportementaux utilisent un identifiant de session du tracker; les revenus GA4 disponibles sont agrégés et ne permettent pas une jointure exacte. Aucune perte observée ou estimée ne sera affichée sans cette preuve.": "Los eventos de comportamiento usan un identificador de sesión del tracker; los ingresos de GA4 disponibles están agregados y no permiten una unión exacta. No se mostrará ninguna pérdida observada ni estimada sin esta prueba.",
+    "Revenu observé par GA4": "Ingresos observados por GA4",
+    "Connectez une propriété GA4 active avec une devise reconnue pour afficher le revenu observé. Aucune perte n’est estimée.": "Conecta una propiedad GA4 activa con una moneda reconocida para ver los ingresos observados. No se estima ninguna pérdida.",
+    "Aucune opportunité observée": "Ninguna oportunidad observada",
+    "{count} opportunités observées": "{count} oportunidades observadas",
+    "Aucune perte en euros n’est calculée sans donnée de revenu reliée à ces événements.": "No se calcula ninguna pérdida en euros sin datos de ingresos vinculados a estos eventos.",
+    "Opportunités de conversion — observations comportementales": "Oportunidades de conversión — observaciones de comportamiento",
+    "{events} événements sur {sessions} sessions.": "{events} eventos en {sessions} sesiones.",
+    "{events} événements · {sessions} sessions · confiance {confidence} · source {source}": "{events} eventos · {sessions} sesiones · confianza {confidence} · fuente {source}",
+    "Revenu": "Ingresos",
+    "Corriger point de friction conversion": "Corregir punto de fricción de conversión",
+    "Corriger": "Corregir",
+    "Analyse de page": "Análisis de página",
+    "Signal confirmé": "Señal confirmada",
+    "Signal récurrent": "Señal recurrente",
+    "Signal à confirmer": "Señal por confirmar",
+    "Preuve relevée sur la page": "Evidencia encontrada en la página",
+    "{events} événements · {sessions} sessions": "{events} eventos · {sessions} sesiones",
+    "Analyse de la page": "Análisis de la página",
+    "{h1} titres H1 · {forms} formulaires · {ctas} appels à l’action": "{h1} títulos H1 · {forms} formularios · {ctas} llamadas a la acción",
+    "Constats de page mesurés uniquement.": "Solo se muestran hallazgos de página medidos.",
+    "Preuve :": "Evidencia:",
+    "Analyse de page indisponible": "Análisis de página no disponible",
+    "Aucune recommandation n’est générée sans lecture de la page.": "No se genera ninguna recomendación sin poder leer la página.",
+    "Observations fondées sur les événements réellement collectés. Les estimations financières et prévisions restent masquées tant qu’aucune conversion ni donnée de revenu n’est reliée.": "Observaciones basadas en los eventos realmente recopilados. Las estimaciones financieras y las previsiones permanecen ocultas mientras no haya conversiones ni datos de ingresos vinculados.",
+    "Les recommandations apparaîtront après la collecte de signaux comportementaux réels. Aucun taux ou gain n’est inventé.": "Las recomendaciones aparecerán tras recopilar señales de comportamiento reales. No se inventa ninguna tasa ni ganancia.",
+    "Examiner les observations": "Revisar las observaciones",
+    "Créer une mission": "Crear una misión",
+    "Revoir les données": "Revisar los datos",
+    "Signaux observés": "Señales observadas",
+    "Sessions affectées": "Sesiones afectadas",
+    "sessions distinctes par signal": "sesiones distintas por señal",
+    "Confiance élevée": "Confianza alta",
+    "au moins 30 sessions": "al menos 30 sesiones",
+    "Gain financier": "Ganancia financiera",
+    "aucune conversion/revenu attribué": "ninguna conversión ni ingreso atribuido",
+    "Analyse indisponible.": "Análisis no disponible.",
+    "Aucun point de friction détecté par les contrôles automatiques sur cette page.": "Ningún punto de fricción detectado por los controles automáticos en esta página.",
+    "Signaux comportementaux et actions CRO": "Señales de comportamiento y acciones CRO",
+    "Analyser le site actif": "Analizar el sitio activo",
+    "Mise en œuvre :": "Implementación:",
+    "Source :": "Fuente:",
+    "Optimiser la conversion": "Optimizar la conversión",
+    "Mission": "Misión",
+    "Statut de la recommandation": "Estado de la recomendación",
+    "🧪 Expériences A/B": "🧪 Experimentos A/B",
+    "Aucune expérience": "Ningún experimento",
+    "Créez un brouillon. Le démarrage reste bloqué tant que le nouveau snippet n’a pas confirmé sa collecte.": "Crea un borrador. El inicio permanece bloqueado hasta que el nuevo snippet confirme su recopilación.",
+    "A : {aExposures} expositions / {aConversions} conversions · B : {bExposures} / {bConversions}": "A: {aExposures} exposiciones / {aConversions} conversiones · B: {bExposures} / {bConversions}",
+    "Résultat significatif · p={pValue} · gagnant {winner}": "Resultado significativo · p={pValue} · ganador {winner}",
+    "Non concluant · p={pValue}": "No concluyente · p={pValue}",
+    "Données insuffisantes — 30 expositions/variante requises": "Datos insuficientes — se requieren 30 exposiciones por variante",
+    "Brouillon": "Borrador",
+    "Arrêté": "Detenido",
+    "Démarrer": "Iniciar",
+    "📈 Prévision de conversion": "📈 Previsión de conversión",
+    "{count} clients": "{count} clientes",
+    "🎯 Objectif M+3 :": "🎯 Objetivo M+3:",
+    "clients/mois": "clientes/mes",
+    "Réduire le taux de rebond mobile de 32% à 22% = +8 clients/mois estimés": "Reducir la tasa de rebote móvil del 32% al 22% = +8 clientes/mes estimados",
+    "+0.06 pts/mois en moyenne · Cohérent avec les actions CRO en cours": "+0.06 pts/mes de media · Coherente con las acciones CRO en curso",
+    "Sans optimisation formulaire, plafond estimé à 0.38% (vs 0.41% ciblé)": "Sin optimización del formulario, techo estimado en 0.38% (vs 0.41% objetivo)",
+    "Non mesuré; aucun revenu n’est attribué aux événements observés": "No medido; ningún ingreso se atribuye a los eventos observados",
+    "Aucune prévision affichée : il faut des conversions observées et une période de référence suffisante.": "No se muestra ninguna previsión: se necesitan conversiones observadas y un período de referencia suficiente.",
+    "À configurer dans Paramètres › Intégrations": "Configurar en Ajustes › Integraciones",
+    "Rôle modifié !": "¡Rol modificado!",
+    "Aucune tendance mesurée. Connectez Google Search Console et synchronisez au moins deux périodes de 28 jours.": "Ninguna tendencia medida. Conecta Google Search Console y sincroniza al menos dos períodos de 28 días.",
+    "Aucune opportunité calculée pour le moment.": "Ninguna oportunidad calculada por ahora.",
+    "Aucune tendance mesurée pour le moment. Connectez Google Search Console et synchronisez vos données.": "Ninguna tendencia medida por ahora. Conecta Google Search Console y sincroniza tus datos.",
+    "Forecasting Lab — Ultra ou add-on AI Forecasting requis": "Forecasting Lab — Ultra o add-on AI Forecasting requerido",
+    "Journal d'accès": "Registro de accesos",
+    "📋 Enregistrer un rapport": "📋 Guardar un informe",
+    "Optimisation de contenu SEO": "Optimización de contenido SEO",
+    "Générer des missions SEO": "Generar misiones SEO",
+    "Génération de missions indisponible": "Generación de misiones no disponible",
+    "Impossible de retrouver l’URL de cet audit.": "No se puede encontrar la URL de esta auditoría.",
+    "Cette analyse utilise le quota DataForSEO. Continuer ?": "Este análisis usa tu cuota de DataForSEO. ¿Continuar?",
+    "Score contenu": "Puntuación de contenido",
+    "Mots": "Palabras",
+    "Titres": "Títulos",
+    "Analyse indisponible": "Análisis no disponible",
+    "Aucun domaine disponible pour générer les missions.": "Ningún dominio disponible para generar misiones.",
+    "Cette action utilise le quota DataForSEO. Continuer ?": "Esta acción usa tu cuota de DataForSEO. ¿Continuar?",
+    "Génération des missions SEO…": "Generando misiones SEO…",
+    "Génération indisponible": "Generación no disponible",
+    "Créer du contenu optimisé pour": "Crear contenido optimizado para",
+    "Aucune nouvelle mission SEO à créer.": "Ninguna misión SEO nueva que crear.",
+    "missions SEO créées.": "misiones SEO creadas.",
+    "Fuite détectée": "Fuga detectada",
+    "Aucune perte financière n’est affichée en aperçu sans données de revenus mesurées.": "No se muestra ninguna pérdida financiera en la vista previa sin datos de ingresos medidos.",
+    "{amount}€/mois": "{amount}€/mes",
+    "Aucun revenu attribué aux événements observés": "Ningún ingreso atribuido a los eventos observados",
+    "Sélectionnez un site enregistré pour isoler les données Behavioral AI.": "Selecciona un sitio registrado para aislar los datos de Behavioral AI.",
+    "Résultats calculés sur un échantillon plafonné d’événements récents.": "Resultados calculados sobre una muestra limitada de eventos recientes.",
+    "sessions avec page vue sur cette période": "sesiones con página vista en este período",
+    "Aucune soumission de formulaire mesurable.": "Ningún envío de formulario medible.",
+    "des sessions observées ont soumis un formulaire": "de las sesiones observadas enviaron un formulario",
+    "Taux d’abandon formulaire le plus élevé": "Tasa de abandono de formulario más alta",
+    "Recommandations fondées sur les événements": "Recomendaciones basadas en eventos",
+    "Chargement des données comportementales…": "Cargando datos de comportamiento…",
+    "Action": "Acción",
+    "Pages concernées": "Páginas afectadas",
+    "Preuve observée": "Evidencia observada",
+    "Aucun signal ne dépasse actuellement les seuils de détection.": "Ninguna señal supera actualmente los umbrales de detección.",
+    "Sélectionnez un site et attendez les premiers événements du snippet.": "Selecciona un sitio y espera los primeros eventos del snippet.",
+    "Sessions avec page vue": "Sesiones con página vista",
+    "Pages visitées": "Páginas visitadas",
+    "Événements page_view observés": "Eventos page_view observados",
+    "Soumissions de formulaire": "Envíos de formulario",
+    "des sessions": "de las sesiones",
+    "Abandons de formulaire": "Abandonos de formulario",
+    "Événements form_abandon observés": "Eventos form_abandon observados",
+    "Comparaison avec la période précédente": "Comparación con el período anterior",
+    "Sessions avec formulaire envoyé": "Sesiones con formulario enviado",
+    "Valeurs précédentes · variation par rapport à la période courante": "Valores anteriores · variación respecto al período actual",
+    "Comparaison limitée par le plafond de données.": "Comparación limitada por el tope de datos.",
+    "Comparaison indisponible sans site sélectionné.": "Comparación no disponible sin un sitio seleccionado.",
+    "Référents observés": "Referentes observados",
+    "Aucun référent externe mesurable dans les événements reçus.": "Ningún referente externo medible en los eventos recibidos.",
+    "Les campagnes UTM et la distinction nouveaux/récurrents ne sont pas collectées.": "Las campañas UTM y la distinción entre nuevos y recurrentes no se recopilan.",
+    "Parcours mesuré — page vue vers formulaire": "Recorrido medido — página vista hacia formulario",
+    "Aucun parcours mesurable sur cette période. Le snippet doit collecter page_view et form_submit.": "Ningún recorrido medible en este período. El snippet debe recopilar page_view y form_submit.",
+    "de perte mesurée à l’étape": "de pérdida medida en la etapa",
+    "Parcours les plus fréquents": "Recorridos más frecuentes",
+    "Les transitions apparaîtront après la collecte de plusieurs pages vues dans une session.": "Las transiciones aparecerán tras recopilar varias páginas vistas en una sesión.",
+    "Pages d’entrée": "Páginas de entrada",
+    "Pages de sortie": "Páginas de salida",
+    "Frottements observés": "Fricciones observadas",
+    "Aucun clic de friction ni abandon de formulaire observé sur la période.": "Ningún clic de fricción ni abandono de formulario observado en el período.",
+    "Non mesuré avec les événements actuels": "No medido con los eventos actuales",
+    "Créer et analyser un funnel comportemental": "Crear y analizar un funnel de comportamiento",
+    "Saisissez 2 à 6 événements dans l’ordre. Facultatif : ajoutez :/chemin pour limiter une étape à une page.": "Introduce de 2 a 6 eventos en orden. Opcional: añade :/ruta para limitar una etapa a una página.",
+    "depuis l’étape précédente": "desde la etapa anterior",
+    "Période précédente": "Período anterior",
+    "Résultat limité aux événements les plus récents (plafond de sécurité atteint).": "Resultado limitado a los eventos más recientes (tope de seguridad alcanzado).",
+    "Aucune donnée de page disponible": "Ningún dato de página disponible",
+    "Appareil inconnu": "Dispositivo desconocido",
+    "sessions observées": "sesiones observadas",
+    "Un funnel doit contenir de 2 à 6 étapes.": "Un funnel debe contener de 2 a 6 etapas.",
+    "Sélectionnez un site avant d’analyser un funnel.": "Selecciona un sitio antes de analizar un funnel.",
+    "Insights IA générés à partir des événements observés": "Insights IA generados a partir de los eventos observados",
+    "Signaux mesurés générés ; recommandations IA indisponibles": "Señales medidas generadas; recomendaciones IA no disponibles",
+    "Erreur": "Error",
+    "Données CRO indisponibles": "Datos CRO no disponibles",
+    "{count} observations CRO analysées": "{count} observaciones CRO analizadas",
+    "Statut non enregistré": "Estado no guardado",
+    "Les événements comportementaux sont indisponibles.": "Los eventos de comportamiento no están disponibles.",
+    "Les événements comportementaux sont temporairement indisponibles.": "Los eventos de comportamiento no están disponibles temporalmente.",
+    "À traiter": "Por tratar",
+    "Appliquée": "Aplicada",
+    "Écartée": "Descartada",
+    // ── F3: traductions ES des panneaux modifiés (add-ons, facturation, rapports) ──
+    "Ce que vous obtenez": "Lo que obtienes",
+    "Prix": "Precio",
+    // Catalogue des add-ons (Facturation) : noms, descriptions, atouts et fonctionnalités.
+    "+1 000 audits mensuels": "+1000 auditorías al mes",
+    "+1 000 audits mensuels par pack": "+1000 auditorías al mes por pack",
+    "+1 000 exports": "+1000 exportaciones",
+    "+1 000 exports par pack": "+1000 exportaciones por pack",
+    "+10 Emplacements GBP": "+10 ubicaciones de GBP",
+    "+10 Monitors": "+10 Monitors",
+    "+200 audits mensuels": "+200 auditorías al mes",
+    "+200 audits mensuels par pack": "+200 auditorías al mes por pack",
+    "+200 exports PDF": "+200 exportaciones en PDF",
+    "+200 exports PDF par pack": "+200 exportaciones en PDF por pack",
+    "+5 Sièges": "+5 puestos",
+    "+50 Monitors": "+50 Monitors",
+    "1 an d'historique complet": "1 año de historial completo",
+    "10 fiches GBP gérées depuis FlowPoint": "10 fichas de GBP gestionadas desde FlowPoint",
+    "10 fiches GBP optimisées": "10 fichas de GBP optimizadas",
+    "10 monitors simultanés": "10 monitores simultáneos",
+    "10 sites couverts": "10 sitios cubiertos",
+    "1000+ apps disponibles (Zapier + Make)": "Más de 1000 aplicaciones disponibles (Zapier + Make)",
+    "1000+ intégrations": "Más de 1000 integraciones",
+    "12 templates premium (Executive, Local, SEO…)": "12 plantillas premium (Executive, Local, SEO…)",
+    "12 templates pro inclus": "12 plantillas profesionales incluidas",
+    "15 régions de monitoring (EU, US, APAC…)": "15 regiones de monitorización (UE, EE. UU., APAC…)",
+    "3 mois d'historique": "3 meses de historial",
+    "365 jours d'historique. Analyses long-terme et tendances annuelles.": "365 días de historial. Análisis a largo plazo y tendencias anuales.",
+    "5 sièges supplémentaires immédiats": "5 puestos adicionales de inmediato",
+    "5 utilisateurs suppl.": "5 usuarios adicionales",
+    "50 monitors simultanés": "50 monitores simultáneos",
+    "50 sites couverts": "50 sitios cubiertos",
+    "90 jours d'historique audits": "90 días de historial de auditorías",
+    "AB Testing IA": "AB Testing con IA",
+    "AI Automation Workflows": "AI Automation Workflows",
+    "AI CRO Strategist": "AI CRO Strategist",
+    "AI Content Strategist": "AI Content Strategist",
+    "AI Executive Reporting": "AI Executive Reporting",
+    "AI Forecasting Engine": "AI Forecasting Engine",
+    "AI GBP Posting": "AI GBP Posting",
+    "AI Market Intelligence": "AI Market Intelligence",
+    "API": "API",
+    "Accès par rôle": "Acceso por rol",
+    "Actions : créer tâche, envoyer email, notifier": "Acciones: crear tarea, enviar correo, notificar",
+    "Activation immédiate": "Activación inmediata",
+    "Advanced SEO Lab": "Advanced SEO Lab",
+    "Agence": "Agencia",
+    "Agency Portfolio Priorities": "Agency Portfolio Priorities",
+    "Agency Reporting Packs": "Agency Reporting Packs",
+    "Ajoutez 1 000 audits par mois pour les gros portefeuilles. Cumulable.": "Añade 1000 auditorías al mes para carteras grandes. Acumulable.",
+    "Ajoutez 1 000 exports par mois. Cumulable.": "Añade 1000 exportaciones al mes. Acumulable.",
+    "Ajoutez 200 audits par mois. Cumulable : chaque pack ajoute sa capacité.": "Añade 200 auditorías al mes. Acumulable: cada pack suma su propia capacidad.",
+    "Ajoutez 200 exports PDF par mois. Cumulable.": "Añade 200 exportaciones en PDF al mes. Acumulable.",
+    "Ajoutez 5 membres d'équipe avec rôles et permissions granulaires.": "Añade 5 miembros al equipo con roles y permisos granulares.",
+    "Alertes avis non répondus": "Alertas de reseñas sin responder",
+    "Alertes avis négatifs en temps réel": "Alertas de reseñas negativas en tiempo real",
+    "Alertes conditionnelles avancées": "Alertas condicionales avanzadas",
+    "Alertes de baisse des actions locales": "Alertas de caída de las acciones locales",
+    "Alertes email instantanées": "Alertas instantáneas por correo",
+    "Alertes géo-localisées": "Alertas geolocalizadas",
+    "Alertes perte de position Maps": "Alertas de pérdida de posición en Maps",
+    "Alertes seuils SLA personnalisables": "Alertas de umbrales de SLA personalizables",
+    "Alertes vers vos outils": "Alertas hacia tus herramientas",
+    "Analyse de la page (titres, formulaires, appels à l’action)": "Análisis de la página (títulos, formularios, llamadas a la acción)",
+    "Analyse du Local Pack position par position": "Análisis del Local Pack posición por posición",
+    "Analyse du comportement réel des visiteurs": "Análisis del comportamiento real de los visitantes",
+    "Analyse sentiment de chaque avis": "Análisis de sentimiento de cada reseña",
+    "Analyses de tendances annuelles": "Análisis de tendencias anuales",
+    "Annulable à tout moment": "Cancelable en cualquier momento",
+    "Archivage automatique certifié": "Archivado automático certificado",
+    "Attribution d'un rôle à chaque membre de l'équipe": "Asignación de un rol a cada miembro del equipo",
+    "Aucun gain financier estimé sans conversion reliée": "Ninguna ganancia económica estimada sin una conversión vinculada",
+    "Aucune donnée de trafic inventée": "Ningún dato de tráfico inventado",
+    "Aucune donnée sans source mesurée": "Ningún dato sin una fuente medida",
+    "Aucune estimation de revenus non mesurés": "Ninguna estimación de ingresos no medidos",
+    "Aucune mission sans données réelles": "Ninguna misión sin datos reales",
+    "Aucune performance estimée": "Ningún rendimiento estimado",
+    "Aucune perte de données garantie": "Ninguna pérdida de datos garantizada",
+    "Aucune perte financière inventée": "Ninguna pérdida económica inventada",
+    "Audits automatiques planifiés": "Auditorías automáticas programadas",
+    "Automation": "Automation",
+    "Backlink Intelligence": "Backlink Intelligence",
+    "Behavioral AI": "Behavioral AI",
+    "Best value": "Mejor relación calidad-precio",
+    "Bibliothèque de 12 templates agence premium. Rapports Executive, KPI, et Local SEO.": "Biblioteca de 12 plantillas premium para agencias. Informes Executive, KPI y Local SEO.",
+    "Briefs SEO générés automatiquement par IA": "Briefs SEO generados automáticamente por IA",
+    "Brouillons de posts Google Business Profile assistés par IA, avec calendrier de programmation. La publication sur Google exige une fiche connectée et l’accès API Google Business Profile (non ouvert à la vente pour le moment).": "Borradores de publicaciones de Google Business Profile asistidos por IA, con calendario de programación. Publicar en Google exige una ficha conectada y acceso a la API de Google Business Profile (aún no disponible para la venta).",
+    "Brouillons de posts assistés par IA": "Borradores de publicaciones asistidos por IA",
+    "Brouillons de posts rédigés avec l’IA": "Borradores de publicaciones redactados con IA",
+    "CRM Intégrations": "Integraciones de CRM",
+    "Calcul de significativité en temps réel": "Cálculo de significancia en tiempo real",
+    "Calendrier de programmation": "Calendario de programación",
+    "Calendrier éditorial IA sur 3 mois": "Calendario editorial con IA a 3 meses",
+    "Capacité": "Capacidad",
+    "Classez les sites clients selon les audits SEO et les clics organiques GSC réellement mesurés.": "Clasifica los sitios de tus clientes a partir de las auditorías SEO y los clics orgánicos de GSC realmente medidos.",
+    "Clics GSC mesurés sur 30 jours": "Clics de GSC medidos en 30 días",
+    "Clics et position moyenne sur 28 jours": "Clics y posición media en 28 días",
+    "Collaboration": "Colaboración",
+    "Collecte par snippet (après consentement du visiteur) : pages vues, clics, rage clicks, scroll, formulaires. Parcours, friction et segments appareils sont calculés sur les événements reçus.": "Recopilación mediante snippet (tras el consentimiento del visitante): páginas vistas, clics, rage clicks, scroll, formularios. Los recorridos, la fricción y los segmentos por dispositivo se calculan a partir de los eventos recibidos.",
+    "Collecte uniquement après consentement du visiteur": "Recopilación solo tras el consentimiento del visitante",
+    "Comparaison de deux audits distincts": "Comparación de dos auditorías distintas",
+    "Comparaison de périodes GSC": "Comparación de períodos de GSC",
+    "Comparaison vs concurrents sur la carte": "Comparación con los competidores en el mapa",
+    "Comparaisons temporelles dans le dashboard": "Comparaciones temporales en el panel",
+    "Comparez les variations réellement mesurées entre audits SEO terminés.": "Compara las variaciones realmente medidas entre auditorías SEO terminadas.",
+    "Compatible Azure AD, Okta, Google Workspace": "Compatible con Azure AD, Okta, Google Workspace",
+    "Confiance indiquée pour chaque signal": "Confianza indicada para cada señal",
+    "Connectez FlowPoint à 1000+ applications. CRM, Slack, Notion, HubSpot, et plus.": "Conecta FlowPoint con más de 1000 aplicaciones. CRM, Slack, Notion, HubSpot y más.",
+    "Conservez 90 jours d'historique pour tous vos audits, monitors, et rapports.": "Conserva 90 días de historial de todas tus auditorías, monitores e informes.",
+    "Contrôle d'accès par rôle : rôles personnalisés, permissions par section et journal d'accès. Inclus avec Pro et Ultra.": "Control de acceso por rol: roles personalizados, permisos por sección y registro de accesos. Incluido con Pro y Ultra.",
+    "Conversion": "Conversión",
+    "Conversion Opportunity Engine": "Conversion Opportunity Engine",
+    "Conversion et revenu uniquement si GA4 est mesuré": "Conversión e ingresos solo si GA4 está medido",
+    "Création automatique des variantes": "Creación automática de variantes",
+    "Création de missions en un clic": "Creación de misiones con un clic",
+    "Cumulable (jusqu'à 20 packs)": "Acumulable (hasta 20 packs)",
+    "Cumulable avec les autres packs": "Acumulable con los demás packs",
+    "Custom Domain": "Custom Domain",
+    "Difficulté et volume mesurés par DataForSEO": "Dificultad y volumen medidos por DataForSEO",
+    "Données fournies par DataForSEO": "Datos proporcionados por DataForSEO",
+    "Détection CDN et cache edge": "Detección de CDN y caché perimetral",
+    "Détection des CTR faibles par position moyenne": "Detección de CTR bajos por posición media",
+    "Détection des baisses de performance": "Detección de caídas de rendimiento",
+    "Détection des pertes de clics et de positions": "Detección de pérdidas de clics y de posiciones",
+    "Détection des pertes de position": "Detección de pérdidas de posición",
+    "En-têtes personnalisés par webhook": "Encabezados personalizados por webhook",
+    "Enterprise": "Enterprise",
+    "Envoi automatique PDF mensuel": "Envío automático mensual en PDF",
+    "Escalade automatique par équipe": "Escalado automático por equipo",
+    "Export CSV de toutes les données": "Exportación CSV de todos los datos",
+    "Export PDF pour vos clients": "Exportación en PDF para tus clientes",
+    "Export illimité CSV / JSON": "Exportación CSV / JSON ilimitada",
+    "Expériences A/B avec lecture statistique": "Experimentos A/B con lectura estadística",
+    "Expérimentation": "Experimentación",
+    "Filtre par type d'événement": "Filtro por tipo de evento",
+    "GA4": "GA4",
+    "GBP": "GBP",
+    "GBP Performance & Leads": "GBP Performance & Leads",
+    "GSC": "GSC",
+    "Global Monitoring": "Global Monitoring",
+    "Génère des missions SEO à partir de vos mots-clés Google Search Console récents, avec difficulté et volume mesurés par DataForSEO.": "Genera misiones SEO a partir de tus palabras clave recientes de Google Search Console, con dificultad y volumen medidos por DataForSEO.",
+    "Génère à la demande une synthèse IA fondée sur les audits, monitors et données GA4/Search Console réellement connectés, puis la sauvegarde dans Rapports (consultation et PDF). Sans email, Slack ni planning automatique.": "Genera bajo demanda un resumen con IA basado en las auditorías, los monitores y los datos de GA4/Search Console realmente conectados, y lo guarda en Informes (consulta y PDF). Sin correo, Slack ni programación automática.",
+    "Gérez 10 fiches Google Business Profile supplémentaires avec automatisation IA.": "Gestiona 10 fichas adicionales de Google Business Profile con automatización mediante IA.",
+    "Heatmap": "Heatmap",
+    "Heatmap de visibilité Maps par zone": "Mapa de calor de visibilidad en Maps por zona",
+    "Heatmaps de visibilité locale. Analysez votre présence dans le Local Pack par zone.": "Mapas de calor de visibilidad local. Analiza tu presencia en el Local Pack por zona.",
+    "Historique d'activité par membre": "Historial de actividad por miembro",
+    "Historique des vérifications sauvegardé": "Historial de comprobaciones guardado",
+    "Historique monitors et alertes": "Historial de monitores y alertas",
+    "Historique uptime complet": "Historial de uptime completo",
+    "Hypothèses A/B générées par IA": "Hipótesis A/B generadas por IA",
+    "IA": "IA",
+    "IA Auto": "IA automática",
+    "IA de sentiment sur vos avis Google. Réponses automatiques et alertes critiques.": "Análisis de sentimiento con IA de tus reseñas de Google. Respuestas automáticas y alertas críticas.",
+    "Impact mesuré entre deux audits": "Impacto medido entre dos auditorías",
+    "Indice de confiance affiché": "Índice de confianza mostrado",
+    "Indisponible sans fournisseur configuré, jamais estimé": "No disponible sin un proveedor configurado, nunca estimado",
+    "Informations de fiches à compléter": "Información de fichas por completar",
+    "Intégration WordPress / Webflow": "Integración con WordPress / Webflow",
+    "Invitations par email en 1 clic": "Invitaciones por correo con un clic",
+    "Journal d'accès des actions sur les rôles": "Registro de accesos de las acciones sobre los roles",
+    "Jusqu'à 10 000 mots-clés suivis": "Hasta 10 000 palabras clave seguidas",
+    "Keyword Domination Engine": "Keyword Domination Engine",
+    "Latence par région en temps réel": "Latencia por región en tiempo real",
+    "Liens dofollow": "Enlaces dofollow",
+    "Limite affichée : les audits ne détaillent pas les règles": "Límite indicado: las auditorías no detallan las reglas",
+    "Liste de vos webhooks enregistrés": "Lista de tus webhooks registrados",
+    "Livraison automatique aux clients": "Entrega automática a los clientes",
+    "Local": "Local",
+    "Local Domination Maps": "Local Domination Maps",
+    "Local Landing Opportunities": "Local Landing Opportunities",
+    "Local Presence Optimizer": "Local Presence Optimizer",
+    "Logo et couleurs de votre agence": "Logotipo y colores de tu agencia",
+    "Logs de connexion centralisés": "Registros de inicio de sesión centralizados",
+    "Marquage « résolu » par opportunité": "Marcado como «resuelta» por oportunidad",
+    "Mesures non disponibles affichées comme telles": "Las mediciones no disponibles se muestran como tales",
+    "Missions SEO issues de vos mots-clés GSC": "Misiones SEO a partir de tus palabras clave de GSC",
+    "Monitoring": "Monitorización",
+    "Monitoring 15 régions": "Monitorización en 15 regiones",
+    "Mots-clés issus de Google Search Console": "Palabras clave de Google Search Console",
+    "Mouvements des concurrents suivis": "Movimientos de competidores seguidos",
+    "No-code": "Sin código",
+    "Nombre de backlinks et de domaines référents": "Número de backlinks y de dominios de referencia",
+    "Nombre de problèmes avant et après": "Número de problemas antes y después",
+    "Nécessite Search Console connecté (14 jours minimum)": "Requiere Search Console conectado (mínimo 14 días)",
+    "Objectifs configurables": "Objetivos configurables",
+    "Objectifs configurables par mot-clé": "Objetivos configurables por palabra clave",
+    "Opportunités calculées sur vos données": "Oportunidades calculadas a partir de tus datos",
+    "Opportunités classées par événements observés": "Oportunidades clasificadas por eventos observados",
+    "Opportunités fondées sur les recherches disponibles": "Oportunidades basadas en las búsquedas disponibles",
+    "Organic Campaign Tracker": "Organic Campaign Tracker",
+    "Pack PDF +200": "Pack PDF +200",
+    "Pack audits +1 000": "Pack de auditorías +1000",
+    "Pack audits +200": "Pack de auditorías +200",
+    "Pack exports +1 000": "Pack de exportaciones +1000",
+    "Pack monitoring massif pour agences. Alertes avancées, SLA, et rapport disponibilité.": "Pack de monitorización masiva para agencias. Alertas avanzadas, SLA e informe de disponibilidad.",
+    "Page de connexion aux couleurs de votre agence": "Página de inicio de sesión con los colores de tu agencia",
+    "Pages avec faible conversion observée": "Páginas con baja conversión observada",
+    "Pages de service ou de zone à examiner": "Páginas de servicio o de zona por revisar",
+    "Paramètres de période et de seuil enregistrés": "Ajustes de período y de umbral guardados",
+    "Parcours, abandons de formulaire et friction observés": "Recorridos, abandonos de formularios y fricción observados",
+    "Performances et objectifs locaux mesurés": "Rendimiento y objetivos locales medidos",
+    "Permissions Avancées": "Permisos avanzados",
+    "Permissions granulaires par workspace": "Permisos granulares por espacio de trabajo",
+    "Personnalisation par client": "Personalización por cliente",
+    "Plan d'actions par mot-clé": "Plan de acciones por palabra clave",
+    "Pondération de priorité configurable par domaine": "Ponderación de prioridad configurable por dominio",
+    "Portail client sur votre propre domaine. SSL via votre hébergeur/proxy (Cloudflare, Caddy, Nginx).": "Portal de clientes en tu propio dominio. SSL a través de tu hosting o proxy (Cloudflare, Caddy, Nginx).",
+    "Posts non programmés conservés en brouillon": "Las publicaciones no programadas se conservan como borradores",
+    "Priorisation des mots-clés en positions 4 à 20": "Priorización de las palabras clave en las posiciones 4 a 20",
+    "Priorisation mesurée des sites clients": "Priorización medida de los sitios de clientes",
+    "Priorisation par opportunité locale": "Priorización por oportunidad local",
+    "Priorisation selon les données observées": "Priorización basada en los datos observados",
+    "Priorisez les informations manquantes ou incomplètes sur vos fiches Google Business Profile.": "Prioriza la información que falta o está incompleta en tus fichas de Google Business Profile.",
+    "Priorisez les pages à optimiser à partir des sessions et conversions GA4 réellement mesurées.": "Prioriza las páginas que optimizar a partir de las sesiones y conversiones de GA4 realmente medidas.",
+    "Priorités fondées sur les données disponibles": "Prioridades basadas en los datos disponibles",
+    "Pro": "Pro",
+    "Pro / Ultra": "Pro / Ultra",
+    "Pro inclus": "Incluido en Pro",
+    "Projection de trafic à partir de Search Console": "Proyección de tráfico a partir de Search Console",
+    "Projection statistique du trafic (clics Search Console) sur 90 jours en trois scénarios. Conversions et revenu projetés uniquement avec au moins 14 jours GA4 mesurés.": "Proyección estadística del tráfico (clics de Search Console) a 90 días en tres escenarios. Las conversiones y los ingresos solo se proyectan con al menos 14 días de GA4 medidos.",
+    "Provisioning/déprovisioning automatique (SCIM)": "Aprovisionamiento y desaprovisionamiento automáticos (SCIM)",
+    "Prédictif": "Predictivo",
+    "Publication de posts GBP automatisée": "Publicación automatizada de publicaciones de GBP",
+    "Publication sur Google uniquement si l’API est accessible : sinon échec explicite, jamais marqué publié": "Publicación en Google solo si la API es accesible: de lo contrario, fallo explícito, nunca marcada como publicada",
+    "Quota de rapports et de crédits IA appliqué": "Cuota de informes y de créditos de IA aplicada",
+    "ROI": "ROI",
+    "Rang du domaine": "Rango del dominio",
+    "Rapport PDF disponibilité mensuel": "Informe mensual de disponibilidad en PDF",
+    "Rapport d'évolution YoY automatique": "Informe automático de evolución interanual",
+    "Rapport géo-disponibilité PDF": "Informe de geodisponibilidad en PDF",
+    "Rapport impact par test": "Informe de impacto por prueba",
+    "Rapport incidents horodaté": "Informe de incidencias con marca de tiempo",
+    "Rapport tendance note mensuel": "Informe mensual de tendencia de la valoración",
+    "Rapport visibilité locale hebdomadaire": "Informe semanal de visibilidad local",
+    "Rapports PDF 100% white-label. Logo, couleurs, et domaine personnalisés.": "Informes en PDF 100 % white-label. Logotipo, colores y dominio personalizados.",
+    "Rapports SLA automatiques, incidents, et analytics disponibilité avancés.": "Informes de SLA automáticos, incidencias y analítica avanzada de disponibilidad.",
+    "Rapports enregistrés à la demande": "Informes guardados bajo demanda",
+    "Rapports envoyés sans intervention": "Informes enviados sin intervención",
+    "Rapports multi-sites consolidés": "Informes multisitio consolidados",
+    "Rapports à votre marque": "Informes con tu marca",
+    "Recherches locales propices à une page": "Búsquedas locales adecuadas para una página",
+    "Recommandations CRO issues des événements réellement collectés (snippet Behavioral requis) et de l’analyse de la page, avec suivi de statut et expériences A/B.": "Recomendaciones de CRO basadas en los eventos realmente recopilados (se requiere el snippet de Behavioral) y en el análisis de la página, con seguimiento de estado y experimentos A/B.",
+    "Recommandations IA fondées sur les événements (si l’IA est configurée)": "Recomendaciones de IA basadas en los eventos (si la IA está configurada)",
+    "Recommandations IA à la demande par page (quota IA), jamais de chiffres inventés": "Recomendaciones de IA bajo demanda por página (cuota de IA), nunca cifras inventadas",
+    "Recommandations fondées sur vos événements": "Recomendaciones basadas en tus eventos",
+    "Recommandations par établissement": "Recomendaciones por establecimiento",
+    "Reporting": "Informes",
+    "Repère les baisses de clics, de positions et les CTR faibles par rapport aux pages GSC comparables.": "Detecta caídas de clics y de posiciones, y CTR bajos en comparación con páginas de GSC comparables.",
+    "Repère les frictions de conversion observées": "Detecta la fricción de conversión observada",
+    "Repère les pages où des abandons et frictions sont observés dans vos événements. Le revenu GA4 est affiché s’il est connecté ; aucune perte en euros n’est estimée sans donnée reliée.": "Detecta las páginas con abandonos y fricción observados en tus eventos. Los ingresos de GA4 se muestran si está conectado; no se estima ninguna pérdida en euros sin datos vinculados.",
+    "Repérez les recherches locales réelles qui justifient une page de service ou de zone.": "Identifica las búsquedas locales reales que justifican una página de servicio o de zona.",
+    "Revenu GA4 affiché séparément quand disponible": "Los ingresos de GA4 se muestran por separado cuando están disponibles",
+    "Revenue Leak AI": "Revenue Leak AI",
+    "Review Intelligence": "Review Intelligence",
+    "Réponses IA personnalisées en 1 clic": "Respuestas de IA personalizadas con un clic",
+    "Rôles Admin / Editor / Viewer": "Roles Admin / Editor / Viewer",
+    "Rôles par défaut : Administrateur, Membre, Observateur": "Roles predeterminados: Administrador, Miembro, Observador",
+    "Rôles personnalisés avec permissions par section": "Roles personalizados con permisos por sección",
+    "SAML 2.0 / OIDC": "SAML 2.0 / OIDC",
+    "SEO": "SEO",
+    "SEO Change Impact": "SEO Change Impact",
+    "SERP gap par article ciblé": "Brecha de SERP por artículo objetivo",
+    "SLA tracking automatique par client": "Seguimiento automático del SLA por cliente",
+    "SSL via Cloudflare, Caddy ou Let's Encrypt (configuration manuelle)": "SSL mediante Cloudflare, Caddy o Let's Encrypt (configuración manual)",
+    "SSO SAML": "SSO SAML",
+    "SSO SAML 2.0 et OIDC natif": "SSO SAML 2.0 y OIDC nativo",
+    "Sauvegarde persistante dans Rapports + PDF": "Guardado persistente en Informes + PDF",
+    "Score complétude fiche en temps réel": "Puntuación de integridad de la ficha en tiempo real",
+    "Score de pertinence avant publication": "Puntuación de relevancia antes de publicar",
+    "Score de priorité (aide au tri, pas une prévision)": "Puntuación de prioridad (ayuda para ordenar, no una previsión)",
+    "Score disponibilité mensuel": "Puntuación mensual de disponibilidad",
+    "Score réputation par établissement": "Puntuación de reputación por establecimiento",
+    "Scores et problèmes critiques issus des audits": "Puntuaciones y problemas críticos procedentes de las auditorías",
+    "Scénarios prudent, réaliste et ambitieux": "Escenarios prudente, realista y ambicioso",
+    "Segments par appareil": "Segmentos por dispositivo",
+    "Sentiment IA": "Sentimiento con IA",
+    "Sessions et conversions GA4 mesurées": "Sesiones y conversiones de GA4 medidas",
+    "Seuils de sessions configurables": "Umbrales de sesiones configurables",
+    "Signaux de friction mesurés sur vos visiteurs": "Señales de fricción medidas en tus visitantes",
+    "Single Sign-On enterprise. Compatible SAML 2.0, OIDC, Azure AD, et Okta.": "Single Sign-On empresarial. Compatible con SAML 2.0, OIDC, Azure AD y Okta.",
+    "Snippet de collecte à installer sur votre site": "Snippet de recopilación que instalar en tu sitio",
+    "Sous-domaine personnalisé (portal.votreagence.fr)": "Subdominio personalizado (portal.tuagencia.com)",
+    "Starter": "Starter",
+    "Statistiques GBP réellement disponibles": "Estadísticas de GBP realmente disponibles",
+    "Statistiques de contrôle d'accès": "Estadísticas de control de acceso",
+    "Statut de chaque recommandation (à traiter, en cours, appliquée)": "Estado de cada recomendación (por tratar, en curso, aplicada)",
+    "Statuts fondés sur les données GSC": "Estados basados en los datos de GSC",
+    "Storage": "Almacenamiento",
+    "Stratégie de contenu IA. Briefs automatiques, SERP gap, et calendrier éditorial.": "Estrategia de contenido con IA. Briefs automáticos, brecha de SERP y calendario editorial.",
+    "Suivez jusqu'à 10 000 mots-clés et priorisez ceux en distance de frappe ou en perte de position.": "Sigue hasta 10 000 palabras clave y prioriza las que están al alcance del top o pierden posición.",
+    "Suivez les objectifs de clics et de position à partir des données GSC mesurées.": "Sigue los objetivos de clics y de posición a partir de los datos de GSC medidos.",
+    "Suivez les performances réelles de vos fiches Google Business Profile, définissez des objectifs et repérez les baisses d’actions locales.": "Sigue el rendimiento real de tus fichas de Google Business Profile, fija objetivos y detecta las caídas de las acciones locales.",
+    "Suivi des objectifs de campagnes organiques": "Seguimiento de los objetivos de campañas orgánicas",
+    "Sujet libre (angle du rapport), 120 caractères maximum": "Asunto libre (enfoque del informe), 120 caracteres como máximo",
+    "Support dédié configuration SSO": "Soporte dedicado para la configuración de SSO",
+    "Support no-code dédié": "Soporte dedicado sin código",
+    "Suppression de la marque FlowPoint": "Eliminación de la marca FlowPoint",
+    "Surveillez depuis 15 régions mondiales. Latence, CDN, et géo-disponibilité.": "Monitoriza desde 15 regiones del mundo. Latencia, CDN y geodisponibilidad.",
+    "Synchronisation horaires et infos NAP": "Sincronización de horarios e información NAP",
+    "Synthèse IA à partir des seules données mesurées": "Resumen con IA basado únicamente en datos medidos",
+    "Synthèse du profil de liens": "Resumen del perfil de enlaces",
+    "Synthèse du profil de liens d'un domaine (backlinks, domaines référents, rang) fournie par DataForSEO.": "Resumen del perfil de enlaces de un dominio (backlinks, dominios de referencia, rango) proporcionado por DataForSEO.",
+    "Synthèse exécutive à la demande": "Resumen ejecutivo bajo demanda",
+    "Sélection du gagnant statistiquement validée": "Selección del ganador validada estadísticamente",
+    "Tableau de bord SLA automatique": "Panel de SLA automático",
+    "Tableau de bord client dédié": "Panel de cliente dedicado",
+    "Taux de conversion maximal configurable": "Tasa de conversión máxima configurable",
+    "Technical SEO Fix Verification": "Technical SEO Fix Verification",
+    "Templates PDF premium inclus": "Plantillas PDF premium incluidas",
+    "Templates de zaps prêts à l'emploi": "Plantillas de zaps listas para usar",
+    "Tendances calculées depuis Google Search Console": "Tendencias calculadas a partir de Google Search Console",
+    "Tendances de recherche mesurées sur vos données Google Search Console, mouvements de concurrents observés et rapports enregistrés.": "Tendencias de búsqueda medidas con tus datos de Google Search Console, movimientos de competidores observados e informes guardados.",
+    "Tendances mesurées sur vos données GSC": "Tendencias medidas con tus datos de GSC",
+    "Test d'envoi (ping) avant mise en service": "Envío de prueba (ping) antes de la puesta en servicio",
+    "Tests A/B automatisés par IA. Hypothèses générées, variantes créées, et gagnant sélectionné automatiquement.": "Pruebas A/B automatizadas por IA. Hipótesis generadas, variantes creadas y ganador seleccionado automáticamente.",
+    "Trafic projeté à 30 et 90 jours": "Tráfico proyectado a 30 y 90 días",
+    "Triggers sur audits, alertes, rapports": "Disparadores en auditorías, alertas e informes",
+    "URL de rapport personnalisée": "URL de informe personalizada",
+    "URL partageable pour vos clients": "URL compartible para tus clientes",
+    "Ultra": "Ultra",
+    "Ultra inclus": "Incluido en Ultra",
+    "Visibilité Maps 360°": "Visibilidad en Maps 360°",
+    "Vérification DNS TXT incluse": "Verificación DNS TXT incluida",
+    "Vérification mesurée après correction": "Verificación medida tras la corrección",
+    "Vérification toutes les minutes": "Comprobación cada minuto",
+    "Webhooks Avancés": "Webhooks avanzados",
+    "Webhooks sortants vers vos endpoints HTTPS": "Webhooks salientes hacia tus endpoints HTTPS",
+    "Webhooks sortants vers vos propres endpoints : enregistrement d'URL avec filtre d'événements, en-têtes personnalisés et test d'envoi. Inclus avec Pro et Ultra.": "Webhooks salientes hacia tus propios endpoints: registro de URL con filtro de eventos, encabezados personalizados y envío de prueba. Incluido con Pro y Ultra.",
+    "White-Label Exports": "White-Label Exports",
+    "Workflows d'automatisation IA. Audits, rapports, et alertes entièrement automatisés.": "Flujos de trabajo de automatización con IA. Auditorías, informes y alertas totalmente automatizados.",
+    "Workflows no-code drag-and-drop": "Flujos de trabajo sin código con arrastrar y soltar",
+    "Zapier/Make Integration": "Zapier/Make Integration",
+    "portal.votreagence.fr": "portal.tuagencia.com",
+    "Économie estimée 6h/semaine par agence": "Ahorro estimado de 6 h/semana por agencia",
+    "Économise 6h/semaine": "Ahorra 6 h/semana",
+    "État de complétude des fiches": "Estado de integridad de las fichas",
+    "Étendez votre surveillance uptime avec 10 monitors supplémentaires. Cumulable sans limite.": "Amplía tu monitorización de uptime con 10 monitores adicionales. Acumulable sin límite.",
+    "Évolution des problèmes critiques": "Evolución de los problemas críticos",
+    "Évolution du score SEO": "Evolución de la puntuación SEO",
+    "Évolution du score de vitesse": "Evolución de la puntuación de velocidad",
+    "La clé secrète n’est affichée qu’une fois, à sa création. Régénérez-la pour en obtenir une nouvelle.": "La clave secreta solo se muestra una vez, al crearla. Regenérala para obtener una nueva.",
+    "Session expirée — rechargez la page": "Sesión caducada — recarga la página",
+    "Atout principal": "Principal ventaja",
+    "Tests de variantes orientés conversion": "Pruebas de variantes orientadas a la conversión",
+    "Analyse et réponses aux avis": "Análisis y respuestas a las reseñas",
+    "Plans de contenu assistés par IA": "Planes de contenido asistidos por IA",
+    "Rapports SLA mesurés": "Informes SLA medidos",
+    "Aucun monitor configuré : ajoutez un site pour démarrer la surveillance. Aucune mesure n’est affichée tant qu’aucun contrôle n’a eu lieu.": "Ningún monitor configurado: añade un sitio para empezar la monitorización. No se muestra ninguna medición hasta que se haya realizado una comprobación.",
+    "Intensité {lvl} appliquée": "Intensidad {lvl} aplicada",
+    "Distribution : moy. {avg}/100 — cliquez sur un site pour les détails": "Distribución: media {avg}/100 — haz clic en un sitio para ver los detalles",
+    "Relance envoyée à {client}…": "Recordatorio enviado a {client}…",
+    "CSV exporté": "CSV exportado",
+    "Erreur lors du changement de rôle": "Error al cambiar el rol",
+    "Email invalide": "Correo electrónico no válido",
+    "Erreur lors de l'envoi": "Error al enviar",
+    "Impossible de résoudre l'incident": "No se pudo resolver la incidencia",
+    "Votre quota d’audits est atteint pour ce mois.": "Has alcanzado tu cuota de auditorías de este mes.",
+    "Trop de lancements : réessayez": "Demasiados lanzamientos: inténtalo de nuevo",
+    "Un audit de cette URL est déjà en cours ou a déjà été lancé aujourd’hui.": "Ya hay una auditoría de esta URL en curso o ya se lanzó hoy.",
+    "Impossible de créer l’audit pour le moment. Réessayez dans un instant.": "No se puede crear la auditoría en este momento. Inténtalo de nuevo en unos instantes.",
+    "URL invalide — format attendu : https://status.monsite.fr": "URL no válida — formato esperado: https://status.misitio.com",
+    "URL invalide": "URL no válida",
+    "Supprimée localement — synchronisation échouée (réessayez en ligne)": "Eliminado localmente — la sincronización falló (inténtalo de nuevo en línea)",
+    "🚀 Mission créée": "🚀 Misión creada",
+    "Paramètres enregistrés localement — synchronisation serveur échouée": "Ajustes guardados localmente — la sincronización con el servidor falló",
+    "Audit": "Auditoría",
+    "Monitor": "Monitor",
+    "Rapport": "Informe",
+    "Alerte": "Alerta",
+    "Réglages": "Ajustes",
+    "Export": "Exportación",
+    "Mission accomplie :": "Misión completada:",
+    "Mission supprimée :": "Misión eliminada:",
+    "Audit lancé :": "Auditoría iniciada:",
+    "Keyword ajouté :": "Palabra clave añadida:",
+    "Keyword retiré :": "Palabra clave eliminada:",
+    "Monitor créé :": "Monitor creado:",
+    "Connecteur connecté :": "Conector conectado:",
+    "Connecteur déconnecté :": "Conector desconectado:",
+    "Score SEO&nbsp;": "Puntuación SEO&nbsp;",
+    "Répondre aux avis Google en attente": "Responder a las reseñas de Google pendientes",
+    "Urgent": "Urgente",
+    "Corriger CLS mobile": "Corregir el CLS móvil",
+    "Créer des pages locales ciblées": "Crear páginas locales específicas",
+    "Corriger balises meta manquantes": "Corregir las etiquetas meta que faltan",
+    "Lancer un nouvel audit SEO": "Lanzar una nueva auditoría SEO",
+    "Urgente": "Urgente",
+    "Fiche Google Business Profile incomplète — optimiser pour le Local Pack": "Ficha de Google Business Profile incompleta — optimízala para el Local Pack",
+    "Vérifiez les performances avant que les incidents n’impactent vos utilisateurs.": "Comprueba el rendimiento antes de que las incidencias afecten a tus usuarios.",
+    "RDV trouvé": "Cita encontrada",
+    "Impossible de charger ce rapport.": "No se puede cargar este informe.",
+    "Ce rapport ne contient pas de contenu consultable.": "Este informe no contiene contenido consultable.",
+    "Synthèse exécutive": "Resumen ejecutivo",
+    "Télécharger le PDF": "Descargar el PDF",
+    "Consulter le rapport": "Consultar el informe",
+    "{count} envoi{plural} automatique{plural} actif{plural}.": "{count} envío{plural} automático{plural} activo{plural}.",
+    "Configurez des rapports automatiques pour vos clients.": "Configura informes automáticos para tus clientes.",
+    "<strong>{count} rapport{plural} généré{plural}</strong> — {shared} rapport{sharedPlural} partagé{sharedPlural}. Dernier : <strong>{name}</strong> ({date}). {scheduleSummary}": "<strong>{count} informe{plural} generado{plural}</strong> — {shared} informe{sharedPlural} compartido{sharedPlural}. Último: <strong>{name}</strong> ({date}). {scheduleSummary}",
+    "Créez votre premier rapport PDF pour partager vos résultats SEO avec vos clients ou votre équipe.": "Crea tu primer informe en PDF para compartir tus resultados SEO con tus clientes o tu equipo.",
+    "Le sujet ne peut pas dépasser 120 caractères.": "El asunto no puede superar los 120 caracteres.",
+    "Génération de la synthèse exécutive…": "Generando el resumen ejecutivo…",
+    "La synthèse n’a pas pu être générée.": "No se pudo generar el resumen.",
+    "Synthèse exécutive IA": "Resumen ejecutivo con IA",
+    "Une génération à partir des audits et monitors réellement enregistrés. Les mesures restent calculées depuis les données vérifiées.": "Un resumen generado a partir de las auditorías y los monitores realmente registrados. Las métricas siguen calculándose a partir de datos verificados.",
+    "Sujet du rapport (facultatif)": "Asunto del informe (opcional)",
+    "Ex. : acquisition organique": "Ej.: adquisición orgánica",
+    "Générer la synthèse": "Generar el resumen",
+    "Add-on non disponible à l’achat": "Complemento no disponible para su compra",
+    "Aucune recommandation : elles apparaissent à partir des audits et monitors mesurés.": "Sin recomendaciones: aparecen a partir de las auditorías y los monitores medidos.",
+    ". Tous les sites respectent leur SLA. Latence moyenne :": ". Todos los sitios cumplen su SLA. Latencia media:",
+    "Impossible de charger vos clients — réessayez.": "No se pueden cargar tus clientes — inténtalo de nuevo.",
+    "Aucun client configuré. Ajoutez votre premier client pour activer le reporting.": "Ningún cliente configurado. Añade tu primer cliente para activar los informes.",
+    "rapport(s) généré(s)": "informe(s) generado(s)",
+    "Prochain envoi auto": "Próximo envío automático",
+    "Créez et partagez vos rapports PDF en un clic": "Crea y comparte tus informes en PDF con un clic",
+    "Nouveau rapport": "Nuevo informe",
+    "Lien généré": "Enlace generado",
+    "Erreur partage": "Error al compartir",
+    "Supprimer ce rapport ?": "¿Eliminar este informe?",
+    "Envois automatiques": "Envíos automáticos",
+    "Prochain": "Próximo",
+    "En pause": "En pausa",
+    "Classement pour": "Clasificación para",
+    "Recharger": "Recargar",
+    "Annulation en cours…": "Cancelando…",
+    "Essai annulé — redirection…": "Prueba cancelada — redirigiendo…",
+    "Ton abonnement a expiré. Tes données sont conservées.": "Tu suscripción ha caducado. Tus datos se conservan.",
+    "Choisis un plan ci-dessous pour reprendre ton accès Premium — tes projets, audits et données restent intacts.": "Elige un plan a continuación para recuperar tu acceso Premium — tus proyectos, auditorías y datos siguen intactos.",
+    "Choisir un plan et reprendre →": "Elegir un plan y reanudar →",
+    "Add-on inconnu": "Complemento desconocido",
+    "Ouvrir": "Abrir",
+    "Non disponible avec votre forfait": "No disponible con tu plan",
+    "Ajouter +1": "Añadir +1",
+    "Portail Stripe": "Portal de Stripe",
+    "AI Credits consommés ce mois": "Créditos de IA consumidos este mes",
+    "Chargement des crédits IA…": "Cargando créditos de IA…",
+    "utilisé": "utilizado",
+    "Les statistiques d'adoption s'afficheront avec l'activité de votre équipe.": "Las estadísticas de adopción aparecerán con la actividad de tu equipo.",
+    "Configurer portail client": "Configurar el portal de clientes",
+    "Ajouter un workspace": "Añadir un espacio de trabajo",
+    "Générer rapport agence": "Generar informe de agencia",
+    "Portail Stripe ouvert": "Portal de Stripe abierto",
+    "IA Billing Insights — Pro requis": "AI Billing Insights — requiere Pro",
+    "Visite guidée": "Visita guiada",
+    "Revoyez la présentation vidéo de FlowPoint à tout moment, depuis le début.": "Vuelve a ver la presentación en vídeo de FlowPoint cuando quieras, desde el principio.",
+    "Revoir la visite guidée": "Volver a ver la visita guiada",
+    "Aucun membre dans l'équipe. Invitez des collaborateurs pour partager l'accès au tableau de bord et gérer les permissions.": "No hay miembros en el equipo. Invita a colaboradores para compartir el acceso al panel y gestionar los permisos.",
+    "Disponible prochainement": "Disponible próximamente",
+    "Workflow invalide : identifiant manquant": "Flujo de trabajo no válido: falta el identificador",
+    "Activez le workflow avant de l'exécuter": "Activa el flujo de trabajo antes de ejecutarlo",
+    "Inclus à partir de Pro": "Incluido a partir de Pro",
+    "Les webhooks avancés sont inclus à partir du forfait Pro.": "Los webhooks avanzados están incluidos a partir del plan Pro.",
+    "📝 Journal des événements": "📝 Registro de eventos",
+    "IA Config Lab complet — Ultra requis": "AI Config Lab completo — requiere Ultra",
+    "Synchronisation serveur échouée": "La sincronización con el servidor falló",
+    "Erreur sauvegarde module": "Error al guardar el módulo",
+    "sur": "de",
+    "disponibles": "disponibles",
+    "Quota mensuel — Crédits IA inclus": "Cuota mensual — créditos de IA incluidos",
+    "Analyse en cours…": "Análisis en curso…",
+    "Analyse IA indisponible": "Análisis de IA no disponible",
+    "Ping en cours…": "Ping en curso…",
+    "Erreur lors de la suppression — réessayez": "Error al eliminar — inténtalo de nuevo",
+    "🔍 Audit lancé": "🔍 Auditoría iniciada",
+    "📡 Monitor créé": "📡 Monitor creado",
+    "📝 Notes de réunion": "📝 Notas de reunión",
+    "📄 Rapport PDF prêt": "📄 Informe en PDF listo",
+    "Cet add-on n'est pas encore ouvert à la vente pour votre organisation.": "Este complemento aún no está disponible para la venta en tu organización.",
+    "Cet add-on n’est pas disponible avec votre forfait actuel.": "Este complemento no está disponible con tu plan actual.",
+    "Cet add-on n’est pas activé pour votre organisation.": "Este complemento no está activado para tu organización.",
+    "Voir les add-ons": "Ver complementos",
+    "Abonnement expiré": "Suscripción caducada",
+    "Votre abonnement a expiré. Vos données sont conservées — projets, audits et paramètres restent intacts.": "Tu suscripción ha caducado. Tus datos se conservan: proyectos, auditorías y ajustes siguen intactos.",
+    "Choisissez un plan pour retrouver un accès complet à toutes les fonctionnalités.": "Elige un plan para recuperar el acceso completo a todas las funciones.",
+    "Choisir un plan →": "Elegir un plan →",
+    "Voir ma facturation": "Ver mi facturación",
+    "Manager": "Gestor",
+    "Erreur d'actualisation": "Error de actualización",
+    "Épingle enregistrée localement — synchronisation serveur échouée": "Anclaje guardado localmente — la sincronización con el servidor falló",
+    "API non disponible": "API no disponible",
+    "Scan IA en cours…": "Análisis de IA en curso…",
+    "Service IA temporairement indisponible — réessayez dans quelques instants.": "Servicio de IA temporalmente no disponible — inténtalo de nuevo en unos instantes.",
+    "Aucune nouvelle mission — vous avez déjà 8 missions actives ou plus.": "Ninguna misión nueva — ya tienes 8 o más misiones activas.",
+    "Erreur lors du scan IA — réessayez dans quelques instants.": "Error durante el análisis de IA — inténtalo de nuevo en unos instantes.",
+    "Envoyer message": "Enviar mensaje",
+    "Email introuvable — reconnectez-vous": "Correo electrónico no encontrado — vuelve a iniciar sesión",
+    "Vidéo bientôt disponible": "Vídeo próximamente",
+    "Commencer à utiliser FlowPoint": "Empezar a usar FlowPoint",
+    "Visite guidée FlowPoint": "Visita guiada de FlowPoint",
+    "Passer la visite": "Omitir la visita",
+    "Abonnement résilié. Contactez le support pour finaliser la suppression.": "Suscripción cancelada. Contacta con el soporte para finalizar la eliminación.",
+    "Cet avis a déjà été analysé": "Esta reseña ya se ha analizado",
+    "Analyse IA en cours…": "Análisis de IA en curso…",
+    "📊 Analyse IA — résultat": "📊 Análisis de IA — resultado",
+    "URL webhook requise": "Se requiere la URL del webhook",
+    "Connexion en cours…": "Conectando…",
+    "Concurrent ajouté. Les données sont en cours de récupération.": "Competidor añadido. Los datos se están recuperando.",
+    "Concurrent supprimé": "Competidor eliminado",
+    "Impossible de récupérer les données du concurrent. Réessayez plus tard.": "No se pueden recuperar los datos del competidor. Inténtalo de nuevo más tarde.",
+    "Données du concurrent actualisées.": "Datos del competidor actualizados.",
+    "Concurrent conservé, mais les données restent indisponibles.": "Competidor conservado, pero los datos siguen sin estar disponibles.",
+    "Analyse IA terminée — ": "Análisis de IA completado — ",
+    "Erreur analyse IA": "Error en el análisis de IA",
+    "Mission créée : ": "Misión creada: ",
+    "Audit en cours…": "Auditoría en curso…",
+    "Erreur audit": "Error de auditoría",
+    "Intervalle sauvegardé": "Intervalo guardado",
+    "Erreur suppression": "Error al eliminar",
+    "Récupération en cours": "Recuperación en curso",
+    "Données disponibles": "Datos disponibles",
+    "Données indisponibles": "Datos no disponibles",
+    "Données de domaine vérifiées par fournisseur externe, jamais estimées par FlowPoint.": "Datos de dominio verificados por un proveedor externo, nunca estimados por FlowPoint.",
+    "Données de mots-clés non encore récupérées": "Datos de palabras clave aún no recuperados",
+    "Les métriques apparaîtront automatiquement une fois la récupération fournisseur terminée.": "Las métricas aparecerán automáticamente cuando termine la recuperación del proveedor.",
+    "Volume de mots-clés — source fournisseur externe": "Volumen de palabras clave — fuente: proveedor externo",
+    "Données de trafic non encore récupérées": "Datos de tráfico aún no recuperados",
+    "Les métriques de trafic organique apparaîtront une fois la récupération fournisseur terminée.": "Las métricas de tráfico orgánico aparecerán cuando termine la recuperación del proveedor.",
+    "Trafic organique estimé — source fournisseur externe": "Tráfico orgánico estimado — fuente: proveedor externo",
+    "visites/mois": "visitas/mes",
+    "Backlinks": "Backlinks",
+    "Présence locale": "Presencia local",
+    "Alertes concurrents": "Alertas de competidores",
+    "Les données de profil de liens entrants seront disponibles une fois la récupération fournisseur terminée pour vos concurrents.": "Los datos del perfil de enlaces entrantes estarán disponibles cuando termine la recuperación del proveedor para tus competidores.",
+    "La comparaison de présence locale sera disponible après configuration de votre zone Local SEO.": "La comparación de presencia local estará disponible tras configurar tu zona de Local SEO.",
+    "Configurez des règles d'alerte depuis Centre d'alertes → Concurrents pour être notifié automatiquement des mouvements.": "Configura reglas de alerta desde Centro de alertas → Competidores para recibir avisos automáticos de los movimientos.",
+    "Aucun concurrent suivi": "Ningún competidor seguido",
+    "Ajoutez des concurrents pour accéder aux analyses par onglet.": "Añade competidores para acceder a los análisis por pestaña.",
+    "concurrents utilisés": "competidores utilizados",
+    "Ajoutez un domaine public pour lancer une récupération réelle de ses métriques.": "Añade un dominio público para iniciar una recuperación real de sus métricas.",
+    "Concurrent": "Competidor",
+    "État": "Estado",
+    "Trafic organique": "Tráfico orgánico",
+    "Concurrent sans nom": "Competidor sin nombre",
+    "Erreur fournisseur": "Error del proveedor",
+    "Analyse…": "Analizando…",
+    "Relancer la récupération des métriques fournisseur": "Reintentar la recuperación de las métricas del proveedor",
+    "Réessayer métriques": "Reintentar métricas",
+    "Analyse enregistrée indisponible": "Análisis guardado no disponible",
+    "confiance": "confianza",
+    "Règles d'alerte —": "Reglas de alerta —",
+    "Aucune contribution individuelle enregistrée.": "Ninguna contribución individual registrada.",
+    "événement(s)": "evento(s)",
+    "N/D": "N/D",
+    "jours": "días",
+    "sessions": "sesiones",
+    "abandons": "abandonos",
+    "formulaires": "formularios",
+    "Copier l'URL de la page": "Copiar la URL de la página",
+    "Copier URL": "Copiar URL",
+    "Export…": "Exportar…",
+    "PDF non disponible": "PDF no disponible",
+    "SLA Monitoring Avancé": "Monitorización SLA avanzada",
+    "rapports SLA Better Stack : add-on non actif sur cette organisation. Bientôt disponible.": "Informes SLA de Better Stack: complemento no activo en esta organización. Próximamente.",
+    "Aucun monitor : créez un monitor pour suivre son SLA.": "Ningún monitor: crea un monitor para seguir su SLA.",
+    "Sync...": "Sincronizando...",
+    "Connexion…": "Conectando…",
+    "Connexion OAuth…": "Conexión OAuth…",
+    "Chargement...": "Cargando...",
+    "📍 Localisation sauvegardée !": "📍 ¡Ubicación guardada!",
+    "Demande d'autorisation GPS…": "Solicitando permiso de GPS…",
+    "Synchronisation GBP…": "Sincronizando GBP…",
+    "Fonctionnalité Premium": "Función Premium",
+    "La Conversion GA4 est réservée aux abonnés actifs. Reprenez un abonnement pour accéder à vos données.": "La conversión de GA4 está reservada a los suscriptores activos. Reactiva una suscripción para acceder a tus datos.",
+    "Choisir un abonnement": "Elegir una suscripción",
+    "Votre compte Google est connecté. La découverte de votre propriété GA4 est en cours — cela prend généralement moins d’une minute.": "Tu cuenta de Google está conectada. Se está detectando tu propiedad de GA4: normalmente tarda menos de un minuto.",
+    "Site non configuré dans FlowPoint": "Sitio no configurado en FlowPoint",
+    "Le site URL saisi n'est pas encore enregistré. Ajoutez votre site dans": "La URL del sitio introducida aún no está registrada. Añade tu sitio en",
+    "puis réessayez de créer ce funnel.": "y vuelve a intentar crear este embudo.",
+    "Configurer le tracking →": "Configurar el seguimiento →",
+    "Ajout en cours…": "Añadiendo…",
+    "Destination non disponible": "Destino no disponible",
+    "Analyse PageSpeed en cours…": "Análisis de PageSpeed en curso…",
+    "URL OAuth GitHub introuvable": "URL de OAuth de GitHub no encontrada",
+    "Réponse copiée": "Respuesta copiada",
+    "Écrivez ou générez une réponse d'abord": "Escribe o genera primero una respuesta",
+    "Publication de la réponse…": "Publicando la respuesta…",
+    "Export GA4 en cours…": "Exportación de GA4 en curso…",
+    "Synchronisation GSC en cours…": "Sincronización de GSC en curso…",
+    "Redirection vers Google OAuth…": "Redirigiendo a Google OAuth…",
+    "Connectez Google Search Console et choisissez un site actif pour générer une prévision.": "Conecta Google Search Console y elige un sitio activo para generar una previsión.",
+    "Génération du rapport…": "Generando el informe…",
+    "Rapport enregistré.": "Informe guardado.",
+    "Impossible de générer le rapport.": "No se puede generar el informe.",
+    "Ce module n’est pas encore ouvert à la vente.": "Este módulo aún no está disponible para la venta.",
+    "Inclus dans le forfait Ultra, ou disponible en add-on.": "Incluido en el plan Ultra, o disponible como complemento.",
+    "Disponible en add-on.": "Disponible como complemento.",
+    "add-on requis": "complemento requerido",
+    "Aucun site suivi. Générez le snippet Behavioral AI de votre site pour collecter des signaux ; aucune donnée n’est affichée sans événement réel.": "Ningún sitio seguido. Genera el snippet de Behavioral AI de tu sitio para recopilar señales; no se muestra ningún dato sin un evento real.",
+    "Aucun signal comportemental exploitable sur les 30 derniers jours. Aucune recommandation n’est inventée.": "Ninguna señal de comportamiento utilizable en los últimos 30 días. No se inventa ninguna recomendación.",
+    "Configurer le site": "Configurar el sitio",
+    "Liste des sites suivis indisponible pour le moment.": "La lista de sitios seguidos no está disponible por ahora.",
+    "Saisissez une adresse de site valide (ex. https://www.votre-site.fr).": "Introduce una dirección de sitio válida (p. ej. https://www.tu-sitio.com).",
+    "Régénérer le snippet remplace le jeton actuel : le snippet déjà installé cessera d’envoyer des événements. Continuer ?": "Regenerar el snippet sustituye el token actual: el snippet ya instalado dejará de enviar eventos. ¿Continuar?",
+    "Snippet généré. Copiez-le maintenant : le jeton n’est affiché qu’une fois.": "Snippet generado. Cópialo ahora: el token solo se muestra una vez.",
+    "Ce site est déjà enregistré par une autre organisation.": "Este sitio ya está registrado por otra organización.",
+    "Behavioral AI n’est pas actif sur ce compte.": "Behavioral AI no está activo en esta cuenta.",
+    "Le snippet n’a pas pu être généré.": "No se pudo generar el snippet.",
+    "Snippet copié": "Snippet copiado",
+    "Sélectionnez le texte et copiez-le (Ctrl+C).": "Selecciona el texto y cópialo (Ctrl+C).",
+    "{count} événements reçus": "{count} eventos recibidos",
+    "Aucun événement reçu : installez le snippet sur toutes les pages du site, puis attendez les premières visites consenties.": "Ningún evento recibido: instala el snippet en todas las páginas del sitio y espera las primeras visitas con consentimiento.",
+    "Snippet pour": "Snippet para",
+    "Collez ce code juste avant la balise </body> de chaque page.": "Pega este código justo antes de la etiqueta </body> de cada página.",
+    "Aucune donnée n’est collectée avant l’accord du visiteur : appelez window.dispatchEvent(new CustomEvent('fp:behavioral-consent',{detail:{granted:true}})) depuis votre bandeau de consentement.": "No se recopila ningún dato antes del consentimiento del visitante: llama a window.dispatchEvent(new CustomEvent('fp:behavioral-consent',{detail:{granted:true}})) desde tu banner de consentimiento.",
+    "Publiez le site : les premiers événements apparaissent ici après les premières visites.": "Publica el sitio: los primeros eventos aparecen aquí tras las primeras visitas.",
+    "Copier le snippet": "Copiar el snippet",
+    "Adresse du site à suivre": "Dirección del sitio que se va a seguir",
+    "Générer / régénérer le snippet": "Generar / regenerar el snippet",
+    "Générer le snippet": "Generar el snippet",
+    "Seuls les propriétaires, administrateurs et membres peuvent générer un snippet.": "Solo los propietarios, administradores y miembros pueden generar un snippet.",
+    "Site suivi et snippet de collecte": "Sitio seguido y snippet de recopilación",
+    "Chargement des sites…": "Cargando sitios…",
+    "Site actif": "Sitio activo",
+    "Aucun site suivi. Générez un snippet pour commencer la collecte ; aucune donnée n’est affichée tant qu’aucun événement réel n’est reçu.": "Ningún sitio seguido. Genera un snippet para empezar a recopilar; no se muestra ningún dato hasta que se recibe un evento real.",
+    "Générer la prévision": "Generar la previsión",
+    "Posts GBP indisponibles": "Publicaciones de GBP no disponibles",
+    "Add-on AI Market Intelligence non activé": "Complemento AI Market Intelligence no activado",
+    "Activez l’add-on depuis Facturation pour accéder aux tendances, opportunités et rapports de marché.": "Activa el complemento desde Facturación para acceder a las tendencias, oportunidades e informes de mercado.",
+    "Données de marché indisponibles": "Datos de mercado no disponibles",
+    "Réessayez dans un instant.": "Inténtalo de nuevo en un momento.",
+    "Chargement des données de marché…": "Cargando datos de mercado…",
+    "Permissions avancées": "Permisos avanzados",
+    "Référence des droits par défaut de chaque rôle FlowPoint.": "Referencia de los derechos predeterminados de cada rol de FlowPoint.",
+    "Impossible de charger le journal d’accès.": "No se puede cargar el registro de accesos.",
+    "Aucune action enregistrée pour le moment.": "Todavía no se ha registrado ninguna acción.",
+    "Les brouillons et la programmation sont enregistrés dans Flowpoint. La publication sur Google exige une fiche connectée et l’accès API Google Business Profile : sans cela, elle échoue avec un message explicite et le post reste en brouillon ou en échec, jamais marqué publié.": "Los borradores y la programación se guardan en Flowpoint. Publicar en Google exige una ficha conectada y acceso a la API de Google Business Profile: sin ello, la publicación falla con un mensaje explícito y la publicación queda como borrador o fallida, nunca marcada como publicada.",
+    "Chargement des posts…": "Cargando publicaciones…",
+    "Accès refusé": "Acceso denegado",
+    "AI GBP Posting nécessite un accès actif à cette option. Vérifiez votre forfait ou vos droits.": "AI GBP Posting requiere acceso activo a esta opción. Comprueba tu plan o tus permisos.",
+    "Optimisation en cours…": "Optimización en curso…",
+    "Configuration SSO en cours…": "Configuración de SSO en curso…",
+    "Template de rapport indisponible": "Plantilla de informe no disponible",
+    "Copiez ce lien de partage": "Copia este enlace para compartir",
+    "Lien de partage copié": "Enlace para compartir copiado",
+    "Lien de partage généré": "Enlace para compartir generado",
+    "Cet add-on n’est pas actif pour votre organisation.": "Este complemento no está activo en tu organización.",
+    "Vous n’avez pas accès à ces données.": "No tienes acceso a estos datos.",
+    "Session expirée. Reconnectez-vous.": "Sesión caducada. Vuelve a iniciar sesión.",
+    "Priorités du portefeuille d’agences": "Prioridades de la cartera de agencias",
+    "Classez vos sites à partir des audits SEO et des clics GSC réellement mesurés.": "Clasifica tus sitios a partir de las auditorías SEO y los clics de GSC realmente medidos.",
+    "Chargement des priorités…": "Cargando prioridades…",
+    "Pondérations de priorité": "Ponderaciones de prioridad",
+    "problèmes signalés": "problemas señalados",
+    "clics GSC / 30 jours": "clics de GSC / 30 días",
+    "Aucun signal de baisse détecté.": "No se ha detectado ninguna señal de caída.",
+    "Pondération (1 à 5)": "Ponderación (de 1 a 5)",
+    "Pondération pour": "Ponderación para",
+    "Enregistrer les priorités": "Guardar prioridades",
+    "Aucun audit SEO terminé n’est disponible pour les sites de votre organisation.": "No hay ninguna auditoría SEO terminada para los sitios de tu organización.",
+    "Paramètres enregistrés.": "Ajustes guardados.",
+    "Opportunités de conversion": "Oportunidades de conversión",
+    "Pages avec suffisamment de sessions mais un taux de conversion mesuré faible.": "Páginas con suficientes sesiones pero una tasa de conversión medida baja.",
+    "Chargement des données GA4…": "Cargando datos de GA4…",
+    "Sessions minimales": "Sesiones mínimas",
+    "Taux maximal (%)": "Tasa máxima (%)",
+    "Données GA4 mesurées sur les 28 derniers jours.": "Datos de GA4 medidos en los últimos 28 días.",
+    "Google Analytics 4 n’est pas connecté : aucune donnée de conversion à analyser.": "Google Analytics 4 no está conectado: no hay datos de conversión que analizar.",
+    "Connecter Google Analytics 4": "Conectar Google Analytics 4",
+    "Google Analytics 4 est connecté, mais aucune page n’a été renvoyée sur les 28 derniers jours.": "Google Analytics 4 está conectado, pero no se ha devuelto ninguna página en los últimos 28 días.",
+    "conversions": "conversiones",
+    "Aucune page mesurée ne correspond aux critères.": "Ninguna página medida cumple los criterios.",
+    "Actions et performances mesurées par Google Business Profile. Les clics ne sont pas assimilés à des conversions.": "Acciones y rendimiento medidos por Google Business Profile. Los clics no se consideran conversiones.",
+    "Chargement des performances GBP…": "Cargando el rendimiento de GBP…",
+    "Impossible d’enregistrer ces paramètres.": "No se pueden guardar estos ajustes.",
+    "Objectifs GBP enregistrés.": "Objetivos de GBP guardados.",
+    "Synchronisez vos fiches Google Business Profile pour commencer.": "Sincroniza tus fichas de Google Business Profile para empezar.",
+    "vs période précédente": "frente al período anterior",
+    "Pas de comparaison disponible": "Sin comparación disponible",
+    "Baisse observée de": "Caída observada de",
+    "Objectif :": "Objetivo:",
+    "Ouvrir Local SEO": "Abrir Local SEO",
+    "Performances GBP mesurées": "Rendimiento de GBP medido",
+    "Objectifs GBP": "Objetivos de GBP",
+    "Fiche": "Ficha",
+    "Aucune fiche synchronisée": "Ninguna ficha sincronizada",
+    "Seuil de baisse pour alerte (%)": "Umbral de caída para la alerta (%)",
+    "Objectif —": "Objetivo —",
+    "Aucun objectif": "Sin objetivo",
+    "Enregistrer les objectifs": "Guardar objetivos",
+    "Période mesurée :": "Período medido:",
+    "jusqu’au": "hasta el",
+    "Opportunités de pages locales": "Oportunidades de páginas locales",
+    "Requêtes réellement observées dans Google Search Console. Les recommandations ne prédisent pas de gains et ne supposent pas qu’une page est absente.": "Consultas realmente observadas en Google Search Console. Las recomendaciones no predicen resultados ni dan por hecho que falte una página.",
+    "Chargement des requêtes Google Search Console…": "Cargando las consultas de Google Search Console…",
+    "Critères locaux enregistrés.": "Criterios locales guardados.",
+    "Critères locaux": "Criterios locales",
+    "Services ciblés": "Servicios objetivo",
+    "Villes ou zones": "Ciudades o zonas",
+    "Impressions minimum": "Impresiones mínimas",
+    "Position maximum": "Posición máxima",
+    "Enregistrer les critères": "Guardar criterios",
+    "Google Search Console n’est pas connecté : aucune requête réelle à analyser.": "Google Search Console no está conectado: no hay consultas reales que analizar.",
+    "Connecter Google Search Console": "Conectar Google Search Console",
+    "Google Search Console est connecté, mais aucune requête n’a encore été synchronisée sur les 28 derniers jours.": "Google Search Console está conectado, pero todavía no se ha sincronizado ninguna consulta en los últimos 28 días.",
+    "Aucune requête ne correspond aux critères enregistrés sur les 28 derniers jours. Ajustez les services, zones et seuils.": "Ninguna consulta cumple los criterios guardados en los últimos 28 días. Ajusta los servicios, las zonas y los umbrales.",
+    "Priorités calculées à partir des champs présents dans votre fiche GBP synchronisée.": "Prioridades calculadas a partir de los campos presentes en tu ficha de GBP sincronizada.",
+    "Analyse des fiches GBP…": "Analizando las fichas de GBP…",
+    "Enregistrement impossible.": "No se puede guardar.",
+    "Critères de présence enregistrés.": "Criterios de presencia guardados.",
+    "Aucune synchronisation": "Sin sincronización",
+    "Aucune fiche GBP synchronisée. Connectez Google Business Profile puis synchronisez vos fiches.": "Ninguna ficha de GBP sincronizada. Conecta Google Business Profile y luego sincroniza tus fichas.",
+    "critères renseignés": "criterios cumplimentados",
+    "Critères de présence": "Criterios de presencia",
+    "Établissement": "Establecimiento",
+    "Enregistrer mes critères": "Guardar mis criterios",
+    "Prochaines actions": "Próximas acciones",
+    "Tous les critères suivis sont présents dans les dernières données synchronisées.": "Todos los criterios seguidos están presentes en los últimos datos sincronizados.",
+    "Dernière synchronisation :": "Última sincronización:",
+    "Suivi des campagnes organiques": "Seguimiento de campañas orgánicas",
+    "Fixez des objectifs par requête et comparez-les aux données Search Console mesurées sur 28 jours.": "Fija objetivos por consulta y compáralos con los datos de Search Console medidos en 28 días.",
+    "Chargement des campagnes…": "Cargando campañas…",
+    "Aucune mesure GSC pour cette requête sur la période.": "Sin medición de GSC para esta consulta en el período.",
+    "position moyenne": "posición media",
+    "Objectif": "Objetivo",
+    "position": "posición",
+    "Dernière mesure": "Última medición",
+    "Position cible": "Posición objetivo",
+    "Clics minimum (28 jours)": "Clics mínimos (28 días)",
+    "Enregistrer l’objectif": "Guardar el objetivo",
+    "Google Search Console n’est pas connecté : aucune mesure à comparer à vos objectifs.": "Google Search Console no está conectado: no hay mediciones que comparar con tus objetivos.",
+    "Google Search Console est connecté, mais aucune donnée n’a été synchronisée sur les 28 derniers jours.": "Google Search Console está conectado, pero no se ha sincronizado ningún dato en los últimos 28 días.",
+    "Campagnes suivies": "Campañas seguidas",
+    "Aucun objectif enregistré.": "Ningún objetivo guardado.",
+    "Objectif enregistré.": "Objetivo guardado.",
+    "Impact des changements SEO": "Impacto de los cambios SEO",
+    "Comparez les scores et métriques mesurés entre les deux derniers audits terminés.": "Compara las puntuaciones y métricas medidas entre las dos últimas auditorías terminadas.",
+    "Chargement des audits…": "Cargando auditorías…",
+    "Paramètres de comparaison": "Ajustes de comparación",
+    "Période observée (jours)": "Período observado (días)",
+    "Seuil minimal de variation du score": "Umbral mínimo de variación de la puntuación",
+    "Comparaisons fondées uniquement sur les audits terminés de votre organisation.": "Comparaciones basadas únicamente en las auditorías terminadas de tu organización.",
+    "Comparaisons SEO mesurées": "Comparaciones SEO medidas",
+    "Problèmes signalés par l’audit": "Problemas señalados por la auditoría",
+    "Score de vitesse": "Puntuación de velocidad",
+    "Deux audits terminés sont nécessaires pour afficher un impact mesuré.": "Se necesitan dos auditorías terminadas para mostrar un impacto medido.",
+    "SEO Content Decay Radar": "SEO Content Decay Radar",
+    "Pages qui perdent des clics ou des positions, et pages à CTR faible parmi des positions comparables — données GSC réelles.": "Páginas que pierden clics o posiciones y páginas con CTR bajo entre posiciones comparables — datos reales de GSC.",
+    "Analyse des données Google Search Console…": "Analizando los datos de Google Search Console…",
+    "Lancez une synchronisation depuis les intégrations ; la comparaison nécessite au moins deux périodes de 28 jours de données.": "Inicia una sincronización desde las integraciones; la comparación requiere al menos dos períodos de 28 días de datos.",
+    "Ouvrir les intégrations": "Abrir integraciones",
+    "Aucune baisse significative détectée sur les pages analysées. Une synchronisation GSC récente est nécessaire pour comparer les deux périodes de 28 jours.": "No se ha detectado ninguna caída significativa en las páginas analizadas. Se necesita una sincronización reciente de GSC para comparar los dos períodos de 28 días.",
+    "Pages en recul": "Páginas en descenso",
+    "Clics :": "Clics:",
+    "Impressions :": "Impresiones:",
+    "CTR :": "CTR:",
+    "Position :": "Posición:",
+    "Générer les recommandations IA": "Generar recomendaciones de IA",
+    "Pages à faible CTR": "Páginas con CTR bajo",
+    "Médiane des pages comparables :": "Mediana de las páginas comparables:",
+    "Position moyenne :": "Posición media:",
+    "Génération IA…": "Generación de IA…",
+    "Réponse IA invalide.": "Respuesta de IA no válida.",
+    "À vérifier :": "Por comprobar:",
+    "La recommandation IA est indisponible. Réessayez.": "La recomendación de IA no está disponible. Inténtalo de nuevo.",
+    "Add-on non activé": "Complemento no activado",
+    "Cette fonctionnalité nécessite l’add-on correspondant. Activez-le depuis Facturation pour accéder à ce panneau.": "Esta función requiere el complemento correspondiente. Actívalo desde Facturación para acceder a este panel.",
+    "Données Search Console indisponibles ou accès à cette fonction non activé.": "Datos de Search Console no disponibles o acceso a esta función no activado.",
+    "Disponible avec les forfaits": "Disponible con los planes",
+    "mois": "mes",
+    "Une analyse récente est déjà en cours de refroidissement. Patientez quelques instants avant de relancer.": "Un análisis reciente aún está en período de espera. Espera unos instantes antes de volver a lanzarlo.",
+    "Le fournisseur de données est indisponible ou non configuré. Aucune donnée n’est affichée tant qu’il ne répond pas.": "El proveedor de datos no está disponible o no está configurado. No se muestra ningún dato hasta que responda.",
+    "Données indisponibles. Réessayez.": "Datos no disponibles. Inténtalo de nuevo.",
+    "Chargement des mots-clés suivis…": "Cargando las palabras clave seguidas…",
+    "Aucun mot-clé suivi pour le moment. Ajoutez des mots-clés dans Croissance > Mots-clés pour obtenir une priorisation.": "Todavía no hay palabras clave seguidas. Añade palabras clave en Crecimiento > Palabras clave para obtener una priorización.",
+    "Ajouter des mots-clés": "Añadir palabras clave",
+    "Position": "Posición",
+    "Volume": "Volumen",
+    "Score de priorité": "Puntuación de prioridad",
+    "Mots-clés suivis": "Palabras clave seguidas",
+    "Top 3": "Top 3",
+    "Distance de frappe": "Al alcance del top",
+    "En perte de position": "Perdiendo posición",
+    "Opportunités prioritaires": "Oportunidades prioritarias",
+    "Aucun mot-clé entre les positions 4 et 20 pour le moment.": "Ninguna palabra clave entre las posiciones 4 y 20 por ahora.",
+    "Mots-clés en perte de position": "Palabras clave que pierden posición",
+    "Aucune perte de position de 3 rangs ou plus détectée.": "No se ha detectado ninguna caída de 3 o más puestos.",
+    "Optimiser le mot-clé : ": "Optimizar la palabra clave: ",
+    "Domaine à analyser": "Dominio que se va a analizar",
+    "Générer les missions": "Generar las misiones",
+    "Saisissez un domaine à analyser.": "Introduce un dominio que analizar.",
+    "Aucune mission générée : le fournisseur n’a renvoyé aucune donnée exploitable.": "Ninguna misión generada: el proveedor no ha devuelto datos utilizables.",
+    "Actions proposées": "Acciones propuestas",
+    "Aucun mot-clé Google Search Console récent n’est disponible. Connectez Google Search Console et lancez une synchronisation.": "No hay ninguna palabra clave reciente de Google Search Console. Conecta Google Search Console e inicia una sincronización.",
+    "Analyser les backlinks": "Analizar backlinks",
+    "Le fournisseur de données de backlinks (DataForSEO) n’est pas configuré pour cette organisation.": "El proveedor de datos de backlinks (DataForSEO) no está configurado para esta organización.",
+    "Le fournisseur de données de backlinks est momentanément indisponible. Réessayez plus tard.": "El proveedor de datos de backlinks no está disponible temporalmente. Inténtalo de nuevo más tarde.",
+    "Le fournisseur n’a renvoyé aucune donnée de backlinks pour ce domaine.": "El proveedor no ha devuelto datos de backlinks para este dominio.",
+    "Données de backlinks indisponibles.": "Datos de backlinks no disponibles.",
+    "Source : DataForSEO — domaine": "Fuente: DataForSEO — dominio",
+    "problèmes": "problemas",
+    "Vérification SEO technique": "Verificación de SEO técnico",
+    "Comparez le nombre total de problèmes entre deux audits terminés de la même URL.": "Compara el número total de problemas entre dos auditorías terminadas de la misma URL.",
+    "Les audits enregistrent un total agrégé, pas le détail par règle. La comparaison ne confirme donc pas une correction spécifique.": "Las auditorías registran un total agregado, no el detalle por regla. Por tanto, la comparación no confirma una corrección concreta.",
+    "Il faut au moins deux audits terminés pour comparer une URL.": "Se necesitan al menos dos auditorías terminadas para comparar una URL.",
+    "Audit de référence": "Auditoría de referencia",
+    "Audit après la correction": "Auditoría tras la corrección",
+    "Comparer les audits": "Comparar las auditorías",
+    "Comparaisons enregistrées": "Comparaciones guardadas",
+    "Aucun audit plus récent pour cette URL": "Ninguna auditoría más reciente para esta URL",
+    "Dès": "Desde",
+    "Add-ons inclus dans le plan": "Add-ons incluidos en el plan",
+    "Modules IA dispo": "Módulos de IA disponibles",
+    "sans coût additionnel": "sin coste adicional",
+    "modules d'intelligence": "módulos de inteligencia",
+    "{extra} extra(s) + {included} inclus": "{extra} extra + {included} incluidos",
+    "Vous avez <strong>{count} add-ons actifs ou inclus</strong> dans votre plan {plan}. Consultez le catalogue pour voir les modules réellement disponibles avec votre offre; les modules indisponibles ou à venir ne sont pas proposés ici.": "Tienes <strong>{count} add-ons activos o incluidos</strong> en tu plan {plan}. Consulta el catálogo para ver los módulos realmente disponibles con tu oferta; los módulos no disponibles o próximos no se ofrecen aquí.",
+    "Voir les add-ons disponibles": "Ver los add-ons disponibles",
+    "Voir mon forfait": "Ver mi plan",
+    "Voir ROI des add-ons": "Ver el ROI de los add-ons",
+    "/mois": "/mes",
+    "Ajouter au panier →": "Añadir al carrito →",
+    "Additional Usage Packs": "Additional Usage Packs",
+    "Choisissez un pack de quotas, la quantité, puis ajoutez-le au panier : le paiement passe par le tunnel standard.": "Elige un pack de cuotas y la cantidad, y añádelo al carrito: el pago pasa por el proceso de pago estándar.",
+    "Voir les packs →": "Ver los packs →",
+    "AI Intelligence": "Inteligencia artificial",
+    "Capacity & Storage": "Capacidad y almacenamiento",
+    "Integrations & Enterprise": "Integraciones y Enterprise",
+    "4 packs de quotas à la carte": "4 packs de cuotas a la carta",
+    "Étendez vos quotas mensuels d'audits, de rapports PDF et d'exports avec des packs cumulables, choisis dans une liste unique.": "Amplía tus cuotas mensuales de auditorías, informes PDF y exportaciones con packs acumulables, elegidos en una única lista.",
+    "Packs d'audits +200 et +1 000": "Packs de auditorías +200 y +1 000",
+    "Cumulables (jusqu'à 20 packs)": "Acumulables (hasta 20 packs)",
+    "Annulables à tout moment": "Cancelables en cualquier momento",
     },
     de: {
+      "1 membre d'équipe": "1 Teammitglied",
+      "5 membres d'équipe": "5 Teammitglieder",
+      "10 membres d'équipe": "10 Teammitglieder",
+      "Marque blanche": "White Label",
+      "Domaine custom": "Eigene Domain",
+      "Terminer l\'essai": "Testphase beenden",
+      "Vue d'ensemble": "Überblick",
+      "Surveillance": "Überwachung",
+      "Monitors actifs": "Aktive Monitore",
+      "Flux en direct": "Live-Feed",
+      "Voir toute l'activité →": "Gesamte Aktivität anzeigen →",
+      "IA Copilot": "KI-Copilot",
+      "IA Scoring": "KI-Scoring",
+      "IA Powered": "KI-gestützt",
+      "Trafic GSC": "GSC-Traffic",
+      "Premier audit": "Erstes Audit",
+      "Score moyen ≥ 80": "Durchschnittlicher Score ≥ 80",
+      "5 moniteurs actifs": "5 aktive Monitore",
+      "Débloqué !": "Freigeschaltet!",
+      "Audit SEO": "SEO-Audit",
+      "Conversion IA": "KI-Conversion",
+      "À +30 jours": "In 30 Tagen",
+      "L’IA analyse vos audits, mots-clés et monitors pour créer un plan de croissance adapté à votre situation": "Die KI analysiert Ihre Audits, Keywords und Monitore, um einen auf Ihre Situation zugeschnittenen Wachstumsplan zu erstellen",
+      "Choisissez un pack de quotas, la quantité, puis ajoutez-le au panier : le paiement passe par le tunnel standard.": "Wählen Sie ein Kontingentpaket und die Menge und legen Sie es in den Warenkorb: Die Zahlung läuft über den Standard-Checkout.",
+      "+200 audits mensuels": "+200 Audits pro Monat",
+      "+1 000 audits mensuels": "+1.000 Audits pro Monat",
+      "+200 exports PDF": "+200 PDF-Exporte",
+      "+1 000 exports": "+1.000 Exporte",
+      "Ajouter au panier →": "In den Warenkorb →",
     "Sites critiques à corriger": "Kritische Websites zu beheben",
     "Certains sites ont un score SEO inférieur à 50/100. Corrigez en priorité les balises manquantes et la vitesse mobile.": "Einige Websites haben einen SEO-Score unter 50/100. Beheben Sie zuerst fehlende Tags und die mobile Geschwindigkeit.",
     "À prioriser": "Zu priorisieren",
@@ -31432,6 +33995,35 @@ function bindGlobalEvents() {
     "Agressive": "Aggressiv",
     },
     it: {
+      "1 membre d'équipe": "1 membro del team",
+      "5 membres d'équipe": "5 membri del team",
+      "10 membres d'équipe": "10 membri del team",
+      "Marque blanche": "White label",
+      "Domaine custom": "Dominio personalizzato",
+      "Terminer l\'essai": "Termina la prova",
+      "Vue d'ensemble": "Panoramica",
+      "Surveillance": "Monitoraggio",
+      "Monitors actifs": "Monitor attivi",
+      "Flux en direct": "Feed in tempo reale",
+      "Voir toute l'activité →": "Vedi tutta l'attività →",
+      "IA Copilot": "Copilota IA",
+      "IA Scoring": "Scoring IA",
+      "IA Powered": "Basato su IA",
+      "Trafic GSC": "Traffico GSC",
+      "Premier audit": "Primo audit",
+      "Score moyen ≥ 80": "Punteggio medio ≥ 80",
+      "5 moniteurs actifs": "5 monitor attivi",
+      "Débloqué !": "Sbloccato!",
+      "Audit SEO": "Audit SEO",
+      "Conversion IA": "Conversione IA",
+      "À +30 jours": "Tra 30 giorni",
+      "L’IA analyse vos audits, mots-clés et monitors pour créer un plan de croissance adapté à votre situation": "L'IA analizza i tuoi audit, le parole chiave e i monitor per creare un piano di crescita adatto alla tua situazione",
+      "Choisissez un pack de quotas, la quantité, puis ajoutez-le au panier : le paiement passe par le tunnel standard.": "Scegli un pacchetto di quote e la quantità, poi aggiungilo al carrello: il pagamento avviene tramite il checkout standard.",
+      "+200 audits mensuels": "+200 audit al mese",
+      "+1 000 audits mensuels": "+1.000 audit al mese",
+      "+200 exports PDF": "+200 esportazioni PDF",
+      "+1 000 exports": "+1.000 esportazioni",
+      "Ajouter au panier →": "Aggiungi al carrello →",
     "Sites critiques à corriger": "Siti critici da correggere",
     "Certains sites ont un score SEO inférieur à 50/100. Corrigez en priorité les balises manquantes et la vitesse mobile.": "Alcuni siti hanno un punteggio SEO inferiore a 50/100. Correggi prima i tag mancanti e la velocità mobile.",
     "À prioriser": "Da prioritizzare",
@@ -34386,6 +36978,35 @@ function bindGlobalEvents() {
     "Agressive": "Aggressiva",
     },
     pt: {
+      "1 membre d'équipe": "1 membro da equipa",
+      "5 membres d'équipe": "5 membros da equipa",
+      "10 membres d'équipe": "10 membros da equipa",
+      "Marque blanche": "White label",
+      "Domaine custom": "Domínio personalizado",
+      "Terminer l\'essai": "Terminar o teste",
+      "Vue d'ensemble": "Visão geral",
+      "Surveillance": "Monitorização",
+      "Monitors actifs": "Monitores ativos",
+      "Flux en direct": "Feed em direto",
+      "Voir toute l'activité →": "Ver toda a atividade →",
+      "IA Copilot": "Copiloto de IA",
+      "IA Scoring": "Pontuação por IA",
+      "IA Powered": "Com tecnologia de IA",
+      "Trafic GSC": "Tráfego GSC",
+      "Premier audit": "Primeira auditoria",
+      "Score moyen ≥ 80": "Pontuação média ≥ 80",
+      "5 moniteurs actifs": "5 monitores ativos",
+      "Débloqué !": "Desbloqueado!",
+      "Audit SEO": "Auditoria SEO",
+      "Conversion IA": "Conversão por IA",
+      "À +30 jours": "Dentro de 30 dias",
+      "L’IA analyse vos audits, mots-clés et monitors pour créer un plan de croissance adapté à votre situation": "A IA analisa as suas auditorias, palavras-chave e monitores para criar um plano de crescimento adaptado à sua situação",
+      "Choisissez un pack de quotas, la quantité, puis ajoutez-le au panier : le paiement passe par le tunnel standard.": "Escolha um pacote de quotas e a quantidade e adicione-o ao carrinho: o pagamento é feito pelo checkout padrão.",
+      "+200 audits mensuels": "+200 auditorias por mês",
+      "+1 000 audits mensuels": "+1.000 auditorias por mês",
+      "+200 exports PDF": "+200 exportações PDF",
+      "+1 000 exports": "+1.000 exportações",
+      "Ajouter au panier →": "Adicionar ao carrinho →",
     "Sites critiques à corriger": "Sites críticos a corrigir",
     "Certains sites ont un score SEO inférieur à 50/100. Corrigez en priorité les balises manquantes et la vitesse mobile.": "Alguns sites têm uma pontuação SEO inferior a 50/100. Corrija primeiro as tags em falta e a velocidade móvel.",
     "À prioriser": "A priorizar",
@@ -37321,6 +39942,35 @@ function bindGlobalEvents() {
     "Agressive": "Agressiva",
     },
     nl: {
+      "1 membre d'équipe": "1 teamlid",
+      "5 membres d'équipe": "5 teamleden",
+      "10 membres d'équipe": "10 teamleden",
+      "Marque blanche": "Whitelabel",
+      "Domaine custom": "Eigen domein",
+      "Terminer l\'essai": "Proefperiode beëindigen",
+      "Vue d'ensemble": "Overzicht",
+      "Surveillance": "Monitoring",
+      "Monitors actifs": "Actieve monitors",
+      "Flux en direct": "Live feed",
+      "Voir toute l'activité →": "Alle activiteit bekijken →",
+      "IA Copilot": "AI-copilot",
+      "IA Scoring": "AI-scoring",
+      "IA Powered": "AI-gestuurd",
+      "Trafic GSC": "GSC-verkeer",
+      "Premier audit": "Eerste audit",
+      "Score moyen ≥ 80": "Gemiddelde score ≥ 80",
+      "5 moniteurs actifs": "5 actieve monitors",
+      "Débloqué !": "Ontgrendeld!",
+      "Audit SEO": "SEO-audit",
+      "Conversion IA": "AI-conversie",
+      "À +30 jours": "Over 30 dagen",
+      "L’IA analyse vos audits, mots-clés et monitors pour créer un plan de croissance adapté à votre situation": "De AI analyseert je audits, zoekwoorden en monitors om een groeiplan op maat van jouw situatie te maken",
+      "Choisissez un pack de quotas, la quantité, puis ajoutez-le au panier : le paiement passe par le tunnel standard.": "Kies een quotapakket en de hoeveelheid en voeg het toe aan je winkelwagen: de betaling verloopt via de standaard checkout.",
+      "+200 audits mensuels": "+200 audits per maand",
+      "+1 000 audits mensuels": "+1.000 audits per maand",
+      "+200 exports PDF": "+200 pdf-exports",
+      "+1 000 exports": "+1.000 exports",
+      "Ajouter au panier →": "Toevoegen aan winkelwagen →",
     "Sites critiques à corriger": "Kritieke sites om te herstellen",
     "Certains sites ont un score SEO inférieur à 50/100. Corrigez en priorité les balises manquantes et la vitesse mobile.": "Sommige sites hebben een SEO-score onder 50/100. Herstel eerst ontbrekende tags en mobiele snelheid.",
     "À prioriser": "Te prioriteren",
@@ -40256,6 +42906,35 @@ function bindGlobalEvents() {
     "Agressive": "Agressief",
     },
     pl: {
+      "1 membre d'équipe": "1 członek zespołu",
+      "5 membres d'équipe": "5 członków zespołu",
+      "10 membres d'équipe": "10 członków zespołu",
+      "Marque blanche": "White label",
+      "Domaine custom": "Domena niestandardowa",
+      "Terminer l\'essai": "Zakończ okres próbny",
+      "Vue d'ensemble": "Przegląd",
+      "Surveillance": "Monitoring",
+      "Monitors actifs": "Aktywne monitory",
+      "Flux en direct": "Kanał na żywo",
+      "Voir toute l'activité →": "Zobacz całą aktywność →",
+      "IA Copilot": "Copilot AI",
+      "IA Scoring": "Scoring AI",
+      "IA Powered": "Oparte na AI",
+      "Trafic GSC": "Ruch z GSC",
+      "Premier audit": "Pierwszy audyt",
+      "Score moyen ≥ 80": "Średni wynik ≥ 80",
+      "5 moniteurs actifs": "5 aktywnych monitorów",
+      "Débloqué !": "Odblokowano!",
+      "Audit SEO": "Audyt SEO",
+      "Conversion IA": "Konwersja AI",
+      "À +30 jours": "Za 30 dni",
+      "L’IA analyse vos audits, mots-clés et monitors pour créer un plan de croissance adapté à votre situation": "AI analizuje Twoje audyty, słowa kluczowe i monitory, aby stworzyć plan wzrostu dopasowany do Twojej sytuacji",
+      "Choisissez un pack de quotas, la quantité, puis ajoutez-le au panier : le paiement passe par le tunnel standard.": "Wybierz pakiet limitów i ilość, a następnie dodaj go do koszyka: płatność odbywa się w standardowym procesie zakupu.",
+      "+200 audits mensuels": "+200 audytów miesięcznie",
+      "+1 000 audits mensuels": "+1000 audytów miesięcznie",
+      "+200 exports PDF": "+200 eksportów PDF",
+      "+1 000 exports": "+1000 eksportów",
+      "Ajouter au panier →": "Dodaj do koszyka →",
     "Sites critiques à corriger": "Krytyczne witryny do naprawy",
     "Certains sites ont un score SEO inférieur à 50/100. Corrigez en priorité les balises manquantes et la vitesse mobile.": "Niektóre witryny mają wynik SEO poniżej 50/100. Najpierw popraw brakujące tagi i szybkość mobilną.",
     "À prioriser": "Do priorytetyzacji",
@@ -43191,6 +45870,35 @@ function bindGlobalEvents() {
     "Agressive": "Agresywny",
     },
     sv: {
+      "1 membre d'équipe": "1 teammedlem",
+      "5 membres d'équipe": "5 teammedlemmar",
+      "10 membres d'équipe": "10 teammedlemmar",
+      "Marque blanche": "White label",
+      "Domaine custom": "Egen domän",
+      "Terminer l\'essai": "Avsluta provperioden",
+      "Vue d'ensemble": "Översikt",
+      "Surveillance": "Övervakning",
+      "Monitors actifs": "Aktiva monitorer",
+      "Flux en direct": "Liveflöde",
+      "Voir toute l'activité →": "Visa all aktivitet →",
+      "IA Copilot": "AI-copilot",
+      "IA Scoring": "AI-poängsättning",
+      "IA Powered": "AI-drivet",
+      "Trafic GSC": "GSC-trafik",
+      "Premier audit": "Första granskningen",
+      "Score moyen ≥ 80": "Genomsnittlig poäng ≥ 80",
+      "5 moniteurs actifs": "5 aktiva monitorer",
+      "Débloqué !": "Upplåst!",
+      "Audit SEO": "SEO-granskning",
+      "Conversion IA": "AI-konvertering",
+      "À +30 jours": "Om 30 dagar",
+      "L’IA analyse vos audits, mots-clés et monitors pour créer un plan de croissance adapté à votre situation": "AI analyserar dina granskningar, nyckelord och monitorer för att skapa en tillväxtplan anpassad efter din situation",
+      "Choisissez un pack de quotas, la quantité, puis ajoutez-le au panier : le paiement passe par le tunnel standard.": "Välj ett kvotpaket och antal och lägg det i varukorgen: betalningen sker via den vanliga kassan.",
+      "+200 audits mensuels": "+200 granskningar per månad",
+      "+1 000 audits mensuels": "+1 000 granskningar per månad",
+      "+200 exports PDF": "+200 PDF-exporter",
+      "+1 000 exports": "+1 000 exporter",
+      "Ajouter au panier →": "Lägg i varukorgen →",
     "Sites critiques à corriger": "Kritiska webbplatser att åtgärda",
     "Certains sites ont un score SEO inférieur à 50/100. Corrigez en priorité les balises manquantes et la vitesse mobile.": "Vissa webbplatser har ett SEO-betyg under 50/100. Åtgärda saknade taggar och mobil hastighet först.",
     "À prioriser": "Att prioritera",
@@ -46126,6 +48834,35 @@ function bindGlobalEvents() {
     "Agressive": "Aggressiv",
     },
     ro: {
+      "1 membre d'équipe": "1 membru în echipă",
+      "5 membres d'équipe": "5 membri în echipă",
+      "10 membres d'équipe": "10 membri în echipă",
+      "Marque blanche": "White label",
+      "Domaine custom": "Domeniu personalizat",
+      "Terminer l\'essai": "Încheie perioada de probă",
+      "Vue d'ensemble": "Prezentare generală",
+      "Surveillance": "Monitorizare",
+      "Monitors actifs": "Monitoare active",
+      "Flux en direct": "Flux în timp real",
+      "Voir toute l'activité →": "Vezi toată activitatea →",
+      "IA Copilot": "Copilot AI",
+      "IA Scoring": "Scoring AI",
+      "IA Powered": "Bazat pe AI",
+      "Trafic GSC": "Trafic GSC",
+      "Premier audit": "Primul audit",
+      "Score moyen ≥ 80": "Scor mediu ≥ 80",
+      "5 moniteurs actifs": "5 monitoare active",
+      "Débloqué !": "Deblocat!",
+      "Audit SEO": "Audit SEO",
+      "Conversion IA": "Conversie AI",
+      "À +30 jours": "Peste 30 de zile",
+      "L’IA analyse vos audits, mots-clés et monitors pour créer un plan de croissance adapté à votre situation": "AI analizează auditurile, cuvintele cheie și monitoarele tale pentru a crea un plan de creștere adaptat situației tale",
+      "Choisissez un pack de quotas, la quantité, puis ajoutez-le au panier : le paiement passe par le tunnel standard.": "Alege un pachet de cote și cantitatea, apoi adaugă-l în coș: plata se face prin fluxul de checkout standard.",
+      "+200 audits mensuels": "+200 de audituri pe lună",
+      "+1 000 audits mensuels": "+1.000 de audituri pe lună",
+      "+200 exports PDF": "+200 de exporturi PDF",
+      "+1 000 exports": "+1.000 de exporturi",
+      "Ajouter au panier →": "Adaugă în coș →",
     "Sites critiques à corriger": "Site-uri critice de corectat",
     "Certains sites ont un score SEO inférieur à 50/100. Corrigez en priorité les balises manquantes et la vitesse mobile.": "Unele site-uri au un scor SEO sub 50/100. Corectați mai întâi etichetele lipsă și viteza pe mobil.",
     "À prioriser": "De prioritizat",
@@ -49061,6 +51798,35 @@ function bindGlobalEvents() {
     "Agressive": "Agresiv",
     },
     cs: {
+      "1 membre d'équipe": "1 člen týmu",
+      "5 membres d'équipe": "5 členů týmu",
+      "10 membres d'équipe": "10 členů týmu",
+      "Marque blanche": "White label",
+      "Domaine custom": "Vlastní doména",
+      "Terminer l\'essai": "Ukončit zkušební období",
+      "Vue d'ensemble": "Přehled",
+      "Surveillance": "Monitoring",
+      "Monitors actifs": "Aktivní monitory",
+      "Flux en direct": "Živý přehled",
+      "Voir toute l'activité →": "Zobrazit celou aktivitu →",
+      "IA Copilot": "AI Copilot",
+      "IA Scoring": "AI skóring",
+      "IA Powered": "Poháněno AI",
+      "Trafic GSC": "Provoz z GSC",
+      "Premier audit": "První audit",
+      "Score moyen ≥ 80": "Průměrné skóre ≥ 80",
+      "5 moniteurs actifs": "5 aktivních monitorů",
+      "Débloqué !": "Odemčeno!",
+      "Audit SEO": "SEO audit",
+      "Conversion IA": "AI konverze",
+      "À +30 jours": "Za 30 dní",
+      "L’IA analyse vos audits, mots-clés et monitors pour créer un plan de croissance adapté à votre situation": "AI analyzuje vaše audity, klíčová slova a monitory a vytvoří plán růstu přizpůsobený vaší situaci",
+      "Choisissez un pack de quotas, la quantité, puis ajoutez-le au panier : le paiement passe par le tunnel standard.": "Vyberte balíček kvót a množství a přidejte jej do košíku: platba probíhá standardním procesem objednávky.",
+      "+200 audits mensuels": "+200 auditů měsíčně",
+      "+1 000 audits mensuels": "+1 000 auditů měsíčně",
+      "+200 exports PDF": "+200 exportů PDF",
+      "+1 000 exports": "+1 000 exportů",
+      "Ajouter au panier →": "Přidat do košíku →",
     "Sites critiques à corriger": "Kritické weby k opravě",
     "Certains sites ont un score SEO inférieur à 50/100. Corrigez en priorité les balises manquantes et la vitesse mobile.": "Některé weby mají SEO skóre pod 50/100. Nejprve opravte chybějící tagy a mobilní rychlost.",
     "À prioriser": "K prioritizaci",
@@ -56378,8 +59144,8 @@ function renderMonitorsConfig() {
   ];
   const channels = [
     { icon: '📧', name: 'Email',    active: true,    detail: fpT('{count} monitors configurés', {count:STATE.monitors.filter(m => m.alertEmail).length}), color: '#22c55e', gate: null },
-    { icon: '💬', name: 'Slack',    active: isPro,   detail: isPro ? '#flowpoint-alerts ' + fpT('actif') : fpT('Disponible à partir de Pro'), color: isPro ? '#22c55e' : '#64748b', gate: 'Pro' },
-    { icon: '🎮', name: 'Discord',  active: isPro,   detail: fpT(isPro ? 'Bot FlowPoint connecté' : 'Disponible à partir de Pro'), color: isPro ? '#8b5cf6' : '#64748b', gate: 'Pro' },
+    { icon: '💬', name: 'Slack',    active: false,   detail: isPro ? fpT('À configurer dans Paramètres › Intégrations') : fpT('Disponible à partir de Pro'), color: '#64748b', gate: 'Pro' },
+    { icon: '🎮', name: 'Discord',  active: false,   detail: isPro ? fpT('À configurer dans Paramètres › Intégrations') : fpT('Disponible à partir de Pro'), color: '#64748b', gate: 'Pro' },
     { icon: '📱', name: 'SMS',      active: false, detail: fpT('Bientôt disponible'), color: '#f59e0b', gate: null, soon: true },
     { icon: '🔗', name: 'Webhook',  active: isPro,   detail: isPro ? ((STATE.settings&&STATE.settings.webhookUrl)||fpT('URL non configurée')) : fpT('Disponible à partir de Pro'), color: isPro ? '#2563EB' : '#64748b', gate: 'Pro' },
     { icon: '📢', name: 'PagerDuty',active: isUltra, detail: fpT(isUltra ? 'Intégration active' : 'Disponible Ultra'), color: isUltra ? '#f59e0b' : '#64748b', gate: 'Ultra' },
@@ -57112,7 +59878,7 @@ function renderLocalSEOOpportunities() {
                 <div style="font-size:12px;font-weight:600;color:var(--fp-text)">${escHtml(c.name)}</div>
                 <div style="font-size:10px;color:var(--fp-text-faint)">${c.type} · DA ${c.da}</div>
               </div>
-              <button class="fp-btn fp-btn-ghost fp-btn-sm" style="font-size:10px;padding:3px 8px" onclick="window._fpMQ('Référencer sur ${escHtml(c.name)}','Local SEO','medium')">Vérifier</button>
+              <button class="fp-btn fp-btn-ghost fp-btn-sm" style="font-size:10px;padding:3px 8px" data-name="${escHtml(c.name)}" onclick="window._fpMQ('Référencer sur '+this.dataset.name,'Local SEO','medium')">Vérifier</button>
             </div>
           `).join('')}
           ` : `<div role="status" style="padding:12px;color:var(--fp-text-muted);font-size:12px">${fpT('Données de citations non disponibles')}</div>`}
@@ -60703,6 +63469,7 @@ function renderConversion() {
   // SUB: REVENUE LEAK DETECTOR
   // ══════════════════════════════════════════════════════════
   if (sub === 'revenue-leak') {
+    if (!fpAddonEntitled('revenueLeak')) return fpAddonLockedCard('revenueLeak', 'Revenue Leak AI', {});
     const _rlData = window.FP_DATA && window.FP_DATA.revenueLeak;
     const _rlAttribution = _rlData?.attribution || { status: 'insufficient_data' };
     const _rlFinancial = _rlData?.financial || {};
@@ -60733,7 +63500,8 @@ function renderConversion() {
     }));
     const _rlIsEmpty = !leaks.length;
     const _rlEmptyReason = (_rlData && _rlData.error) || null;
-    const _rlEmptyText = _rlEmptyReason || fpT("Aucun signal comportemental exploitable sur les 30 derniers jours. Les revenus ne sont pas mesurés par ces événements.");
+    const _rlNoSite = !fpActiveSiteUrl();
+    const _rlEmptyText = _rlEmptyReason || (_rlNoSite ? fpAddonNoSiteText() : fpT("Aucun signal comportemental exploitable sur les 30 derniers jours. Les revenus ne sont pas mesurés par ces événements."));
     return `
       <div class="fp-card fp-mb-20" data-attribution-status="${escHtml(_rlAttribution.status || 'insufficient_data')}" style="border-left:3px solid #f59e0b">
         <div style="font-size:13px;font-weight:700;color:var(--fp-text);margin-bottom:5px">${fpT('Attribution financière : données insuffisantes')}</div>
@@ -60754,7 +63522,7 @@ function renderConversion() {
             <div style="font-size:15px;font-weight:700;color:var(--fp-text);margin-bottom:8px">${fpT('Aucune opportunité observée')}</div>
             <div style="font-size:13px;color:var(--fp-text-muted);max-width:480px;margin:0 auto 16px">${escHtml(_rlEmptyText)}</div>
             <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap">
-              <button class="fp-btn fp-btn-ghost fp-btn-sm" onclick="window.FP_REVENUE_LEAK_API.detect(window.FP_DATA?.activeSite)">${fpT('Lancer la détection')}</button>
+              ${_rlNoSite ? fpSetupSiteButton() : `<button class="fp-btn fp-btn-ghost fp-btn-sm" onclick="window.FP_REVENUE_LEAK_API.detect(fpActiveSiteUrl())">${fpT('Lancer la détection')}</button>`}
             </div>
            </div>`
         : `<div class="fp-card fp-mb-20"><strong>${fpT('{count} opportunités observées', { count:leaks.length })}</strong><div style="font-size:12px;color:var(--fp-text-muted);margin-top:4px">${fpT('Aucune perte en euros n’est calculée sans donnée de revenu reliée à ces événements.')}</div></div>`
@@ -60768,7 +63536,7 @@ function renderConversion() {
         </div>
         <div style="display:flex;flex-direction:column;gap:8px">
           ${leaks.length === 0
-            ? `<div style="padding:20px;text-align:center;color:var(--fp-text-muted);font-size:13px">${escHtml(_rlEmptyReason)}</div>`
+            ? `<div style="padding:20px;text-align:center;color:var(--fp-text-muted);font-size:13px">${escHtml(_rlEmptyText)}</div>`
             : leaks.map((l, i) => {
             const sc = "#f59e0b";
             return `<div style="display:flex;align-items:center;gap:12px;padding:12px 16px;border-radius:10px;border-left:3px solid ${sc};background:${sc}08">
@@ -60794,6 +63562,7 @@ function renderConversion() {
   // SUB: AI CRO STRATEGIST
   // ══════════════════════════════════════════════════════════
   if (sub === 'cro') {
+    if (!fpAddonEntitled('aiCro')) return fpAddonLockedCard('aiCro', 'AI CRO Strategist', {});
     const _croRecs = window.FP_DATA && window.FP_DATA.cro && window.FP_DATA.cro.recommendations;
     const _priEmoji = { high: '🔴', medium: '🟡', low: '🟢' };
     const roadmap = (_croRecs && _croRecs.length) ? _croRecs.map(function(r) {
@@ -60826,7 +63595,6 @@ function renderConversion() {
           result: ex.result || { status: 'insufficient_data' },
         }))
       : []);
-    const forecast = [];
     return `
       ${window.FP_DATA?.cro?.error ? `<div role="alert" class="fp-card fp-mb-20">${escHtml(window.FP_DATA.cro.error)}</div>` : ''}
       ${_croPagePanel}
@@ -60860,9 +63628,10 @@ function renderConversion() {
             ${svgIcon("map").replace('stroke="currentColor"', 'stroke="#2563EB"')}
             ${fpT('Signaux comportementaux et actions CRO')}
           </div>
-          ${['owner','admin','member'].includes(String(STATE.me?.role || 'viewer').toLowerCase()) ? `<button class="fp-btn fp-btn-primary fp-btn-sm" onclick="window.FP_CRO_API.generate(window.FP_DATA?.activeSite || STATE.me?.org?.website || '')">${fpT('Analyser le site actif')}</button>` : ''}
+          ${['owner','admin','member'].includes(String(STATE.me?.role || 'viewer').toLowerCase()) ? `<button class="fp-btn fp-btn-primary fp-btn-sm" onclick="${fpActiveSiteUrl() ? 'window.FP_CRO_API.generate(fpActiveSiteUrl())' : 'navigate(\'data-explorer\');setTimeout(()=>navigateSub(\'behavior\'),50)'}">${fpSiteActionLabel()}</button>` : ''}
         </div>
         <div style="display:flex;flex-direction:column;gap:6px">
+          ${roadmap.length ? '' : `<div style="padding:18px;text-align:center;color:var(--fp-text-muted);font-size:12px">${!fpActiveSiteUrl() ? fpAddonNoSiteText() : escHtml(fpAddonNoSignalText())}</div>`}
           ${roadmap.map((r, i) => `
             <div style="display:flex;align-items:center;gap:12px;padding:10px 14px;border-radius:9px;background:var(--fp-inner-card);border:1px solid var(--fp-border)">
               <span style="font-size:16px">${r.priority}</span>
@@ -60887,7 +63656,7 @@ function renderConversion() {
       </div>
 
       <!-- EXPERIMENTS + FORECAST -->
-      <div class="fp-grid-2 fp-mb-20">
+      <div class="fp-mb-20">
         <div class="fp-card">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px"><div class="fp-card-title">${fpT('🧪 Expériences A/B')}</div><button class="fp-btn fp-btn-primary fp-btn-sm" onclick="window.FP_AB_TEST_API&&window.FP_AB_TEST_API.create()">${fpT('Créer une expérience')}</button></div>
           <div style="display:flex;flex-direction:column;gap:10px">
@@ -60908,41 +63677,6 @@ function renderConversion() {
               </div>
             `).join("")}
           </div>
-        </div>
-        <div class="fp-card">
-          <div class="fp-card-title" style="margin-bottom:14px">${fpT('📈 Prévision de conversion')}</div>
-          <div style="display:flex;gap:8px;align-items:flex-end;height:120px;margin-bottom:12px">
-            ${forecast.map((f, i) => `
-              <div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:4px">
-                <div style="font-size:11px;font-weight:700;color:${i === 0 ? "var(--fp-text-muted)" : "#22c55e"}">${f.rate}%</div>
-                <div style="width:100%;max-width:50px;height:${Math.round(f.rate / 0.41 * 100)}px;background:${i === 0 ? "rgba(37,99,235,0.3)" : "linear-gradient(180deg,rgba(34,197,94,0.6),rgba(34,197,94,0.1))"};border-radius:6px 6px 0 0;border-top:2px solid ${i === 0 ? "#2563EB" : "#22c55e"}"></div>
-                <div style="font-size:10px;color:var(--fp-text-faint)">${escHtml(f.month)}</div>
-                <div style="font-size:9px;color:var(--fp-text-faint)">${fpT('{count} clients', { count:f.clients })}</div>
-              </div>
-            `).join("")}
-          </div>
-          ${forecast.length >= 4 ? `<div style="display:flex;flex-direction:column;gap:6px">
-            <div style="padding:10px;background:rgba(34,197,94,0.06);border-radius:8px;font-size:12px;color:#22c55e;text-align:center">
-              ${fpT('🎯 Objectif M+3 :')} <strong>0.41%</strong> — +${forecast.length >= 4 ? forecast[3].clients - forecast[0].clients : '—'} ${fpT('clients/mois')}
-            </div>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
-              <div style="padding:8px 10px;background:rgba(37,99,235,0.05);border-radius:8px;border-left:3px solid #2563EB;font-size:11px;color:var(--fp-text-muted)">
-                <strong style="color:#2563EB">${fpT('Levier principal')}</strong> — ${fpT('Réduire le taux de rebond mobile de 32% à 22% = +8 clients/mois estimés')}
-              </div>
-              <div style="padding:8px 10px;background:rgba(34,197,94,0.05);border-radius:8px;border-left:3px solid #22c55e;font-size:11px;color:var(--fp-text-muted)">
-                <strong style="color:#22c55e">${fpT('Tendance')}</strong> — ${fpT('+0.06 pts/mois en moyenne · Cohérent avec les actions CRO en cours')}
-              </div>
-              <div style="padding:8px 10px;background:rgba(245,158,11,0.05);border-radius:8px;border-left:3px solid #f59e0b;font-size:11px;color:var(--fp-text-muted)">
-                <strong style="color:#f59e0b">${fpT('Risque')}</strong> — ${fpT('Sans optimisation formulaire, plafond estimé à 0.38% (vs 0.41% ciblé)')}
-              </div>
-              <div style="padding:8px 10px;background:rgba(139,92,246,0.05);border-radius:8px;border-left:3px solid #8b5cf6;font-size:11px;color:var(--fp-text-muted)">
-                <strong style="color:#8b5cf6">${fpT('Impact revenus')}</strong> — ${fpT('Non mesuré; aucun revenu n’est attribué aux événements observés')}
-              </div>
-            </div>
-          </div>` : `<div style="text-align:center;padding:20px 16px;color:var(--fp-text-faint);font-size:12px">
-            <div style="font-size:20px;margin-bottom:8px">📊</div>
-                <div>${fpT('Aucune prévision affichée : il faut des conversions observées et une période de référence suffisante.')}</div>
-          </div>`}
         </div>
       </div>
 
@@ -62401,7 +65135,7 @@ function renderActivityFeed() {
                   <td style="text-align:center;font-weight:800">#${k.pos}</td>
                   <td style="text-align:center;font-weight:800;color:${dc}">${k.delta > 0 ? '+' : ''}${k.delta}</td>
                   <td style="text-align:center;color:var(--fp-text-faint)">${k.vol}</td>
-                  <td style="text-align:center"><button class="fp-btn fp-btn-ghost fp-btn-sm" style="font-size:10px" onclick="_fpMQ('${k.action} — mot-clé suivi','SEO Keywords','medium')">${escHtml(k.action)}</button></td>
+                  <td style="text-align:center"><button class="fp-btn fp-btn-ghost fp-btn-sm" style="font-size:10px" data-act="${escHtml(k.action)}" onclick="window._fpMQ(this.dataset.act+' — mot-clé suivi','SEO Keywords','medium')">${escHtml(k.action)}</button></td>
                 </tr>`;
               }).join('')}
             </tbody>
@@ -63283,6 +66017,8 @@ function renderDataExplorer() {
   // SUB: USER BEHAVIOR LAB
   // ══════════════════════════════════════════════════════════
   if (sub === 'behavior') {
+    if (!fpAddonEntitled('behavioralAI')) return fpAddonLockedCard('behavioralAI', 'Behavioral AI', { includedUltra: true });
+    const _NA = fpT('Indisponible'); // valeur absente/null : jamais affichee comme un zero mesure
     const behavioralAnalysis = STATE.behavioral?.analysis || null;
     const behavioralInsights = window.FP_DATA?.behavioral?.insights || [];
     const behavioralError = STATE.behavioral?.error || null;
@@ -63300,7 +66036,7 @@ function renderDataExplorer() {
       ? Math.round(behavioralAnalysis.sessionsWithFormSubmit / totalBehaviorSessions * 1000) / 10
       : null;
     const topLoss = userFlowSteps.find(s => s.drop !== null && s.drop > 0);
-    const siteSelectionMessage = !STATE.siteUrl ? fpT('Sélectionnez un site enregistré pour isoler les données Behavioral AI.') : null;
+    const siteSelectionMessage = null;
     return `
       <div style="display:flex;align-items:center;justify-content:flex-end;gap:8px;margin-bottom:12px">
         <label for="fp-behavior-period" style="font-size:11px;color:var(--fp-text-muted)">${fpT('Période')}</label>
@@ -63308,9 +66044,9 @@ function renderDataExplorer() {
           ${[7,30,90].map(d=>`<option value="${d}" ${(behavioralAnalysis?.periodDays||30)===d?'selected':''}>${d} ${fpT('jours')}</option>`).join('')}
         </select>
       </div>
-      ${siteSelectionMessage ? `<div role="status" class="fp-card fp-mb-20" style="padding:14px;color:var(--fp-text-muted);font-size:12px">${siteSelectionMessage}</div>` : ''}
+      ${fpRenderBehaviorSetupCard()}
       ${behavioralAnalysis?.dataLimited ? `<div role="status" style="margin-bottom:14px;padding:10px 12px;border-radius:8px;background:rgba(245,158,11,.08);color:#f59e0b;font-size:11px">${fpT('Résultats calculés sur un échantillon plafonné d’événements récents.')}</div>` : ''}
-      ${isPro
+      ${(isPro || fpAddonEntitled('behavioralAI'))
         ? aiBlock(behavioralAnalysis
             ? (() => { const _worst = [...pageEngage].filter(p=>p.abandon!==null).sort((a,b)=>b.abandon-a.abandon)[0]; return `${totalBehaviorSessions} ${fpT('sessions avec page vue sur cette période')}. ` + (formSubmitRate===null ? fpT('Aucune soumission de formulaire mesurable.') : `${formSubmitRate}% ${fpT('des sessions observées ont soumis un formulaire')}. `) + (_worst ? `${fpT('Taux d’abandon formulaire le plus élevé')}: <strong>${escHtml(_worst.page)} (${_worst.abandon}%)</strong>.` : ''); })()
             : 'Connectez vos analytics pour analyser les flux utilisateurs, segments comportementaux et taux d\'abandon par page.',
@@ -63325,7 +66061,7 @@ function renderDataExplorer() {
       <div class="fp-card fp-mb-20">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px">
           <div class="fp-card-title" style="margin:0">🧠 ${fpT('Recommandations fondées sur les événements')}</div>
-          <button class="fp-btn fp-btn-ghost fp-btn-sm" onclick="window.FP_BEHAVIORAL_API.generateInsights(window.STATE?.siteUrl||'')">${fpT('Générer')}</button>
+          <button class="fp-btn fp-btn-ghost fp-btn-sm" onclick="window.FP_BEHAVIORAL_API.generateInsights(fpActiveSiteUrl())" ${fpActiveSiteUrl() ? '' : 'disabled style="opacity:.6;cursor:not-allowed"'}>${fpT('Générer')}</button>
         </div>
         ${behavioralLoading ? `<div style="padding:16px;text-align:center;color:var(--fp-text-muted)">${fpT('Chargement des données comportementales…')}</div>` : ''}
         ${behavioralError ? `<div role="alert" style="padding:12px;border-radius:8px;background:rgba(239,68,68,.08);color:#ef4444;font-size:11px">${escHtml(behavioralError)}</div>` : ''}
@@ -63762,6 +66498,9 @@ function renderDataExplorer() {
       const rows = _points.filter(p => p.scenario === name).slice(0, 90);
       return rows.reduce((sum, p) => sum + Number(p.predictedTraffic ?? p.predictedValue ?? 0), 0);
     };
+    // Droit d'acces : Ultra (inclus) OU add-on aiForecasting actif (achat Pro) — meme source que les autres cartes add-on (me.addons).
+    const _fcEntitled = isUltra || !!(STATE.me?.addons?.aiForecasting);
+    if (!_fcEntitled) return fpAddonLockedCard('aiForecasting', 'AI Forecasting Engine', { includedUltra: true, title: fpT('Forecasting Lab — Ultra ou add-on AI Forecasting requis') });
     const _scenarioMetric = function(name, key, days) {
       return _points.filter(p => p.scenario === name).slice(0, days)
         .reduce((sum, p) => sum + Number(p[key] ?? 0), 0);
@@ -63781,13 +66520,13 @@ function renderDataExplorer() {
       { key: 'optimistic', name: 'Scénario ambitieux', traffic: _scenarioValue('optimistic').toLocaleString(getLocale()) + ' clics', conv: _hasGA4Forecast ? _scenarioMetric('optimistic', 'predictedConversions', 30).toLocaleString(getLocale()) : '—', rev: _hasGA4Forecast ? _scenarioMetric('optimistic', 'predictedRevenue', 90).toLocaleString(getLocale(), { maximumFractionDigits: 2 }) : '—', color: '#22c55e', desc: _hasGA4Forecast ? 'Projection mesurée GSC/GA4' : 'Trafic GSC; conversion/revenu GA4 requis' },
     ] : [];
     return `
-      ${isUltra && _hasForecast
+      ${_fcEntitled && _hasForecast
         ? aiBlock(`Prévision de trafic fondée sur GSC${_hasGA4Forecast ? ' et prévision de conversions/revenus fondée sur GA4' : '; conversions et revenus indisponibles sans 14 jours de données GA4'}. Confiance : <strong>${_fcData.summary?.confidenceScore ?? '—'}%</strong>.`, ['Simuler un scénario', 'Rapport prévision'])
-        : isUltra
+        : _fcEntitled
            ? `<div class="fp-card fp-mb-20" role="status" data-forecast-status="${escHtml(_fcData?.status || 'insufficient_data')}" style="padding:22px;text-align:center"><div style="font-size:24px;margin-bottom:8px">📊</div><div style="font-size:14px;font-weight:700;color:var(--fp-text);margin-bottom:6px">${fpT('Prévision indisponible — données insuffisantes')}</div><div style="font-size:12px;color:var(--fp-text-muted)">${escHtml(fpT(_fcData?.reason || 'Au moins 14 jours de données GSC et GA4 valides (sessions, conversions et revenus) sont nécessaires.'))}</div></div>`
           : `<div style="background:linear-gradient(135deg,rgba(139,92,246,0.08),rgba(37,99,235,0.06));border:1px solid rgba(139,92,246,0.2);border-radius:var(--fp-radius-lg);padding:16px 20px;margin-bottom:20px;display:flex;align-items:center;gap:14px">
             <div style="font-size:24px">🔮</div>
-            <div style="flex:1"><div style="font-size:13px;font-weight:700;color:var(--fp-text);margin-bottom:3px">Forecasting Lab — Ultra requis</div><div style="font-size:12px;color:var(--fp-text-muted)">Prévisions trafic, conversion, revenue et ranking basées sur l\'IA et vos données historiques.</div></div>
+            <div style="flex:1"><div style="font-size:13px;font-weight:700;color:var(--fp-text);margin-bottom:3px">${fpT('Forecasting Lab — Ultra ou add-on AI Forecasting requis')}</div><div style="font-size:12px;color:var(--fp-text-muted)">Prévisions trafic, conversion, revenue et ranking basées sur l\'IA et vos données historiques.</div></div>
             <button class="fp-btn fp-btn-primary fp-btn-sm" onclick="fpUpgradeCta('ultra')">Passer Ultra</button>
           </div>`
       }
@@ -63806,12 +66545,13 @@ function renderDataExplorer() {
             ${svgIcon('trending-up').replace('stroke="currentColor"', 'stroke="#2563EB"')}
             Prévision de trafic — 6 prochains mois
           </div>
-          <span style="font-size:11px;color:var(--fp-text-faint)">Scénario recommandé</span>
+          <span style="display:flex;align-items:center;gap:10px;font-size:11px;color:var(--fp-text-faint)">${typeof fpForecastGenerateButton === 'function' ? fpForecastGenerateButton() : ''}Scénario recommandé</span>
         </div>
-        <div style="display:flex;gap:8px;align-items:flex-end;height:130px;margin-bottom:10px">
+        <div style="display:flex;gap:8px;align-items:flex-end;min-height:130px;margin-bottom:10px">
+          ${fMonths.length ? '' : '<div style="flex:1;align-self:center;text-align:center;font-size:12px;color:var(--fp-text-muted)">Aucune prévision de trafic disponible. Générez une prévision depuis les données Search Console.</div>'}
           ${fMonths.map((m, i) => `
             <div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:4px">
-              <div style="font-size:10px;font-weight:700;color:#2563EB">${(fTraffic[i]/1000).toFixed(1)}k</div>
+              <div style="font-size:10px;font-weight:700;color:#2563EB">${fTraffic[i] >= 1000 ? (fTraffic[i]/1000).toFixed(1) + 'k' : fTraffic[i]}</div>
               <div style="width:100%;height:${Math.round(fTraffic[i] / maxF * 110)}px;background:linear-gradient(180deg,rgba(37,99,235,0.7),rgba(37,99,235,0.15));border-radius:6px 6px 0 0;border-top:2px solid #2563EB;position:relative">
                 <div style="position:absolute;top:-2px;left:-2px;right:-2px;height:4px;border-radius:4px;background:#2563EB;box-shadow:0 0 10px rgba(37,99,235,0.6)"></div>
               </div>
@@ -63835,6 +66575,7 @@ function renderDataExplorer() {
       <div class="fp-card">
         <div class="fp-card-title" style="margin-bottom:14px">🎯 Simulation de scénarios — Horizon 6 mois</div>
         <div style="display:flex;flex-direction:column;gap:10px">
+          ${scenarios.length ? '' : '<div style="text-align:center;padding:14px;font-size:12px;color:var(--fp-text-muted)">Les scénarios apparaissent après la génération d’une prévision.</div>'}
           ${scenarios.map(s => `
             <div style="padding:14px 16px;border-radius:10px;border:1px solid ${s.color}30;background:${s.color}08">
               <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px">
@@ -64511,7 +67252,7 @@ function renderClientMode() {
                 ${escHtml(s.label)}
               </div>`).join('')}
             </div>
-            ${o.progress < 100 ? `<button class="fp-btn fp-btn-ghost fp-btn-sm" style="width:100%;margin-top:12px;font-size:11px" onclick="showToast('info', fpT('Relance envoyée à ${escHtml(o.client)}…'))">Relancer le client →</button>` : ''}
+            ${o.progress < 100 ? `<button class="fp-btn fp-btn-ghost fp-btn-sm" style="width:100%;margin-top:12px;font-size:11px" data-client="${escHtml(o.client)}" onclick="showToast('info', fpT('Relance envoyée à {client}…',{client:this.dataset.client}))">Relancer le client →</button>` : ''}
           </div>`;
         }).join('')}
       </div>
@@ -65182,8 +67923,8 @@ function renderBetterStackSlaPanel() {
     <section class="fp-card fp-mb-16" aria-labelledby="fp-bs-sla-title">
       <div class="fp-card-header">
         <div>
-          <h2 id="fp-bs-sla-title">${fpT('SLA Better Stack')}</h2>
-          <p class="fp-text-muted">${fpT('Disponibilité et incidents mesurés par Better Stack pour un monitor de cette organisation.')}</p>
+          <div id="fp-bs-sla-title" class="fp-card-title" style="margin-bottom:2px">${fpT('SLA Better Stack')}</div>
+          <p class="fp-text-muted" style="font-size:12px;margin:0">${fpT('Disponibilité et incidents mesurés par Better Stack pour un monitor de cette organisation.')}</p>
         </div>
         <button class="fp-btn fp-btn-ghost fp-btn-sm" onclick="window.FP_V1_ADDON_PANELS.loadSla()">${fpT('Charger le rapport')}</button>
       </div>
@@ -65261,12 +68002,12 @@ function renderMonitorsSLA() {
         <div class="fp-section-sub">${fpT('Accords de niveau de service · disponibilité · prévision des violations')} · ${CUR_MONTH}</div>
       </div>
       <div class="fp-section-actions">
-        ${btn(fpT('Rapport SLA PDF'), 'fp-btn fp-btn-ghost fp-btn-sm', 'download', 'onclick="openFloatPanel(fpT(\'Nouveau rapport\'),renderNewReportPanel());setupNewReportPanel()"')}
-        ${btn(fpT('Page statut'), 'fp-btn fp-btn-primary fp-btn-sm', 'globe', `onclick="const u=(STATE.settings&&STATE.settings.statusPageUrl)||window.location.href;navigator.clipboard&&navigator.clipboard.writeText(u).then(()=>showToast('success',fpT('Lien copié : {url}',{url:escHtml(u)}))).catch(()=>showToast('info',fpT('URL : {url}',{url:escHtml(u)})));"`)}
+        ${btn('Rapport SLA PDF', 'fp-btn fp-btn-ghost fp-btn-sm', 'download', 'onclick="openFloatPanel(\'Nouveau rapport\',renderNewReportPanel());setupNewReportPanel()"')}
+        ${btn('Page statut', 'fp-btn fp-btn-primary fp-btn-sm', 'globe', `onclick="const u=(STATE.settings&&STATE.settings.statusPageUrl)||'';if(!u){window._fpSlaViewPage();return;}navigator.clipboard&&navigator.clipboard.writeText(u).then(()=>showToast('success','Lien copié : '+u)).catch(()=>showToast('info','URL : '+u));"  `)}
       </div>
     </div>
 
-    ${hasAdvancedSla ? renderBetterStackSlaPanel() : ''}
+    ${hasAdvancedSla ? renderBetterStackSlaPanel() : `<div class="fp-card fp-mb-16" style="padding:12px 16px;font-size:12px;color:var(--fp-text-muted)" data-fp-sla-addon-note>🛡️ <strong>${fpT('SLA Monitoring Avancé')}</strong> — ${fpT('rapports SLA Better Stack : add-on non actif sur cette organisation. Bientôt disponible.')}</div>`}
 
     ${aiBlock(
       globalUptime == null
@@ -65370,6 +68111,7 @@ function renderMonitorsSLA() {
             <tr><th>${fpT('Site')}</th><th style="text-align:center">${fpT('Cible')}</th><th style="text-align:center">${fpT('Disponibilité réelle')}</th><th style="text-align:center">${fpT('Indisponibilité')}</th><th style="text-align:center">${fpT('Incidents')}</th><th style="text-align:center">${fpT('Risque')}</th><th style="text-align:center">${fpT('Statut')}</th></tr>
           </thead>
           <tbody>
+            ${slaData.length === 0 ? `<tr><td colspan="7" style="text-align:center;padding:18px;color:var(--fp-text-faint);font-size:12px">${fpT('Aucun monitor : créez un monitor pour suivre son SLA.')}</td></tr>` : ''}
             ${slaData.map(({ m, up, ok, downMin, risk, measured }) => `
               <tr>
                 <td>
@@ -65441,8 +68183,8 @@ function renderMonitorsSLA() {
         </div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:14px">
           ${[
-            { l: fpT('Monitors affichés'), v: fpT('Actif') }, { l: fpT('Marque blanche'), v: fpT('Actif') },
-            { l: fpT('Abonnés email'), v: String(STATE.settings?.statusPage?.subscribers ?? (PREVIEW_MODE ? 3 : 0)) }, { l: fpT('Mise à jour'), v: fpT('Temps réel') },
+            { l: 'Monitors affichés', v: (STATE.settings&&STATE.settings.statusPageUrl) ? 'Actif' : '—' }, { l: 'White Label', v: (STATE.settings&&STATE.settings.statusPageUrl) ? 'Actif' : '—' },
+            { l: 'Abonnés email', v: String(STATE.settings?.statusPage?.subscribers ?? (PREVIEW_MODE ? 3 : 0)) }, { l: 'Mise à jour', v: (STATE.settings&&STATE.settings.statusPageUrl) ? 'Temps réel' : '—' },
           ].map(s => `
             <div style="background:var(--fp-inner-card);border-radius:8px;padding:8px 10px;text-align:center">
               <div style="font-size:10px;color:var(--fp-text-faint)">${s.l}</div>
@@ -65451,8 +68193,8 @@ function renderMonitorsSLA() {
           `).join('')}
         </div>
         <div style="display:flex;gap:8px">
-          ${btn(fpT('Copier le lien'), 'fp-btn fp-btn-ghost fp-btn-sm', '', 'onclick="(function(){var u=(STATE.settings&&STATE.settings.statusPageUrl)||window.location.href;if(navigator.clipboard){navigator.clipboard.writeText(u).then(function(){showToast(\'success\',fpT(\'Lien copié !\'))}).catch(function(){showToast(\'info\',u)});}else{showToast(\'info\',u);}})();"')}
-          ${btn(fpT('Voir la page'), 'fp-btn fp-btn-primary fp-btn-sm', 'globe', 'onclick="window._fpSlaViewPage()"')}
+          ${btn('Copier lien', 'fp-btn fp-btn-ghost fp-btn-sm', '', 'onclick="(function(){var u=(STATE.settings&&STATE.settings.statusPageUrl)||\'\';if(!u){showToast(\'info\',\'Page statut non configurée : cliquez sur « Voir la page » pour l’activer.\');return;}if(navigator.clipboard){navigator.clipboard.writeText(u).then(function(){showToast(\'success\',\'Lien copié !\')}).catch(function(){showToast(\'info\',u)});}else{showToast(\'info\',u);}})();"')}
+          ${btn('Voir la page', 'fp-btn fp-btn-primary fp-btn-sm', 'globe', 'onclick="window._fpSlaViewPage()"')}
         </div>
       </div>
     </div>
@@ -65850,6 +68592,8 @@ function renderLocalSEOGBP() {
       </div>
     </div>
 
+    ${(STATE.me?.addons?.aiGbpPosting && window._fpRenderGBPPostsPanel) ? window._fpRenderGBPPostsPanel() : ''}
+
     <!-- REVIEW INTELLIGENCE + AI POST GENERATOR -->
     <div class="fp-grid-2 fp-mb-20">
 
@@ -65909,43 +68653,15 @@ function renderLocalSEOGBP() {
 
       <!-- AI POST GENERATOR -->
       <div class="fp-card">
-        <div class="fp-card-title" style="margin-bottom:14px">🤖 Générateur de posts GBP IA</div>
+        ${STATE.me?.addons?.aiGbpPosting
+          ? `<div class="fp-card-title" style="margin-bottom:10px">🤖 Générateur de posts GBP IA</div>
+        <div style="font-size:12px;color:var(--fp-text-muted);margin-bottom:14px">Le studio « Créer un post » du panneau Posts Google Business Profile génère un brouillon avec l’IA (si la génération IA est configurée) ; la publication sur Google reste soumise à l’accès API Google Business Profile.</div>`
+          : `<div class="fp-card-title" style="margin-bottom:14px">🤖 Générateur de posts GBP IA</div>
         <div style="text-align:center;padding:32px 24px">
           <div style="font-size:32px;margin-bottom:10px">🤖</div>
           <div style="font-size:14px;font-weight:700;color:var(--fp-text);margin-bottom:6px">Bientôt disponible</div>
-          <div style="font-size:12px;color:var(--fp-text-muted);max-width:320px;margin:0 auto">Génération automatique de posts GBP par IA — planification, adaptation saisonnière et publication directe sur Google.</div>
-        </div>
-        ${false ? `
-        <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:14px">
-          ${aiPosts.map(p => `
-            <div style="padding:12px;background:rgba(37,99,235,0.06);border:1px solid rgba(37,99,235,0.15);border-radius:10px">
-              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
-                <span style="font-size:12px;font-weight:700;color:var(--fp-text)">${escHtml(p.title)}</span>
-                ${badge(p.type, '#2563EB')}
-              </div>
-              <div style="font-size:11px;color:var(--fp-text-muted);line-height:1.5;margin-bottom:8px">${escHtml(p.preview)}</div>
-              <div style="display:flex;gap:6px">
-                <button class="fp-btn fp-btn-primary fp-btn-sm" onclick="(function(btn){var form=btn.closest('.fp-card');var textarea=form?form.querySelector('textarea'):null;var text=textarea?textarea.value.trim():'';if(!text){showToast('error', fpT('Rédigez votre post avant de publier'));return;}apiAction('POST','/api/gbp-posts',{content:text,status:'draft'}).then(r=>{if(r?.ok||r?.post?.id||r?.id)showToast('info', fpT('Post sauvegardé localement — connectez Google Business Profile pour le publier sur Google'));else showToast('error', fpT('Erreur de sauvegarde'));}).catch(()=>showToast('error', fpT('Erreur de sauvegarde')));})(this)">Enregistrer</button>
-                <button class="fp-btn fp-btn-ghost fp-btn-sm" onclick="openFloatPanel('Nouveau rapport',renderNewReportPanel());setupNewReportPanel()">Planifier</button>
-              </div>
-            </div>
-          `).join('')}
-        </div>
-        ` : `<div style="margin-bottom:14px">
-          <div style="display:flex;align-items:center;gap:8px;padding:8px 10px;background:rgba(139,92,246,0.06);border:1px solid rgba(139,92,246,0.15);border-radius:8px;margin-bottom:10px">
-            <span style="font-size:18px">🤖</span>
-            <span style="font-size:11px;color:var(--fp-text-muted)">Suggestions IA disponibles en plan Ultra</span>
-          </div>
+          <div style="font-size:12px;color:var(--fp-text-muted);max-width:340px;margin:0 auto">L’add-on AI GBP Posting n’est pas encore ouvert à la vente : la publication dépend de l’accès à l’API Google Business Profile.</div>
         </div>`}
-        <!-- DRAFT POST COMPOSER — bientôt disponible (publication directe GBP à venir) -->
-        <div style="margin-bottom:14px;padding:12px 14px;background:rgba(139,92,246,0.06);border:1px solid rgba(139,92,246,0.18);border-radius:10px;display:flex;align-items:center;gap:10px;opacity:0.8">
-          <span style="font-size:20px">✏️</span>
-          <div style="flex:1">
-            <div style="font-size:12px;font-weight:700;color:var(--fp-text);margin-bottom:2px">Publication de posts GBP</div>
-            <div style="font-size:11px;color:var(--fp-text-muted)">Génération IA et publication directe sur Google — bientôt disponible.</div>
-          </div>
-          <span style="font-size:10px;font-weight:700;padding:3px 9px;background:rgba(139,92,246,0.15);border:1px solid rgba(139,92,246,0.3);border-radius:12px;color:#8b5cf6;flex-shrink:0">Bientôt</span>
-        </div>
         <!-- Q&A MONITORING -->
         <div class="fp-card-title" style="font-size:12px;margin-bottom:10px">❓ Questions & réponses (Q&A)</div>
         <div style="display:flex;flex-direction:column;gap:6px">
@@ -66867,7 +69583,7 @@ function renderCompetitorsMap() {
               <div style="font-size:12px;font-weight:700;color:var(--fp-text);margin-bottom:2px">${x.title}</div>
               <div style="font-size:10px;color:var(--fp-text-muted)">${x.desc}</div>
             </div>
-            <button class="fp-btn fp-btn-ghost fp-btn-sm" style="font-size:10px;flex-shrink:0" onclick="_fpMQ(x.label||x.action||'Mission UX','Conversion','medium')">${x.action}</button>
+            <button class="fp-btn fp-btn-ghost fp-btn-sm" style="font-size:10px;flex-shrink:0" data-title="${escHtml(x.title||x.action||'Mission UX')}" onclick="window._fpMQ(this.dataset.title,'Conversion','medium')">${x.action}</button>
           </div>
         `).join('')}
       </div>
@@ -67417,441 +70133,6 @@ function bindNewRouteEvents() {
     }));
   }
 }
-
-// ─────────────────────────────────────────────────────────────────
-// AI WORKSPACE LAUNCH — Wizard modal premium
-// ─────────────────────────────────────────────────────────────────
-function openAIWorkspaceLaunch() {
-  if (document.getElementById('fp-awl-overlay')) return;
-  const overlay = document.createElement('div');
-  overlay.id = 'fp-awl-overlay';
-  overlay.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(5,8,16,0.97);backdrop-filter:blur(8px);display:flex;align-items:flex-start;justify-content:center;overflow-y:auto;padding:32px 16px';
-
-  const NICHES = ['Agence digitale','E-commerce','Restaurant / Food','Immobilier','Santé / Bien-être','Éducation','SaaS / Tech','Services locaux','Artisan / PME','Autre'];
-  const GOALS  = ['Augmenter le trafic','Améliorer le SEO','Convertir plus de visiteurs','Booster les avis Google','Automatiser le reporting','Analyser les concurrents','Générer des leads','Réduire le churn'];
-  const STACKS = ['WordPress','Shopify','Webflow','React/Next.js','Vue.js','Custom','Wix','Prestashop','Autre'];
-  const PRIOS  = ['🔍 SEO','📈 Conversion','📍 Local SEO','⚡ Performance','🔒 Sécurité','📊 Analytics','🤖 Automatisation','💸 Revenue Growth'];
-
-  overlay.innerHTML = `
-  <div style="width:100%;max-width:700px;position:relative;padding-bottom:40px">
-    <button onclick="window.closeAIWorkspaceLaunch()" style="position:absolute;top:0;right:0;background:none;border:none;color:#475569;cursor:pointer;font-size:28px;line-height:1;z-index:2" title="Fermer">×</button>
-    <div style="text-align:center;margin-bottom:28px;padding-top:8px">
-      <div style="font-size:52px;margin-bottom:10px">🤖</div>
-      <h1 style="font-size:26px;font-weight:800;color:#fff;margin:0 0 6px">AI Workspace Launch</h1>
-      <p style="color:#64748b;font-size:14px;margin:0">L\'IA configure votre Growth OS FlowPoint en 2 minutes</p>
-    </div>
-    <div style="background:var(--fp-track);border-radius:99px;height:4px;margin-bottom:28px;overflow:hidden">
-      <div id="fp-awl-prog" style="height:100%;background:linear-gradient(90deg,#8b5cf6,#06b6d4);border-radius:99px;transition:width .5s ease;width:20%"></div>
-    </div>
-
-    <!-- STEP 1 -->
-    <div id="fp-awl-s1">
-      <div style="background:var(--fp-inner-card);border:1px solid rgba(255,255,255,0.08);border-radius:20px;padding:28px">
-        <div style="font-size:12px;font-weight:700;color:#8b5cf6;letter-spacing:.08em;text-transform:uppercase;margin-bottom:20px">Étape 1 / 4 — Votre site</div>
-        <div style="display:grid;gap:14px">
-          <div>
-            <label style="font-size:11px;font-weight:600;color:#94a3b8;display:block;margin-bottom:5px">URL de votre site web *</label>
-            <input id="awl-url" type="url" placeholder="https://monsite.fr" style="width:100%;padding:11px 14px;border-radius:10px;border:1px solid rgba(255,255,255,0.1);background:var(--fp-inner-card);color:#fff;font-size:13px;outline:none;box-sizing:border-box"/>
-          </div>
-          <div>
-            <label style="font-size:11px;font-weight:600;color:#94a3b8;display:block;margin-bottom:5px">Nom du business *</label>
-            <input id="awl-biz" type="text" placeholder="Mon Agence Digital" style="width:100%;padding:11px 14px;border-radius:10px;border:1px solid rgba(255,255,255,0.1);background:var(--fp-inner-card);color:#fff;font-size:13px;outline:none;box-sizing:border-box"/>
-          </div>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
-            <div>
-              <label style="font-size:11px;font-weight:600;color:#94a3b8;display:block;margin-bottom:5px">Niche / Secteur</label>
-              <select id="awl-niche" style="width:100%;padding:11px 14px;border-radius:10px;border:1px solid rgba(255,255,255,0.1);background:#0f172a;color:#fff;font-size:12px;outline:none;box-sizing:border-box">${NICHES.map(n=>`<option>${n}</option>`).join('')}</select>
-            </div>
-            <div>
-              <label style="font-size:11px;font-weight:600;color:#94a3b8;display:block;margin-bottom:5px">Localisation</label>
-              <input id="awl-loc" type="text" placeholder="Paris, France" style="width:100%;padding:11px 14px;border-radius:10px;border:1px solid rgba(255,255,255,0.1);background:var(--fp-inner-card);color:#fff;font-size:12px;outline:none;box-sizing:border-box"/>
-            </div>
-          </div>
-        </div>
-      </div>
-      <div style="display:flex;justify-content:flex-end;margin-top:14px">
-        <button id="awl-load-last" onclick="window.loadAIWorkspaceLast()" style="display:none;margin-right:8px;padding:12px 18px;border-radius:10px;background:var(--fp-track);border:1px solid rgba(255,255,255,0.1);color:#c4b5fd;font-size:13px;cursor:pointer">Reprendre la dernière configuration</button>
-        <button onclick="window.awlGo(2)" style="padding:12px 28px;border-radius:10px;background:linear-gradient(135deg,#8b5cf6,#06b6d4);border:none;color:#fff;font-size:14px;font-weight:700;cursor:pointer">Continuer →</button>
-      </div>
-    </div>
-
-    <!-- STEP 2 -->
-    <div id="fp-awl-s2" style="display:none">
-      <div style="background:var(--fp-inner-card);border:1px solid rgba(255,255,255,0.08);border-radius:20px;padding:28px">
-        <div style="font-size:12px;font-weight:700;color:#8b5cf6;letter-spacing:.08em;text-transform:uppercase;margin-bottom:20px">Étape 2 / 4 — Contexte business</div>
-        <div style="display:grid;gap:16px">
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
-            <div>
-              <label style="font-size:11px;font-weight:600;color:#94a3b8;display:block;margin-bottom:8px">Taille de l\'entreprise</label>
-              <div style="display:flex;flex-direction:column;gap:5px">${['Indépendant','2–10 personnes','11–50 personnes','50+ personnes'].map((s,i)=>`<label style="display:flex;align-items:center;gap:8px;cursor:pointer;padding:8px 10px;border-radius:8px;border:1px solid rgba(255,255,255,0.07)"><input type="radio" name="awl-size" value="${s}" ${i===0?'checked':''}  style="accent-color:#8b5cf6"/><span style="font-size:11px;color:#e2e8f0">${s}</span></label>`).join('')}</div>
-            </div>
-            <div>
-              <label style="font-size:11px;font-weight:600;color:#94a3b8;display:block;margin-bottom:8px">Type d\'activité</label>
-              <div style="display:flex;flex-direction:column;gap:5px">${['B2B','B2C','B2B2C','Marketplace','Local / physique'].map((t,i)=>`<label style="display:flex;align-items:center;gap:8px;cursor:pointer;padding:8px 10px;border-radius:8px;border:1px solid rgba(255,255,255,0.07)"><input type="radio" name="awl-type" value="${t}" ${i===0?'checked':''}  style="accent-color:#06b6d4"/><span style="font-size:11px;color:#e2e8f0">${t}</span></label>`).join('')}</div>
-            </div>
-          </div>
-          <div>
-            <label style="font-size:11px;font-weight:600;color:#94a3b8;display:block;margin-bottom:8px">Objectifs principaux</label>
-            <div style="display:flex;flex-wrap:wrap;gap:7px">${GOALS.map(g=>`<label style="display:flex;align-items:center;gap:5px;cursor:pointer;padding:6px 11px;border-radius:20px;border:1px solid rgba(255,255,255,0.08);background:var(--fp-inner-card);font-size:11px;color:#94a3b8"><input type="checkbox" value="${g}" style="accent-color:#8b5cf6;margin:0"/>${g}</label>`).join('')}</div>
-          </div>
-        </div>
-      </div>
-      <div style="display:flex;justify-content:space-between;margin-top:14px">
-        <button onclick="window.awlGo(1)" style="padding:12px 20px;border-radius:10px;background:var(--fp-track);border:1px solid rgba(255,255,255,0.1);color:#94a3b8;font-size:13px;cursor:pointer">← Retour</button>
-        <button onclick="window.awlGo(3)" style="padding:12px 28px;border-radius:10px;background:linear-gradient(135deg,#8b5cf6,#06b6d4);border:none;color:#fff;font-size:14px;font-weight:700;cursor:pointer">Continuer →</button>
-      </div>
-    </div>
-
-    <!-- STEP 3 -->
-    <div id="fp-awl-s3" style="display:none">
-      <div style="background:var(--fp-inner-card);border:1px solid rgba(255,255,255,0.08);border-radius:20px;padding:28px">
-        <div style="font-size:12px;font-weight:700;color:#8b5cf6;letter-spacing:.08em;text-transform:uppercase;margin-bottom:20px">Étape 3 / 4 — Concurrents & priorités</div>
-        <div style="display:grid;gap:16px">
-          <div>
-            <label style="font-size:11px;font-weight:600;color:#94a3b8;display:block;margin-bottom:5px">Principaux concurrents <span style="font-weight:400;color:#475569">(URLs séparées par virgule)</span></label>
-            <textarea id="awl-comp" rows="2" placeholder="concurrent1.fr, concurrent2.fr" style="width:100%;padding:11px 14px;border-radius:10px;border:1px solid rgba(255,255,255,0.1);background:var(--fp-inner-card);color:#fff;font-size:12px;outline:none;resize:none;box-sizing:border-box;font-family:inherit"></textarea>
-          </div>
-          <div>
-            <label style="font-size:11px;font-weight:600;color:#94a3b8;display:block;margin-bottom:8px">Stack technique</label>
-            <div style="display:flex;flex-wrap:wrap;gap:7px">${STACKS.map(s=>`<label style="display:flex;align-items:center;gap:5px;cursor:pointer;padding:6px 11px;border-radius:20px;border:1px solid rgba(255,255,255,0.08);background:var(--fp-inner-card);font-size:11px;color:#94a3b8"><input type="checkbox" data-awl-stack value="${s}" style="accent-color:#8b5cf6;margin:0"/>${s}</label>`).join('')}</div>
-          </div>
-          <div>
-            <label style="font-size:11px;font-weight:600;color:#94a3b8;display:block;margin-bottom:8px">Priorités business</label>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:7px">${PRIOS.map((p,i)=>`<label style="display:flex;align-items:center;gap:7px;cursor:pointer;padding:8px 11px;border-radius:9px;border:1px solid rgba(255,255,255,0.07);background:var(--fp-inner-card);font-size:11px;color:#e2e8f0"><input type="checkbox" data-awl-priority value="${p}" ${i<4?'checked':''} style="accent-color:#8b5cf6;margin:0"/>${p}</label>`).join('')}</div>
-          </div>
-          <div>
-            <label style="font-size:11px;font-weight:600;color:#94a3b8;display:block;margin-bottom:8px">Modules to configure</label>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
-              <label style="display:flex;align-items:flex-start;gap:8px;padding:10px;border-radius:9px;border:1px solid rgba(139,92,246,0.25);background:rgba(139,92,246,0.06);font-size:11px;color:#e2e8f0">
-                <input type="checkbox" data-awl-module="seo_dashboard" value="seo_dashboard" checked style="accent-color:#8b5cf6;margin-top:2px"/>
-                <span><strong>SEO starter dashboard</strong><br/><span style="color:#94a3b8">Tracks saved audits and launch missions.</span></span>
-              </label>
-              <label style="display:flex;align-items:flex-start;gap:8px;padding:10px;border-radius:9px;border:1px solid rgba(239,68,68,0.25);background:rgba(239,68,68,0.05);font-size:11px;color:#e2e8f0">
-                <input type="checkbox" data-awl-module="seo_alert" value="seo_alert" checked style="accent-color:#ef4444;margin-top:2px"/>
-                <span><strong>Critical SEO score alert</strong><br/><span style="color:#94a3b8">Creates a tenant-scoped alert rule.</span></span>
-              </label>
-            </div>
-            <label style="display:block;margin-top:10px;font-size:11px;color:#94a3b8">SEO alert threshold
-              <input id="awl-alert-threshold" type="number" min="1" max="100" step="1" value="50" class="fp-input" style="margin-top:5px;max-width:150px"/>
-            </label>
-          </div>
-          <label style="display:flex;align-items:flex-start;gap:9px;padding:12px;border-radius:10px;border:1px solid rgba(34,197,94,0.25);background:rgba(34,197,94,0.05);font-size:11px;color:#cbd5e1;line-height:1.5">
-            <input id="awl-weekly-report" type="checkbox" style="accent-color:#22c55e;margin-top:2px"/>
-            <span><strong style="color:#22c55e">Rapport SEO hebdomadaire facultatif</strong><br/>Génère et sauvegarde un rapport chaque lundi à 09:00 (${Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'}). Nécessite AI Automation Workflows.</span>
-          </label>
-        </div>
-      </div>
-      <div style="display:flex;justify-content:space-between;margin-top:14px">
-        <button onclick="window.awlGo(2)" style="padding:12px 20px;border-radius:10px;background:var(--fp-track);border:1px solid rgba(255,255,255,0.1);color:#94a3b8;font-size:13px;cursor:pointer">← Retour</button>
-        <button onclick="window.awlGo(4)" style="padding:12px 28px;border-radius:10px;background:linear-gradient(135deg,#8b5cf6,#22c55e);border:none;color:#fff;font-size:14px;font-weight:700;cursor:pointer">🚀 Lancer l\'IA →</button>
-      </div>
-    </div>
-
-    <!-- STEP 4 : Loading IA -->
-    <div id="fp-awl-s4" style="display:none;text-align:center">
-      <div style="background:var(--fp-inner-card);border:1px solid rgba(255,255,255,0.08);border-radius:20px;padding:44px 28px">
-        <div style="font-size:60px;margin-bottom:18px;animation:fp-awl-pulse 1.5s ease-in-out infinite" id="awl-spin-icon">🤖</div>
-        <h2 style="font-size:22px;font-weight:800;color:#fff;margin:0 0 8px">Configuration IA en cours…</h2>
-        <p id="awl-load-msg" style="color:#64748b;font-size:13px;margin:0 0 28px">Analyse de votre site et de votre secteur…</p>
-        <div style="background:var(--fp-inner-card);border-radius:12px;padding:16px 18px;text-align:left;font-family:'Courier New',monospace;font-size:11px;color:#22c55e;height:160px;overflow:hidden;line-height:2" id="awl-log"></div>
-        <div style="background:var(--fp-track);border-radius:99px;height:6px;margin-top:20px;overflow:hidden">
-          <div id="awl-bar" style="height:100%;background:linear-gradient(90deg,#8b5cf6,#06b6d4,#22c55e);border-radius:99px;width:0%;transition:width .6s ease"></div>
-        </div>
-        <div id="awl-pct" style="font-size:11px;color:#475569;margin-top:8px">0%</div>
-         <button id="awl-retry" onclick="window.awlGo(3)" style="display:none;margin-top:16px;padding:10px 18px;border-radius:9px;background:var(--fp-track);border:1px solid rgba(255,255,255,0.1);color:#e2e8f0;font-size:12px;cursor:pointer">Réessayer</button>
-      </div>
-    </div>
-
-    <!-- STEP 5 : Résultats -->
-    <div id="fp-awl-s5" style="display:none">
-      <div style="background:rgba(34,197,94,0.06);border:1px solid rgba(34,197,94,0.25);border-radius:20px;padding:20px;margin-bottom:14px;display:flex;align-items:center;gap:14px">
-        <span style="font-size:36px">✅</span>
-        <div>
-          <div style="font-size:18px;font-weight:800;color:#22c55e">Plan IA généré et missions enregistrées</div>
-          <div id="awl-res-sub" style="font-size:12px;color:#64748b;margin-top:2px">Votre Growth OS IA est prêt</div>
-        </div>
-      </div>
-      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:14px" id="awl-kpi-grid"></div>
-      <div style="background:var(--fp-inner-card);border:1px solid rgba(255,255,255,0.08);border-radius:16px;padding:20px;margin-bottom:14px">
-        <div style="font-size:13px;font-weight:700;color:#fff;margin-bottom:14px">🗺️ Roadmap IA — Top 5 priorités</div>
-        <div id="awl-roadmap" style="display:flex;flex-direction:column;gap:7px"></div>
-      </div>
-      <div style="background:rgba(139,92,246,0.07);border:1px solid rgba(139,92,246,0.22);border-radius:14px;padding:16px;margin-bottom:14px;font-size:12px;color:#c4b5fd;line-height:1.7" id="awl-strat"></div>
-       <div style="background:var(--fp-inner-card);border:1px solid rgba(255,255,255,0.08);border-radius:14px;padding:16px;margin-bottom:16px">
-         <div style="font-size:12px;font-weight:700;color:#fff;margin-bottom:10px">🎯 Missions enregistrées</div>
-         <div id="awl-missions" style="display:grid;gap:7px"></div>
-       </div>
-      <div style="background:var(--fp-inner-card);border:1px solid rgba(255,255,255,0.08);border-radius:14px;padding:16px;margin-bottom:16px">
-          <div style="font-size:12px;font-weight:700;color:#fff;margin-bottom:10px">Workspace readiness checks</div>
-        <div id="awl-alerts" style="display:flex;flex-wrap:wrap;gap:7px"></div>
-      </div>
-      <div style="display:flex;gap:10px">
-        <button onclick="window.closeAIWorkspaceLaunch();window.navigate('missions')" style="flex:1;padding:14px;border-radius:10px;background:linear-gradient(135deg,#8b5cf6,#06b6d4);border:none;color:#fff;font-size:14px;font-weight:700;cursor:pointer">🎯 Voir mes missions →</button>
-        <button onclick="window.closeAIWorkspaceLaunch()" style="padding:14px 20px;border-radius:10px;background:var(--fp-track);border:1px solid rgba(255,255,255,0.1);color:#94a3b8;font-size:13px;cursor:pointer">Fermer</button>
-      </div>
-    </div>
-  </div>
-  <style>
-    @keyframes fp-awl-pulse { 0%,100%{transform:scale(1)} 50%{transform:scale(1.12)} }
-    #fp-awl-overlay input[type=text]:focus,
-    #fp-awl-overlay input[type=url]:focus,
-    #fp-awl-overlay textarea:focus { border-color:#8b5cf6 !important; }
-  </style>`;
-
-  document.body.appendChild(overlay);
-  const lastSessionId = fpTenantRead('fp:ai-workspace-launch:last-session');
-  const loadLastButton = document.getElementById('awl-load-last');
-  if (lastSessionId && loadLastButton) loadLastButton.style.display = 'inline-flex';
-  else if (loadLastButton) {
-    // Rien dans ce navigateur : la derniere strategie est peut-etre en base (autre appareil, cache vide).
-    fpAwlLatestSessionId().then(id => {
-      const btn = document.getElementById('awl-load-last');
-      if (id && btn) { fpTenantWrite('fp:ai-workspace-launch:last-session', id); btn.style.display = 'inline-flex'; }
-    }).catch(() => {});
-  }
-}
-
-/** Identifiant de la derniere session de l'organisation, lu en base ; '' si aucune. */
-async function fpAwlLatestSessionId() {
-  const tok = _fpCurrentSessionToken();
-  const response = await fetch('/api/ai-workspace-launch', _fpSessionFetchOptions({
-    method: 'GET',
-    headers: tok ? { 'Authorization': 'Bearer ' + tok } : {},
-  }));
-  const result = await response.json().catch(() => ({}));
-  if (!response.ok || !result?.ok || !Array.isArray(result.launches)) return '';
-  const latest = result.launches[0];
-  return latest && typeof latest.sessionId === 'string' ? latest.sessionId : '';
-}
-
-function closeAIWorkspaceLaunch() {
-  const el = document.getElementById('fp-awl-overlay');
-  if (el) el.remove();
-}
-
-async function loadAIWorkspaceLast() {
-  let sessionId = fpTenantRead('fp:ai-workspace-launch:last-session');
-  if (!sessionId) { try { sessionId = await fpAwlLatestSessionId(); } catch (_) { sessionId = ''; } }
-  if (!sessionId) return;
-  const button = document.getElementById('awl-load-last');
-  if (button) { button.disabled = true; button.textContent = 'Chargement…'; }
-  try {
-    const tok = _fpCurrentSessionToken();
-    const response = await fetch('/api/ai-workspace-launch/' + encodeURIComponent(sessionId), _fpSessionFetchOptions({
-      method: 'GET',
-      headers: tok ? { 'Authorization': 'Bearer ' + tok } : {},
-    }));
-    const result = await response.json().catch(() => ({}));
-    if (!response.ok || !result?.ok || !result.session) {
-      throw new Error(result?.error || 'La dernière configuration n’est plus disponible.');
-    }
-    const session = result.session;
-    _awlResults({
-      sessionId,
-      businessName: session.business_name || '',
-      niche: session.niche || '',
-      location: session.location || '',
-      strategy: session.generated_strategy || '',
-      roadmap: Array.isArray(session.generated_roadmap) ? session.generated_roadmap : [],
-      missions: Array.isArray(result.missions) ? result.missions : [],
-      missionsGenerated: result.missions?.length || 0,
-      missionsVerified: result.missions?.length || 0,
-      dashboardsCreated: Number(session.dashboards_created ?? 0),
-      alertsConfigured: Number(session.alerts_configured ?? 0),
-      reportsScheduled: Number(result.reportsScheduled ?? 0),
-      configuredModules: Array.isArray(result.configuredModules) ? result.configuredModules : [],
-      readinessChecks: Array.isArray(result.readinessChecks) ? result.readinessChecks : [],
-    });
-  } catch (error) {
-    if (typeof showToast === 'function') showToast(error?.message || 'Impossible de charger cette configuration.', 'error');
-    if (button) { button.disabled = false; button.textContent = 'Réessayer'; }
-  }
-}
-
-function awlGo(step) {
-  if (step === 4) {
-    if (!document.querySelector('#fp-awl-s3 input[data-awl-module]:checked')) {
-      if (typeof showToast === 'function') showToast('Select at least one module to configure.', 'error');
-      else window.alert('Select at least one module to configure.');
-      return;
-    }
-    const url = document.getElementById('awl-url')?.value?.trim() || '';
-    const businessName = document.getElementById('awl-biz')?.value?.trim() || '';
-    let parsedUrl;
-    try { parsedUrl = new URL(url); } catch (_) {}
-    if (!parsedUrl || !['http:', 'https:'].includes(parsedUrl.protocol)) {
-      if (typeof showToast === 'function') showToast('error', fpT('Saisissez une URL de site valide en http ou https.'));
-      else window.alert(fpT('Saisissez une URL de site valide en http ou https.'));
-      return;
-    }
-    if (!businessName) {
-      if (typeof showToast === 'function') showToast('error', fpT('Saisissez le nom de votre entreprise.'));
-      else window.alert(fpT('Saisissez le nom de votre entreprise.'));
-      return;
-    }
-  }
-  for (let i = 1; i <= 5; i++) {
-    const s = document.getElementById('fp-awl-s' + i);
-    if (s) s.style.display = (i === step) ? 'block' : 'none';
-  }
-  const prog = document.getElementById('fp-awl-prog');
-  const pcts = { 1: 20, 2: 45, 3: 65, 4: 85, 5: 100 };
-  if (prog) prog.style.width = (pcts[step] || 20) + '%';
-  if (step === 4) _awlAnimate();
-}
-
-let _awlInFlight = false;
-async function _awlAnimate() {
-  if (_awlInFlight) return;
-  _awlInFlight = true;
-  const logEl  = document.getElementById('awl-log');
-  const barEl  = document.getElementById('awl-bar');
-  const msgEl  = document.getElementById('awl-load-msg');
-  const pctEl  = document.getElementById('awl-pct');
-  const retryEl = document.getElementById('awl-retry');
-  const url    = document.getElementById('awl-url')?.value?.trim() || '';
-  const name   = document.getElementById('awl-biz')?.value?.trim() || '';
-  const niche  = document.getElementById('awl-niche')?.value || 'Agence digitale';
-  const loc    = document.getElementById('awl-loc')?.value  || 'France';
-  const checked = selector => Array.from(document.querySelectorAll(selector) || []).map(input => input.value).filter(Boolean);
-  const payload = {
-    siteUrl: url,
-    businessName: name,
-    niche,
-    location: loc,
-    goals: checked('#fp-awl-s2 input[type=checkbox]:checked').slice(0, 8),
-    competitors: (document.getElementById('awl-comp')?.value || '').split(',').map(value => value.trim()).filter(Boolean).slice(0, 10),
-    stack: checked('#fp-awl-s3 input[data-awl-stack]:checked').slice(0, 10),
-    priorities: checked('#fp-awl-s3 input[data-awl-priority]:checked').slice(0, 8),
-    modules: checked('#fp-awl-s3 input[data-awl-module]:checked'),
-    alertThreshold: Number(document.getElementById('awl-alert-threshold')?.value || 50),
-    scheduleWeeklyReport: !!document.getElementById('awl-weekly-report')?.checked,
-    reportTimezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
-  };
-  const tok = _fpCurrentSessionToken();
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 90000);
-  if (retryEl) retryEl.style.display = 'none';
-  if (logEl) logEl.textContent = 'Envoi du profil à FlowPoint AI…';
-  if (msgEl) msgEl.textContent = 'Génération de votre stratégie personnalisée…';
-  let pct = 8;
-  if (barEl) barEl.style.width = pct + '%';
-  if (pctEl) pctEl.textContent = pct + '%';
-  const iv = setInterval(() => {
-    pct = Math.min(85, pct + 4);
-    if (barEl) barEl.style.width = pct + '%';
-    if (pctEl) pctEl.textContent = pct + '%';
-  }, 700);
-  try {
-    const response = await fetch('/api/ai-workspace-launch', _fpSessionFetchOptions({
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...(tok ? { 'Authorization': 'Bearer ' + tok } : {}) },
-      body: JSON.stringify(payload),
-      signal: controller.signal,
-    }));
-    const result = await response.json().catch(() => ({}));
-    if (!response.ok || !result?.ok) {
-      throw new Error(result?.error || `La génération a échoué (HTTP ${response.status}).`);
-    }
-    if (!Array.isArray(result.roadmap) || !Array.isArray(result.missions) || !result.strategy) {
-      throw new Error('La réponse ne contient pas de stratégie persistée complète.');
-    }
-    fpTenantWrite('fp:ai-workspace-launch:last-session', result.sessionId);
-    if (result.dashboard && Array.isArray(STATE.customDashboards)) {
-      STATE.customDashboards = [result.dashboard, ...STATE.customDashboards.filter(d => d.id !== result.dashboard.id)];
-    }
-    if (result.alertRule && Array.isArray(STATE.alertRules)) {
-      STATE.alertRules = [result.alertRule, ...STATE.alertRules.filter(rule => rule.id !== result.alertRule.id)];
-    }
-    clearInterval(iv);
-    if (barEl) barEl.style.width = '100%';
-    if (pctEl) pctEl.textContent = '100%';
-    if (logEl) logEl.textContent = `Génération terminée · ${result.roadmapSteps} étapes et ${result.missionsVerified} missions enregistrées.`;
-    _awlResults({ ...result, businessName: name, niche, location: loc });
-    if (result.reportScheduleError && typeof showToast === 'function') showToast(result.reportScheduleError, 'error');
-  } catch (error) {
-    clearInterval(iv);
-    const message = error?.name === 'AbortError'
-      ? 'La génération a dépassé le délai autorisé. Réessayez.'
-      : (error?.message || 'La génération a échoué. Réessayez.');
-    if (msgEl) msgEl.textContent = message;
-    if (logEl) logEl.textContent = 'Aucun résultat confirmé. Aucune donnée de démonstration n’a été affichée.';
-    if (barEl) barEl.style.width = '0%';
-    if (pctEl) pctEl.textContent = '—';
-    if (retryEl) retryEl.style.display = 'inline-block';
-  } finally {
-    clearTimeout(timeout);
-    _awlInFlight = false;
-  }
-}
-
-function _awlResults(result) {
-  awlGo(5);
-  const name = result.businessName || '';
-  const niche = result.niche || '';
-  const loc = result.location || '';
-  const sub = document.getElementById('awl-res-sub');
-  if (sub) sub.textContent = `${name} · ${niche} · ${loc} · session ${result.sessionId}`;
-
-  const kpis = [
-    { icon:'🗺️', label:'Étapes de roadmap enregistrées', val:String(result.roadmapSteps ?? result.roadmap?.length ?? 0), color:'#8b5cf6' },
-    { icon:'🎯', label:'Missions vérifiées en base', val:String(result.missionsVerified ?? 0), color:'#f59e0b' },
-    { icon:'📊', label:'Dashboards créés', val:String(result.dashboardsCreated ?? 0), color:'#06b6d4' },
-    { icon:'🔔', label:'Alertes configurées', val:String(result.alertsConfigured ?? 0), color:'#ef4444' },
-    { icon:'📈', label:'Rapports planifiés', val:String(result.reportsScheduled ?? 0), color:'#22c55e' },
-  ];
-  const kpiGrid = document.getElementById('awl-kpi-grid');
-  if (kpiGrid) kpiGrid.innerHTML = kpis.map(k=>`
-    <div style="background:var(--fp-inner-card);border:1px solid ${k.color}22;border-radius:12px;padding:14px;display:flex;align-items:center;gap:9px">
-      <span style="font-size:22px">${k.icon}</span>
-      <div><div style="font-size:9px;color:#64748b;font-weight:600">${k.label}</div><div style="font-size:16px;font-weight:800;color:${k.color}">${k.val}</div></div>
-    </div>`).join('');
-
-  const roadmap = Array.isArray(result.roadmap) ? result.roadmap : [];
-  const rmEl = document.getElementById('awl-roadmap');
-  if (rmEl) rmEl.innerHTML = roadmap.map(r=>`
-    <div style="display:flex;align-items:center;gap:9px;padding:10px 12px;border-radius:9px;background:var(--fp-inner-card);border:1px solid rgba(255,255,255,0.06)">
-      <div style="width:22px;height:22px;border-radius:50%;background:#8b5cf622;border:1px solid #8b5cf644;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:800;color:#a78bfa;flex-shrink:0">${escHtml(r.priority)}</div>
-      <div style="flex:1;min-width:0">
-        <div style="font-size:12px;color:#e2e8f0;font-weight:600">${escHtml(r.label)}</div>
-         <div style="font-size:10px;color:#64748b;margin-top:1px">Measure to track: ${escHtml(r.impact)}</div>
-      </div>
-      <span style="font-size:9px;font-weight:700;padding:3px 8px;border-radius:20px;background:#8b5cf622;color:#a78bfa;flex-shrink:0">${escHtml(r.tag)}</span>
-    </div>`).join('');
-
-  const stratEl = document.getElementById('awl-strat');
-  if (stratEl) stratEl.innerHTML = `<strong style="color:#a78bfa">🤖 Stratégie IA personnalisée pour ${escHtml(name)}</strong><br><br><span style="white-space:pre-wrap">${escHtml(result.strategy)}</span>`;
-
-  const missions = Array.isArray(result.missions) ? result.missions : [];
-  const missionsEl = document.getElementById('awl-missions');
-   if (missionsEl) missionsEl.innerHTML = missions.map(m => `<div style="padding:9px 11px;border-radius:9px;background:var(--fp-inner-card);border:1px solid rgba(255,255,255,0.06);color:#e2e8f0;font-size:11px"><strong>${escHtml(m.priority)}. ${escHtml(m.title)}</strong><span style="display:block;color:#64748b;margin-top:3px">${escHtml(m.category)} · Effort: ${escHtml(m.effort)} · Measure: ${escHtml(m.impact)}</span></div>`).join('');
-  const alertsEl = document.getElementById('awl-alerts');
-  if (alertsEl) {
-    const checks = Array.isArray(result.readinessChecks) ? result.readinessChecks : [];
-    if (checks.length) {
-      alertsEl.innerHTML = checks.map(check => {
-        const status = check.status === 'ready' ? 'Ready' : check.status === 'not_selected' ? 'Not selected' : 'Needs attention';
-        const color = check.status === 'ready' ? '#22c55e' : check.status === 'not_selected' ? '#94a3b8' : '#f59e0b';
-        return `<div role="status" style="flex:1 1 220px;padding:9px 11px;border-radius:9px;background:${color}0d;border:1px solid ${color}33;color:${color};font-size:10px">
-          <strong>${escHtml(status)} · ${escHtml(check.label || '')}</strong>
-          <div style="color:#94a3b8;margin-top:4px">${escHtml(check.detail || '')}</div>
-        </div>`;
-      }).join('');
-    } else {
-      const notConfigured = [
-        (result.dashboardsCreated ?? 0) === 0 ? 'No dashboard created' : `${result.dashboardsCreated} dashboard(s) created`,
-        (result.alertsConfigured ?? 0) === 0 ? 'No alert configured' : `${result.alertsConfigured} alert(s) configured`,
-        (result.reportsScheduled ?? 0) === 0 ? 'No report scheduled' : `${result.reportsScheduled} report(s) scheduled`,
-      ];
-      alertsEl.innerHTML = notConfigured.map(text=>`<span style="font-size:10px;padding:5px 10px;border-radius:20px;background:rgba(148,163,184,0.08);border:1px solid rgba(148,163,184,0.18);color:#94a3b8">${escHtml(text)}</span>`).join('');
-    }
-  }
-}
-
-window.openAIWorkspaceLaunch  = openAIWorkspaceLaunch;
-window.closeAIWorkspaceLaunch = closeAIWorkspaceLaunch;
-window.awlGo                  = awlGo;
-window.loadAIWorkspaceLast    = loadAIWorkspaceLast;
 
 // ══════════════════════════════════════════════════════════════════════
 // GA4 ANALYTICS — SHARED HELPERS
@@ -70080,7 +72361,7 @@ function fpAddonPriceLabel(key) {
   const d = STATE.billingCatalog && STATE.billingCatalog.addonsByKey[key];
   if (!d) return '';
   const v = (Number(d.priceMinor) || 0) / 100;
-  return (v % 1 === 0 ? String(v) : v.toFixed(2).replace('.', ',')) + '\u20ac' + (d.oneTime ? '' : '/mois');
+  return (v % 1 === 0 ? String(v) : v.toFixed(2).replace('.', ',')) + '\u20ac' + (d.oneTime ? '' : fpT('/mois'));
 }
 function fpPlanPriceLabel(id) {
   const p = ((STATE.billingCatalog && STATE.billingCatalog.plans) || []).find(x => x.id === id);
@@ -70540,6 +72821,36 @@ window.fpOpenOrganicCampaignTracker = function () {
 window.fpOpenAgencyPortfolioPriorities = function () {
   window.navigate('agency-portfolio-priorities');
 };
+
+// [lot2:agencyPortfolioPriorities]
+window.fpOpenAgencyPortfolioPriorities = function () {
+  window.navigate('agency-portfolio-priorities');
+};
+
+// [lot2:localLandingOpportunities]
+window.fpOpenLocalLandingOpportunities = function () {
+  window.navigate('local-landing-opportunities');
+};
+
+// [lot2:localPresenceOptimizer]
+window.fpOpenLocalPresenceOptimizer = function () {
+  window.navigate('local-presence-optimizer');
+};
+
+// [lot2:gbpPerformanceLeads]
+window.fpOpenGbpPerformanceLeads = function () {
+  window.navigate('gbp-performance-leads');
+};
+
+// [portage:seoContentDecayRadar]
+window.fpOpenSeoContentDecayRadar = function () {
+  window.navigate('seo-content-decay-radar');
+};
+// [v2:seoDataAddons]
+window.fpOpenKeywordDomination = function () { window.navigate('keyword-domination'); };
+window.fpOpenAdvancedSeoLab = function () { window.navigate('advanced-seo-lab'); };
+window.fpOpenBacklinkIntelligence = function () { window.navigate('backlink-intelligence'); };
+window.fpOpenMarketIntelligence = function () { window.navigate('market-intelligence'); };
 window.navigateSub = navigateSub;
 window.apiAction   = apiAction;
 
@@ -74377,62 +76688,44 @@ window.FP_BETTERSTACK_API = {
   },
 };
 
-// Global Monitoring panel state lives outside the DOM: render() rebuilds the monitors
-// page on every background refresh, and a result held only in the DOM node was reset
-// to the idle text (even while a request was in flight).
-function fpGlobalMonitoringState() {
-  const orgId = STATE.me?.orgId || null;
-  let st = window._fpGlobalMonitoringState;
-  if (!st || st.orgId !== orgId) st = window._fpGlobalMonitoringState = { orgId, status: 'idle', summary: null };
-  return st;
-}
-
-function fpGlobalMonitoringResultHtml() {
-  const st = fpGlobalMonitoringState();
-  if (st.status === 'loading') return escHtml(fpT('Chargement…'));
-  if (st.status === 'error') return escHtml(fpT('Impossible de charger les régions. Vérifiez Better Stack et l’accès à l’add-on.'));
-  if (st.status === 'empty') return escHtml(fpT('Aucune région de contrôle configurée dans Better Stack.'));
-  if (st.status === 'ready' && st.summary) {
-    const summary = st.summary;
-    const rows = summary.regions.map(region => {
-      const health = region.health || {};
-      const alerts = (health.down || 0) + (health.degraded || 0);
-      const statusText = alerts > 0 ? fpT('{count} monitor(s) en alerte', {count:alerts}) : (health.unknown || 0) > 0 ? fpT('{count} statuts inconnus', {count:health.unknown}) : fpT('Aucun monitor en alerte');
-      return '<p>' + escHtml(region.region + ': ' + fpT('{count} monitor(s)', {count:region.monitorCount}) + ' — ' + statusText + ' — ' + region.monitors.map(m => m.monitorName + ' (' + m.status + ')').join(', ')) + '</p>';
-    }).join('');
-    return '<p>' + escHtml(fpT('{regions} régions · {monitors} monitors', {regions:summary.configuredRegionCount, monitors:summary.configuredMonitorCount})) + '</p>'
-      + rows + '<small>' + escHtml(summary.note || '') + '</small>';
-  }
-  return escHtml(fpT('Chargez les régions configurées pour ce workspace.'));
-}
-
 function renderGlobalMonitoringPanel() {
   if (!STATE.me?.addons?.globalMonitoring) return '';
+  if (!window._fpGlobalAutoAt || Date.now() - window._fpGlobalAutoAt > 30000) {
+    window._fpGlobalAutoAt = Date.now();
+    setTimeout(() => { try { window.FP_V1_ADDON_PANELS.loadGlobal(); } catch (_e) { /* panneau absent */ } }, 60);
+  }
   return `<section class="fp-card" style="margin-top:18px">
-    <div class="fp-card-header"><div><h2>Global Monitoring</h2><p class="fp-text-muted">${fpT('Régions de contrôle configurées dans Better Stack')}</p></div>
+    <div class="fp-card-header"><div><div class="fp-card-title" style="margin-bottom:2px">🌍 Global Monitoring</div><p class="fp-text-muted" style="font-size:12px;margin:0">${fpT('Régions de contrôle configurées dans Better Stack')}</p></div>
       <button class="fp-btn fp-btn-ghost fp-btn-sm" onclick="window.FP_V1_ADDON_PANELS.loadGlobal()">${fpT('Actualiser')}</button>
     </div>
-    <div id="fp-global-monitoring-result" class="fp-text-muted">${fpGlobalMonitoringResultHtml()}</div>
+    <div id="fp-global-monitoring-result" class="fp-text-muted" style="font-size:13px;margin-top:10px">${fpT('Chargement…')}</div>
   </section>`;
 }
 
 function renderAgencyPacksPanel() {
   if (!STATE.me?.addons?.agencyPacks) return '';
   const panelState = window._fpAgencyPacksState || {};
+  // Chargement automatique à l'ouverture : un seul essai ; en cas d'échec, le bouton reste disponible.
+  if (window._fpAgencyPacksState && !panelState.loaded && !panelState.loading && !panelState.error && !panelState.autoTried) {
+    panelState.autoTried = true;
+    setTimeout(() => { try { window.FP_V1_ADDON_PANELS.loadAgencyPacks(); } catch (_e) { /* panneau absent */ } }, 60);
+  }
   const audits = Array.isArray(panelState.audits) ? panelState.audits : [];
+  // Un pack ne repose que sur des mesures : les audits en cours ou en échec ne sont pas proposés.
+  const completedAudits = audits.filter(audit => audit && audit.status === 'completed');
   const packs = Array.isArray(panelState.packs) ? panelState.packs : [];
   const selectedAuditId = String(panelState.selectedAuditId || '');
   const selectedAuditIds = Array.isArray(panelState.selectedAuditIds) ? panelState.selectedAuditIds : [];
   const controls = panelState.loaded ? `
     <div style="display:flex;gap:8px;align-items:center;margin-bottom:12px;flex-wrap:wrap">
-      <input type="text" maxlength="160" aria-label="${fpT('Nom du client')}"
+      <input class="fp-input" style="min-width:220px" type="text" maxlength="160" aria-label="${fpT('Nom du client')}"
         placeholder="${fpT('Nom du client pour le pack complet')}"
         value="${escHtml(panelState.clientName || '')}"
         oninput="window.FP_V1_ADDON_PANELS.updateAgencyPackDraft('clientName',this.value)">
-      <select required aria-label="${fpT('Audit à inclure dans les rapports')}"
+      <select class="fp-select" required aria-label="${fpT('Audit à inclure dans les rapports')}"
         onchange="window.FP_V1_ADDON_PANELS.updateAgencyPackDraft('selectedAuditId',this.value)">
         <option value="" disabled ${selectedAuditId ? '' : 'selected'}>${fpT('Sélectionnez un audit')}</option>
-        ${audits.map(audit => {
+        ${completedAudits.map(audit => {
           const id = String(audit.id || '');
           const measuredScore = audit.score === null || audit.score === undefined || audit.score === ''
             ? fpT('score indisponible')
@@ -74444,19 +76737,19 @@ function renderAgencyPacksPanel() {
       </select>
       <button type="button" class="fp-btn fp-btn-primary fp-btn-sm"
         onclick="window.FP_V1_ADDON_PANELS.createAgencyPack()"
-        ${!audits.length || panelState.submitting ? 'disabled' : ''}>${fpT('Créer le pack complet (3 rapports)')}</button>
+        ${!completedAudits.length || panelState.submitting ? 'disabled' : ''}>${fpT('Créer le pack complet (3 rapports)')}</button>
     </div>
-    ${!audits.length ? `<p class="fp-text-muted">${fpT('Lancez d’abord un audit pour générer les rapports.')}</p>` : ''}
+    ${!completedAudits.length ? `<p class="fp-text-muted">${fpT('Lancez d’abord un audit pour générer les rapports.')}</p>` : ''}
     ${packs.map((pack, index) => `
       <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--fp-border)">
         <span>${escHtml(`${pack.name || ''} — ${pack.description || ''}`)}</span>
         <button type="button" class="fp-btn fp-btn-primary fp-btn-sm"
           data-fp-agency-pack-index="${index}"
           onclick="window.FP_V1_ADDON_PANELS.createAgencySinglePack(this.dataset.fpAgencyPackIndex)"
-          ${!audits.length || panelState.submitting ? 'disabled' : ''}>${fpT('Créer le rapport')}</button>
+          ${!completedAudits.length || panelState.submitting ? 'disabled' : ''}>${fpT('Créer le rapport')}</button>
       </div>`).join('')}
     <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--fp-border)">
-      <h3>${fpT('Rapport multi-sites')}</h3>
+      <div class="fp-card-title" style="margin-bottom:4px">${fpT('Rapport multi-sites')}</div>
       <p class="fp-text-muted">${fpT('Sélectionnez les audits terminés à inclure; seules ces mesures seront consolidées.')}</p>
       <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px">
         ${audits.filter(audit => audit.status === 'completed').map(audit => `
@@ -74467,18 +76760,18 @@ function renderAgencyPacksPanel() {
       <button type="button" class="fp-btn fp-btn-primary fp-btn-sm" onclick="window.FP_V1_ADDON_PANELS.consolidateAgencySites()"
         ${selectedAuditIds.length < 2 || panelState.submitting ? 'disabled' : ''}>${fpT('Consolider les sites et créer un portail')}</button>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
-        <input type="email" maxlength="254" aria-label="${fpT('Email client')}" placeholder="${fpT('Email client')}"
+        <input class="fp-input" type="email" maxlength="254" aria-label="${fpT('Email client')}" placeholder="${fpT('Email client')}"
           value="${escHtml(panelState.recipientEmail || '')}" oninput="window.FP_V1_ADDON_PANELS.updateAgencyPackDraft('recipientEmail',this.value)">
-        <input type="text" maxlength="100" aria-label="${fpT('Expression cron')}" placeholder="0 9 * * 1"
+        <input class="fp-input" type="text" maxlength="100" aria-label="${fpT('Expression cron')}" placeholder="0 9 * * 1"
           value="${escHtml(panelState.cron || '0 9 * * 1')}" oninput="window.FP_V1_ADDON_PANELS.updateAgencyPackDraft('cron',this.value)">
-        <input type="text" maxlength="80" aria-label="${fpT('Fuseau horaire')}" placeholder="Europe/Paris"
+        <input class="fp-input" type="text" maxlength="80" aria-label="${fpT('Fuseau horaire')}" placeholder="Europe/Paris"
           value="${escHtml(panelState.timezone || 'Europe/Paris')}" oninput="window.FP_V1_ADDON_PANELS.updateAgencyPackDraft('timezone',this.value)">
         <button type="button" class="fp-btn fp-btn-ghost fp-btn-sm" onclick="window.FP_V1_ADDON_PANELS.createAgencySchedule()"
           ${selectedAuditIds.length < 2 || panelState.submitting || !panelState.schedulerEnabled ? 'disabled' : ''}>${fpT('Planifier la génération et l’envoi')}</button>
       </div>
       ${panelState.schedulerEnabled ? '' : `<p class="fp-text-muted">${fpT('La livraison planifiée est désactivée par la configuration du serveur.')}</p>`}
       ${(panelState.portals || []).map(portal => `<div style="display:flex;gap:10px;align-items:center;margin-top:8px">
-        <span>${escHtml(portal.client_name)} · ${escHtml(portal.expires_at)}</span>
+        <span>${escHtml(portal.client_name)} · ${escHtml(portal.expires_at ? fpT('expire le {date}', { date: new Date(portal.expires_at).toLocaleDateString(getLocale()) }) : '')}</span>
         ${portal.revoked_at ? `<span>${fpT('Révoqué')}</span>` : `<button class="fp-btn fp-btn-ghost fp-btn-sm" onclick="window.FP_V1_ADDON_PANELS.revokeAgencyPortal('${escHtml(portal.id)}')">${fpT('Révoquer le portail')}</button>`}
       </div>`).join('')}
       ${(panelState.schedules || []).map(schedule => `<div style="display:flex;gap:10px;align-items:center;margin-top:8px">
@@ -74488,7 +76781,7 @@ function renderAgencyPacksPanel() {
     </div>
   ` : `<div class="fp-text-muted">${escHtml(panelState.error || (panelState.loading ? fpT('Chargement…') : fpT('Aucun pack chargé.')))}</div>`;
   return `<section class="fp-card" style="margin-top:18px">
-    <div class="fp-card-header"><div><h2>${fpT('Packs de rapports d’agence')}</h2><p class="fp-text-muted">${fpT('Modèles réutilisables pour les rapports clients')}</p></div>
+    <div class="fp-card-header"><div><div class="fp-card-title" style="margin-bottom:2px">📦 ${fpT('Packs de rapports d’agence')}</div><p class="fp-text-muted" style="font-size:12px;margin:0">${fpT('Modèles réutilisables pour les rapports clients')}</p></div>
       <button class="fp-btn fp-btn-ghost fp-btn-sm" onclick="window.FP_V1_ADDON_PANELS.loadAgencyPacks()"
         ${panelState.loading ? 'disabled' : ''}>${panelState.loaded ? fpT('Actualiser les packs') : fpT('Charger les packs')}</button>
     </div>
@@ -74558,7 +76851,9 @@ window.FP_V1_ADDON_PANELS = {
       }
       const report = await window.FP_BETTERSTACK_API.getMonitorSLA(select.value, from, to);
       const metrics = report?.data?.attributes;
-      const availability = Number(metrics?.availability);
+      // Number(null) et Number('') valent 0 : une disponibilité ABSENTE ne doit jamais s'afficher « 0 % ».
+      const rawAvailability = metrics ? metrics.availability : undefined;
+      const availability = (rawAvailability === null || rawAvailability === undefined || rawAvailability === '') ? NaN : Number(rawAvailability);
       if (!metrics || !Number.isFinite(availability) || availability < 0 || availability > 100) {
         throw new Error(fpT('Better Stack n’a pas renvoyé de mesures SLA exploitables pour cette période.'));
       }
@@ -74598,7 +76893,20 @@ window.FP_V1_ADDON_PANELS = {
       status.textContent = fpT('Mesures Better Stack du {from} au {to}.', {from, to});
     } catch (err) {
       status.textContent = err?.message || fpT('Impossible de charger le rapport SLA Better Stack.');
+      // Erreur HTTP : message localisé et distinct (add-on, rôle, non configuré, indisponible).
+      if (err?.status) status.textContent = window.FP_V1_ADDON_PANELS.monitoringErrorText(err, status.textContent);
     }
+  },
+  /** Message distinct : add-on requis / rôle / introuvable / non configuré / indisponible. */
+  monitoringErrorText(err, fallback) {
+    const status = Number(err?.status);
+    const message = String(err?.message || '');
+    if (err?.code === 'ADDON_REQUIRED' || status === 402) return fpT('Cette fonction nécessite l’add-on actif sur votre organisation.');
+    if (status === 403) return fpT('Votre rôle ne permet pas d’accéder à cette fonction.');
+    if (status === 404) return fpT('Monitor introuvable pour cette organisation.');
+    if (status === 503 && /not configured/i.test(message)) return fpT('Better Stack n’est pas configuré pour ce serveur.');
+    if (status === 502 || status === 503 || status === 504) return fpT('Le service de monitoring est momentanément indisponible. Réessayez dans quelques instants.');
+    return fallback;
   },
   renderSlaCompliance(container, compliance, monitorId, from, to) {
     const box = document.createElement('div');
@@ -74675,30 +76983,33 @@ window.FP_V1_ADDON_PANELS = {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   },
   async loadGlobal() {
-    const state = fpGlobalMonitoringState();
-    // The panel node is looked up at every paint: a re-render during the request
-    // replaces it, and the outcome must land in the live node, not a detached one.
-    const paint = () => {
-      const target = document.getElementById('fp-global-monitoring-result');
-      if (target) target.innerHTML = fpGlobalMonitoringResultHtml();
-    };
-    if (!document.getElementById('fp-global-monitoring-result')) return;
-    state.status = 'loading';
-    paint();
+    const target = document.getElementById('fp-global-monitoring-result');
+    if (!target) return;
+    target.textContent = fpT('Chargement…');
     try {
       const summary = await window.FP_BETTERSTACK_API.loadGlobalOverview();
+      target.replaceChildren();
       if (!summary?.regions?.length) {
-        state.status = 'empty';
-        state.summary = null;
-      } else {
-        state.status = 'ready';
-        state.summary = summary;
+        target.textContent = fpT('Aucune région de contrôle configurée dans Better Stack.');
+        return;
       }
-    } catch {
-      state.status = 'error';
-      state.summary = null;
+      const heading = document.createElement('p');
+      heading.textContent = fpT('{regions} régions · {monitors} monitors', {regions:summary.configuredRegionCount, monitors:summary.configuredMonitorCount});
+      target.appendChild(heading);
+      for (const region of summary.regions) {
+        const row = document.createElement('p');
+        const health = region.health || {};
+        const alerts = (health.down || 0) + (health.degraded || 0);
+        const statusText = alerts > 0 ? fpT('{count} monitor(s) en alerte', {count:alerts}) : (health.unknown || 0) > 0 ? fpT('{count} statuts inconnus', {count:health.unknown}) : fpT('Aucun monitor en alerte');
+        row.textContent = region.region + ': ' + fpT('{count} monitor(s)', {count:region.monitorCount}) + ' — ' + statusText + ' — ' + region.monitors.map(m => m.monitorName + ' (' + m.status + ')').join(', ');
+        target.appendChild(row);
+      }
+      const note = document.createElement('small');
+      note.textContent = summary.note || '';
+      target.appendChild(note);
+    } catch (err) {
+      target.textContent = window.FP_V1_ADDON_PANELS.monitoringErrorText(err, fpT('Impossible de charger les régions. Vérifiez Better Stack et l’accès à l’add-on.'));
     }
-    paint();
   },
   async loadAgencyPacks() {
     const panelState = window._fpAgencyPacksState;
@@ -74717,12 +77028,15 @@ window.FP_V1_ADDON_PANELS = {
       panelState.portals = Array.isArray(portalResult) ? portalResult : [];
       panelState.schedules = Array.isArray(scheduleResult?.schedules) ? scheduleResult.schedules : [];
       panelState.schedulerEnabled = scheduleResult?.schedulerEnabled === true;
-      if (!panelState.audits.some(audit => String(audit.id || '') === panelState.selectedAuditId)) {
-        panelState.selectedAuditId = String(panelState.audits[0]?.id || '');
+      const _completedAudits = panelState.audits.filter(audit => audit && audit.status === 'completed');
+      if (!_completedAudits.some(audit => String(audit.id || '') === panelState.selectedAuditId)) {
+        panelState.selectedAuditId = String(_completedAudits[0]?.id || '');
       }
       panelState.loaded = true;
-    } catch {
-      panelState.error = fpT('Impossible de charger les packs. Vérifiez l’accès à l’add-on.');
+    } catch (err) {
+      panelState.error = err?.status
+        ? window.FP_V1_ADDON_PANELS.monitoringErrorText(err, fpT('Impossible de charger les packs. Vérifiez l’accès à l’add-on.'))
+        : fpT('Impossible de charger les packs. Vérifiez l’accès à l’add-on.');
       if (!panelState.loaded) panelState.loaded = false;
     } finally {
       panelState.loading = false;
@@ -74805,7 +77119,7 @@ window.FP_V1_ADDON_PANELS = {
     const clientName = String(panelState.clientName || '').trim();
     const auditId = String(panelState.selectedAuditId || '');
     if (clientName.length < 2) { showToast('error', fpT('Saisissez le nom du client')); return; }
-    if (!auditId || !panelState.audits.some(audit => String(audit.id || '') === auditId)) {
+    if (!auditId || !panelState.audits.some(audit => audit && audit.status === 'completed' && String(audit.id || '') === auditId)) {
       showToast('error', fpT('Sélectionnez un audit'));
       return;
     }
@@ -74826,8 +77140,12 @@ window.FP_V1_ADDON_PANELS = {
       const visibleIds = new Set((window._fpReportsState?.reports || []).map(report => String(report.id)));
       if (createdIds.some(id => !visibleIds.has(id))) throw new Error('Les rapports créés ne sont pas visibles après rechargement');
       showToast('success', fpT('Pack créé : 3 rapports vérifiés pour {client}', { client: escHtml(clientName) }));
-    } catch {
-      showToast('error', fpT('Le pack complet n’a pas pu être créé'));
+    } catch (error) {
+      showToast('error', error?.status === 402
+        ? fpT('Le quota de rapports est atteint : le pack complet nécessite trois rapports disponibles.')
+        : error?.status === 422
+          ? fpT('L’audit sélectionné doit être terminé.')
+          : fpT('Le pack complet n’a pas pu être créé'));
     } finally {
       panelState.submitting = false;
       render();
@@ -74857,6 +77175,7 @@ window.FP_V1_ADDON_PANELS = {
     }
   },
 };
+
 
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -74920,12 +77239,13 @@ window.FP_KEYWORDS_API = {
 
 window.FP_BEHAVIORAL_API = {
   async load(siteUrl, periodDays = 30) {
-    siteUrl = siteUrl || window.STATE?.siteUrl || '';
+    siteUrl = siteUrl || fpActiveSiteUrl() || window.STATE?.siteUrl || '';
+    if (!fpAddonEntitled('behavioralAI')) return;
     if (window.STATE) {
       window.STATE.behavioral = {
         ...window.STATE.behavioral,
         loading: Boolean(siteUrl),
-        error: siteUrl ? null : fpT('Sélectionnez un site enregistré pour isoler les données Behavioral AI.'),
+        error: null,
       };
     }
     if (!siteUrl) return;
@@ -74997,7 +77317,7 @@ window.FP_BEHAVIORAL_API = {
   async setPeriod(periodDays) {
     const days = Number(periodDays);
     if (![7, 30, 90].includes(days)) return;
-    const pending = this.load(window.STATE?.siteUrl || '', days);
+    const pending = this.load(fpActiveSiteUrl() || window.STATE?.siteUrl || '', days);
     render();
     await pending;
     render();
@@ -75017,7 +77337,7 @@ window.FP_BEHAVIORAL_API = {
       const page = separator < 0 ? '' : token.slice(separator + 1).trim();
       return { eventType, label: page ? `${eventType} · ${page}` : eventType, ...(page ? { page } : {}) };
     });
-    const siteUrl = window.STATE?.siteUrl || '';
+    const siteUrl = fpActiveSiteUrl() || window.STATE?.siteUrl || '';
     if (!siteUrl) {
       showToast('error', fpT('Sélectionnez un site avant d’analyser un funnel.'));
       return false;
@@ -75087,6 +77407,8 @@ window.FP_BEHAVIORAL_API = {
 
 window.FP_CRO_API = {
   async load(siteUrl) {
+    siteUrl = siteUrl || fpActiveSiteUrl();
+    if (!fpAddonEntitled('aiCro')) return;
     try {
       const url = siteUrl ? `/api/cro?siteUrl=${encodeURIComponent(siteUrl)}` : '/api/cro';
       const data = await apiFetch(url);
@@ -75106,7 +77428,7 @@ window.FP_CRO_API = {
       if (typeof STATE !== 'undefined') STATE.cro = window.FP_DATA.cro;
     } catch(e) {
       window.FP_DATA = window.FP_DATA || {};
-      window.FP_DATA.cro = { ...(window.FP_DATA.cro || {}), error: e?.message || fpT('Données CRO indisponibles') };
+      window.FP_DATA.cro = { ...(window.FP_DATA.cro || {}), error: fpT('Données CRO indisponibles') };
       console.warn('[FP_CRO_API] load error:', e);
     }
   },
@@ -75221,6 +77543,8 @@ document.addEventListener('click', event => {
 
 window.FP_REVENUE_LEAK_API = {
   async load(siteUrl) {
+    siteUrl = siteUrl || fpActiveSiteUrl();
+    if (!fpAddonEntitled('revenueLeak')) return;
     try {
       const url = siteUrl ? `/api/revenue-leak?siteUrl=${encodeURIComponent(siteUrl)}` : '/api/revenue-leak';
       const data = await apiFetch(url);
@@ -75299,6 +77623,7 @@ window.FP_REVENUE_LEAK_API = {
 
 window.FP_FORECAST_API = {
   async load(siteUrl) {
+    if (!fpAddonEntitled('aiForecasting')) return;
     try {
       const url = siteUrl ? `/api/forecast?siteUrl=${encodeURIComponent(siteUrl)}` : '/api/forecast';
       const data = await apiFetch(url).catch(() => null);
@@ -75309,7 +77634,8 @@ window.FP_FORECAST_API = {
   },
 
   async generate(siteUrl) {
-    if (!siteUrl) { showToast('error', fpT('siteUrl requis')); return; }
+    siteUrl = siteUrl || fpGscActiveSite();
+    if (!siteUrl) { showToast('error', fpT('Connectez Google Search Console et choisissez un site actif pour générer une prévision.')); return; }
     showToast('info', fpT('Génération des prévisions IA en cours…'));
     try {
       const r = await apiFetch('/api/forecast/generate', { method: 'POST', body: JSON.stringify({ siteUrl }) });
@@ -75749,10 +78075,16 @@ window.fpTrackUsage = async function(kind) {
       if (has) render();
     };
 
-    window.FP_BEHAVIORAL_API.load().then(_reloadIfData('behavioral')).catch(() => {});
-    window.FP_CRO_API.load().then(_reloadIfData('cro')).catch(() => {});
-    window.FP_REVENUE_LEAK_API.load().then(_reloadIfData('revenueLeak')).catch(() => {});
-    window.FP_FORECAST_API.load().then(_reloadIfData('forecast')).catch(() => {});
+    // Les droits (me.addons) ne sont connus qu'apres /api/me : on n'appelle jamais une route d'add-on non possede.
+    fpWhenMeReady(() => {
+      window.fpLoadBehavioralSites().then(() => Promise.all([
+        window.FP_BEHAVIORAL_API.load().then(_reloadIfData('behavioral')).catch(() => {}),
+        window.FP_CRO_API.load().then(_reloadIfData('cro')).catch(() => {}),
+        window.FP_REVENUE_LEAK_API.load().then(_reloadIfData('revenueLeak')).catch(() => {}),
+      ])).catch(() => {});
+      window.FP_FORECAST_API.load().then(_reloadIfData('forecast')).catch(() => {});
+      window.FP_GBP_POSTS_API.load().then(_reloadIfData('gbpPosts')).catch(() => {});
+    });
     window.FP_AUTOMATION_API.load().then(_reloadIfData('automation')).catch(() => {});
     window.FP_ADDONS_API.load().then(_reloadIfData('addons')).catch(() => {});
     window.FP_INTEGRATIONS_API.load().then(_reloadIfData('integrations')).catch(() => {});
@@ -75788,6 +78120,39 @@ window.fpTrackUsage = async function(kind) {
 })();
 
 
+// ── CRM Hub : messages explicites par code d'erreur (jamais de donnée inventée) ─────────────────────────
+function fpCrmErrorMessage(err) {
+  const code = String((err && err.code) || '');
+  const status = Number(err && err.status) || 0;
+  const byCode = {
+    CRM_REAUTH_REQUIRED: 'Reconnexion requise : l’autorisation du CRM a expiré ou a été révoquée.',
+    CRM_NOT_CONNECTED: 'Ce CRM n’est pas connecté.',
+    CRM_PROVIDER_NOT_CONFIGURED: 'Ce CRM n’est pas configuré sur ce serveur : contactez l’administrateur Flowpoint.',
+    CRM_OAUTH_UNAVAILABLE: 'Ce CRM n’est pas encore disponible.',
+    CRM_SYNC_UNAVAILABLE: 'Ce CRM n’est pas encore disponible.',
+    CRM_TEST_UNAVAILABLE: 'Ce CRM n’est pas encore disponible.',
+    CRM_LIMIT_REACHED: 'Limite du plan atteinte. Passez à un plan supérieur.',
+    CRM_SYNC_IN_PROGRESS: 'Une synchronisation est déjà en cours.',
+    CRM_PROVIDER_UNREACHABLE: 'Le CRM est momentanément indisponible. Réessayez dans un instant.',
+    CRM_SYNC_FAILED: 'La synchronisation a échoué. Réessayez dans un instant.',
+    CRM_RATE_LIMITED: 'Le CRM limite temporairement les requêtes. Réessayez dans un instant.',
+    ADDON_REQUIRED: 'Le module CRM Integrations n’est pas activé pour cette organisation.',
+  };
+  if (byCode[code]) return fpT(byCode[code]);
+  if (status === 402) return fpT(byCode.ADDON_REQUIRED);
+  if (status === 403) return fpT('Vous n’avez pas les droits nécessaires pour cette action.');
+  if (status >= 500 || status === 0) return fpT('Le CRM est momentanément indisponible. Réessayez dans un instant.');
+  return fpT('Une erreur est survenue. Réessayez.');
+}
+
+function fpCrmClassifyLoadError(err) {
+  const status = Number(err && err.status) || 0;
+  const code = String((err && err.code) || '');
+  if (status === 402 || code === 'ADDON_REQUIRED') return 'addon_required';
+  if (status === 403) return 'forbidden';
+  return 'unavailable';
+}
+
 // ═══════════════════════════════════════════════════════════════════════════════
 // FP CRM API
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -75799,20 +78164,35 @@ window.FP_CRM_API = {
         const q = new URLSearchParams(window.location.search);
         if (q.has('crm_connected') || q.has('crm_error')) {
           const ok = q.has('crm_connected');
+          const failure = q.get('crm_error') || '';
           q.delete('crm_connected'); q.delete('crm_error'); q.delete('crm_provider');
           const rest = q.toString();
           window.history.replaceState(null, '', window.location.pathname + (rest ? '?' + rest : '') + window.location.hash);
-          setTimeout(() => { if (typeof showToast === 'function') showToast(ok ? 'success' : 'error', fpT(ok ? 'CRM connecté !' : 'La connexion au CRM a échoué ou a été refusée.')); }, 500);
+          const failureMessages = {
+            consent_denied: 'Autorisation refusée : aucun CRM n’a été connecté.',
+            CRM_LIMIT_REACHED: 'Limite du plan atteinte. Passez à un plan supérieur.',
+            CRM_PROVIDER_NOT_CONFIGURED: 'Ce CRM n’est pas configuré sur ce serveur : contactez l’administrateur Flowpoint.',
+            oauth_failed: 'La connexion au CRM a échoué. Réessayez.',
+          };
+          const text = ok ? fpT('CRM connecté !') : fpT(failureMessages[failure] || 'La connexion au CRM a échoué ou a été refusée.');
+          setTimeout(() => { if (typeof showToast === 'function') showToast(ok ? 'success' : 'error', text); }, 500);
         }
       } catch (_) { /* affichage seulement */ }
-      const [status, logs] = await Promise.allSettled([
-        apiFetch('/api/crm/status').catch(()=>null),
-        apiFetch('/api/crm/logs?limit=20').catch(()=>null),
+      // Chaque lecture garde SON état d'échec : une panne n'est jamais présentée comme « aucun CRM connecté ».
+      const read = async (path) => {
+        try { return { ok: true, data: await apiFetch(path, { force: true }) }; }
+        catch (e) { return { ok: false, error: fpCrmClassifyLoadError(e) }; }
+      };
+      const [status, logs, providers] = await Promise.all([
+        read('/api/crm/status'), read('/api/crm/logs?limit=20'), read('/api/crm/providers'),
       ]);
       window.FP_DATA = window.FP_DATA || {};
       window.FP_DATA.crm = {
-        status: status.status==='fulfilled' ? status.value : {},
-        logs:   logs.status==='fulfilled' ? (logs.value?.logs||[]) : [],
+        status: status.ok ? status.data : null,
+        statusError: status.ok ? null : status.error,
+        logs: logs.ok ? (logs.data?.logs || []) : [],
+        logsError: logs.ok ? null : logs.error,
+        providers: providers.ok && Array.isArray(providers.data?.providers) ? providers.data.providers : null,
         loadedAt: Date.now(),
       };
     } catch(e) { console.warn('[FP_CRM_API]', e); }
@@ -75826,6 +78206,75 @@ window.FP_CRM_API = {
   async sync(provider, entityType) {
     return await apiFetch('/api/crm/sync', { method:'POST', body: JSON.stringify({ provider, entityType }) });
   },
+  async test(provider) {
+    return await apiFetch('/api/crm/test', { method:'POST', body: JSON.stringify({ provider }) });
+  },
+};
+
+// Actions de la section CRM Hub. Definies ici (et non dans un <script> du gabarit : un <script>
+// insere via innerHTML ne s'execute jamais, ce qui rendait le bouton « Connecter » sans effet).
+window.FP_CRM_UI = {
+  provider: null,
+  async refresh() {
+    await window.FP_CRM_API.load();
+    render(STATE.currentSection);
+  },
+  openConnect(id, name, icon) {
+    this.provider = id;
+    const title = document.getElementById('fp-crm-modal-title');
+    const modal = document.getElementById('fp-crm-modal');
+    if (title) title.textContent = icon + ' ' + fpT('Connecter {name}', { name });
+    if (modal) modal.style.display = 'flex';
+  },
+  closeConnect() {
+    const modal = document.getElementById('fp-crm-modal');
+    if (modal) modal.style.display = 'none';
+  },
+  async submitConnect() {
+    const provider = this.provider;
+    if (!provider) return;
+    showToast('info', fpT('Redirection vers le CRM…'));
+    try {
+      const r = await window.FP_CRM_API.connect(provider, {});
+      if (r?.ok && typeof r.url === 'string' && /^https:\/\//.test(r.url)) { window.location.assign(r.url); return; }
+      showToast('error', fpT('Connexion impossible pour le moment.'));
+    } catch (e) {
+      showToast('error', fpCrmErrorMessage(e));
+    }
+  },
+  disconnect(id, name) {
+    window.fpDarkConfirm(fpT('Déconnecter {name} ?', { name }), async () => {
+      try {
+        await window.FP_CRM_API.disconnect(id);
+        showToast('success', fpT('CRM déconnecté.'));
+      } catch (e) {
+        showToast('error', fpCrmErrorMessage(e));
+      }
+      await this.refresh();
+    }, fpT('Déconnecter'));
+  },
+  async sync(provider) {
+    showToast('info', fpT('Synchronisation des contacts en cours…'));
+    try {
+      const r = await window.FP_CRM_API.sync(provider, 'contacts');
+      let text = fpT('{created} créés, {updated} mis à jour', { created: r?.created ?? 0, updated: r?.updated ?? 0 });
+      if (r?.failed > 0) text += ' · ' + fpT('{failed} en échec', { failed: r.failed });
+      if (r?.truncated) text += ' · ' + fpT('Limite atteinte : seuls les 2 000 premiers contacts ont été synchronisés.');
+      showToast(r?.truncated || r?.failed > 0 ? 'warning' : 'success', text);
+    } catch (e) {
+      showToast('error', fpCrmErrorMessage(e));
+    }
+    await this.refresh();
+  },
+  async test(provider) {
+    try {
+      await window.FP_CRM_API.test(provider);
+      showToast('success', fpT('Connexion au CRM vérifiée.'));
+    } catch (e) {
+      showToast('error', fpCrmErrorMessage(e));
+    }
+    await this.refresh();
+  },
 };
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -75833,27 +78282,49 @@ window.FP_CRM_API = {
 // ═══════════════════════════════════════════════════════════════════════════════
 window.FP_MARKET_INTEL_API = {
   async load() {
+    window.FP_DATA = window.FP_DATA || {};
+    // Add-on non actif pour cette organisation : état « verrouillé » sans appel réseau (évite un 402 inutile).
+    const _addons = STATE.me && STATE.me.addons;
+    if (_addons && typeof _addons === 'object' && !_addons.marketIntelligence) {
+      window.FP_DATA.marketIntel = { status: 'locked', loadedAt: Date.now() };
+      return;
+    }
     try {
-      const [dashboard, reportResponse] = await Promise.allSettled([
+      const [data, rep] = await Promise.all([
         apiFetch('/api/market-intelligence'),
-        apiFetch('/api/market-intelligence/reports'),
+        apiFetch('/api/market-intelligence/reports').catch(() => null),
       ]);
-      const data = dashboard.status === 'fulfilled' ? dashboard.value : null;
-      window.FP_DATA = window.FP_DATA || {};
-      // Une panne n'est pas « aucune donnee » : l'etat est explicite, jamais un tableau vide muet.
-      if (!data) { window.FP_DATA.marketIntel = { unavailable: true, loadedAt: Date.now() }; return; }
-      const reportData = reportResponse.status === 'fulfilled' ? reportResponse.value : null;
-      window.FP_DATA = window.FP_DATA || {};
       window.FP_DATA.marketIntel = {
         ...data,
-        reports: Array.isArray(reportData?.reports) ? reportData.reports : [],
+        reports: rep && Array.isArray(rep.reports) ? rep.reports : [],
+        status: 'ok',
         loadedAt: Date.now(),
       };
-    } catch(e) { console.warn('[FP_MARKET_INTEL_API]', e); }
+    } catch(e) {
+      console.warn('[FP_MARKET_INTEL_API]', e);
+      const _locked = e && (e.status === 402 || e.status === 403 || e.code === 'ADDON_REQUIRED');
+      window.FP_DATA.marketIntel = { status: _locked ? 'locked' : 'error', message: _locked ? '' : (e && e.message) || '', loadedAt: Date.now() };
+    }
   },
   async generateReport() {
     return await apiFetch('/api/market-intelligence/report/generate', { method:'POST', body: JSON.stringify({}) });
   },
+};
+// Génération d'un rapport : retour utilisateur honnête (succès comme échec), puis rechargement des données.
+window.fpMiGenerateReport = async function(btn) {
+  if (btn) btn.disabled = true;
+  showToast('info', fpT('Génération du rapport…'));
+  try {
+    await window.FP_MARKET_INTEL_API.generateReport();
+    await window.FP_MARKET_INTEL_API.load();
+    window._miTab = 'reports';
+    showToast('success', fpT('Rapport enregistré.'));
+  } catch (e) {
+    showToast('error', (e && e.message) || fpT('Impossible de générer le rapport.'));
+  } finally {
+    if (btn) btn.disabled = false;
+    render();
+  }
 };
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -76085,10 +78556,241 @@ document.addEventListener('submit', async event => {
   }
 });
 
+// ═══════════════════════════════════════════════════════════════════════════════
+// SITE ACTIF + DROITS ADD-ON — Behavioral AI / AI CRO / Revenue Leak / Forecasting
+// ═══════════════════════════════════════════════════════════════════════════════
+// Source unique du « site actif » : sites enregistres (jeton de snippet) de l'organisation, via
+// GET /api/behavioral/sites. Aucun site n'est invente : sans snippet genere, la liste est vide.
+window.FP_SITES = window.FP_SITES || { list: [], loaded: false, loading: false, error: null, snippet: null };
+
+// Droit d'acces cote interface = me.addons (add-ons actifs + inclus dans le forfait). Si /api/me n'est pas encore
+// charge on ne bloque pas : le serveur reste l'autorite (402/403).
+function fpOpenModule(route, sub) {
+  return function () { navigate(route); if (sub) setTimeout(function () { navigateSub(sub); }, 50); };
+}
+window.fpOpenAiGbpPosting = fpOpenModule('local-seo', 'gbp');
+window.fpOpenAiExecutiveReport = fpOpenModule('reports');
+window.fpOpenBehavioralAI = fpOpenModule('data-explorer', 'behavior');
+window.fpOpenRevenueLeak = fpOpenModule('conversion', 'revenue-leak');
+window.fpOpenAiCro = fpOpenModule('conversion', 'cro');
+window.fpOpenAiForecasting = fpOpenModule('data-explorer', 'forecast');
+
+function fpWhenMeReady(fn, tries) {
+  tries = tries || 0;
+  if (window.STATE && window.STATE.me && window.STATE.me.addons) { fn(); return; }
+  if (tries > 80) return;
+  setTimeout(function () { fpWhenMeReady(fn, tries + 1); }, 250);
+}
+
+function fpAddonEntitled(key) {
+  var a = window.STATE && window.STATE.me && window.STATE.me.addons;
+  return a ? !!a[key] : true;
+}
+
+function fpAddonLockedCard(key, name, opts) {
+  opts = opts || {};
+  var price = (typeof fpAddonPriceLabel === 'function') ? fpAddonPriceLabel(key) : '';
+  var line = opts.comingSoon
+    ? fpT('Ce module n’est pas encore ouvert à la vente.')
+    : (opts.includedUltra ? fpT('Inclus dans le forfait Ultra, ou disponible en add-on.') : fpT('Disponible en add-on.'));
+  var cta = opts.comingSoon ? '' : '<button class="fp-btn fp-btn-primary fp-btn-sm" style="margin-top:14px" onclick="navigate(\'billing\');setTimeout(function(){navigateSub(\'addons\')},50)">' + fpT('Voir les add-ons') + (price ? ' · ' + escHtml(price) : '') + '</button>';
+  return '<div class="fp-card fp-mb-20" role="status" data-addon-locked="' + escHtml(key) + '" style="padding:32px 24px;text-align:center">'
+    + '<div style="font-size:32px;margin-bottom:10px">🔒</div>'
+    + '<div style="font-size:15px;font-weight:700;color:var(--fp-text);margin-bottom:6px">' + escHtml(opts.title || (name + ' — ' + fpT('add-on requis'))) + '</div>'
+    + '<div style="font-size:12px;color:var(--fp-text-muted);max-width:460px;margin:0 auto">' + escHtml(line) + '</div>'
+    + cta + '</div>';
+}
+
+
+function fpAddonNoSiteText() {
+  return fpT('Aucun site suivi. Générez le snippet Behavioral AI de votre site pour collecter des signaux ; aucune donnée n’est affichée sans événement réel.');
+}
+function fpAddonNoSignalText() {
+  return fpT('Aucun signal comportemental exploitable sur les 30 derniers jours. Aucune recommandation n’est inventée.');
+}
+function fpSiteActionLabel() {
+  return fpActiveSiteUrl() ? fpT('Analyser le site actif') : fpT('Configurer le site');
+}
+function fpSetupSiteButton() {
+  return '<button class="fp-btn fp-btn-ghost fp-btn-sm" onclick="navigate(\'data-explorer\');setTimeout(function(){navigateSub(\'behavior\')},50)">' + fpT('Configurer le site') + '</button>';
+}
+
+function fpGbpPostsEntitled() {
+  var plan = String((window.STATE && window.STATE.me && window.STATE.me.plan) || '').toLowerCase();
+  return fpAddonEntitled('aiGbpPosting') && !(plan && plan === 'standard');
+}
+
+function fpActiveSiteUrl() {
+  var list = (window.FP_SITES && window.FP_SITES.list) || [];
+  var urls = list.map(function (s) { return s.siteUrl; });
+  var saved = '';
+  try { saved = fpTenantRead('fp:active-site', '') || ''; } catch (_) {}
+  if (saved && urls.indexOf(saved) >= 0) return saved;
+  return urls[0] || '';
+}
+
+function fpApplyActiveSite() {
+  var url = fpActiveSiteUrl();
+  if (window.STATE) window.STATE.siteUrl = url;
+  window.FP_DATA = window.FP_DATA || {};
+  window.FP_DATA.activeSite = url;
+  return url;
+}
+
+window.fpLoadBehavioralSites = async function () {
+  var S = window.FP_SITES;
+  if (S.loading) return;
+  S.loading = true;
+  try {
+    var r = await apiFetch('/api/behavioral/sites');
+    S.list = Array.isArray(r && r.sites) ? r.sites : [];
+    S.error = null;
+  } catch (e) {
+    S.error = fpT('Liste des sites suivis indisponible pour le moment.');
+    console.warn('[FP_SITES] load error:', e);
+  }
+  S.loading = false;
+  S.loaded = true;
+  fpApplyActiveSite();
+};
+
+window.fpReloadSiteScopedPanels = async function () {
+  var site = fpActiveSiteUrl();
+  var jobs = [];
+  if (fpAddonEntitled('behavioralAI')) jobs.push(window.FP_BEHAVIORAL_API.load(site));
+  if (fpAddonEntitled('aiCro')) jobs.push(window.FP_CRO_API.load(site));
+  if (fpAddonEntitled('revenueLeak')) jobs.push(window.FP_REVENUE_LEAK_API.load(site));
+  await Promise.all(jobs.map(function (p) { return Promise.resolve(p).catch(function () {}); }));
+};
+
+window.fpSelectActiveSite = async function (url) {
+  fpTenantWrite('fp:active-site', url || '');
+  fpApplyActiveSite();
+  await window.fpReloadSiteScopedPanels();
+  render();
+};
+
+window.fpGenerateBehavioralSnippet = async function () {
+  var S = window.FP_SITES;
+  var input = document.getElementById('fp-beh-site-url');
+  var raw = String((input && input.value) || '').trim();
+  var origin = '';
+  try {
+    var u = new URL(/^https?:\/\//i.test(raw) ? raw : 'https://' + raw);
+    if (!/^https?:$/.test(u.protocol) || !u.hostname || u.hostname.indexOf('.') < 0) throw new Error('bad');
+    origin = u.origin;
+  } catch (_) {
+    showToast('error', fpT('Saisissez une adresse de site valide (ex. https://www.votre-site.fr).'));
+    return;
+  }
+  var exists = S.list.some(function (s) { return s.siteUrl === origin; });
+  if (exists && !window.confirm(fpT('Régénérer le snippet remplace le jeton actuel : le snippet déjà installé cessera d’envoyer des événements. Continuer ?'))) return;
+  var btn = document.getElementById('fp-beh-snippet-btn');
+  if (btn) btn.disabled = true;
+  try {
+    var data = await apiFetch('/api/behavioral/snippet?siteUrl=' + encodeURIComponent(origin));
+    if (!data || !data.snippet) throw new Error('no snippet');
+    S.snippet = { siteUrl: origin, code: String(data.snippet) };
+    if (!exists) S.list = [{ siteUrl: origin, totalEvents: 0, createdAt: new Date().toISOString(), lastUsedAt: null }].concat(S.list);
+    fpTenantWrite('fp:active-site', origin);
+    fpApplyActiveSite();
+    showToast('success', fpT('Snippet généré. Copiez-le maintenant : le jeton n’est affiché qu’une fois.'));
+    window.FP_BEHAVIORAL_API.loadStatus(origin).then(function () { render(); }).catch(function () {});
+  } catch (e) {
+    var msg = String((e && e.message) || e);
+    showToast('error', /already registered/i.test(msg)
+      ? fpT('Ce site est déjà enregistré par une autre organisation.')
+      : /require/i.test(msg) ? fpT('Behavioral AI n’est pas actif sur ce compte.')
+      : fpT('Le snippet n’a pas pu être généré.'));
+  }
+  if (btn) btn.disabled = false;
+  render();
+};
+
+window.fpCopyBehavioralSnippet = function () {
+  var S = window.FP_SITES;
+  var text = S.snippet && S.snippet.code;
+  if (!text) return;
+  var done = function () { showToast('success', fpT('Snippet copié')); };
+  var fail = function () {
+    var ta = document.getElementById('fp-beh-snippet-code');
+    if (ta) { ta.focus(); ta.select(); }
+    showToast('info', fpT('Sélectionnez le texte et copiez-le (Ctrl+C).'));
+  };
+  try { navigator.clipboard.writeText(text).then(done, fail); } catch (_) { fail(); }
+};
+
+function fpRenderBehaviorSetupCard() {
+  var S = window.FP_SITES;
+  if (!S.loaded && !S.loading && typeof window.fpLoadBehavioralSites === 'function') {
+    window.fpLoadBehavioralSites().then(function () { return window.fpReloadSiteScopedPanels(); }).then(function () { render(); });
+  }
+  var role = String((window.STATE && window.STATE.me && window.STATE.me.role) || 'viewer').toLowerCase();
+  var canWrite = ['owner', 'admin', 'member'].indexOf(role) >= 0;
+  var active = fpActiveSiteUrl();
+  var activeRow = S.list.filter(function (s) { return s.siteUrl === active; })[0];
+  var beh = (window.FP_DATA && window.FP_DATA.behavioral) || {};
+  var statusLine = '';
+  if (active) {
+    var total = Number(beh.snippetTotalEvents != null ? beh.snippetTotalEvents : (activeRow && activeRow.totalEvents) || 0);
+    statusLine = total > 0
+      ? fpT('{count} événements reçus', { count: total.toLocaleString(getLocale()) })
+      : fpT('Aucun événement reçu : installez le snippet sur toutes les pages du site, puis attendez les premières visites consenties.');
+  }
+  var options = S.list.map(function (s) {
+    return '<option value="' + escHtml(s.siteUrl) + '"' + (s.siteUrl === active ? ' selected' : '') + '>' + escHtml(s.siteUrl) + '</option>';
+  }).join('');
+  var snippetBlock = '';
+  if (S.snippet) {
+    snippetBlock = '<div style="margin-top:14px" data-behavior-snippet="1">'
+      + '<div style="font-size:12px;font-weight:700;color:var(--fp-text);margin-bottom:6px">' + fpT('Snippet pour') + ' ' + escHtml(S.snippet.siteUrl) + '</div>'
+      + '<ol style="font-size:11px;color:var(--fp-text-muted);margin:0 0 8px 16px;padding:0;line-height:1.6">'
+      + '<li>' + escHtml(fpT('Collez ce code juste avant la balise </body> de chaque page.')) + '</li>'
+      + '<li>' + fpT('Aucune donnée n’est collectée avant l’accord du visiteur : appelez window.dispatchEvent(new CustomEvent(\'fp:behavioral-consent\',{detail:{granted:true}})) depuis votre bandeau de consentement.') + '</li>'
+      + '<li>' + fpT('Publiez le site : les premiers événements apparaissent ici après les premières visites.') + '</li></ol>'
+      + '<textarea id="fp-beh-snippet-code" readonly rows="6" class="fp-input" style="width:100%;font-family:monospace;font-size:11px">' + escHtml(S.snippet.code) + '</textarea>'
+      + '<button class="fp-btn fp-btn-ghost fp-btn-sm" style="margin-top:6px" onclick="window.fpCopyBehavioralSnippet()">' + fpT('Copier le snippet') + '</button></div>';
+  }
+  var form = canWrite
+    ? '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin-top:12px">'
+      + '<label style="flex:1 1 260px;font-size:11px;color:var(--fp-text-muted)">' + fpT('Adresse du site à suivre')
+      + '<input id="fp-beh-site-url" class="fp-input" type="url" placeholder="https://www.votre-site.fr" value="' + escHtml(active || '') + '" style="width:100%;margin-top:4px"/></label>'
+      + '<button id="fp-beh-snippet-btn" class="fp-btn fp-btn-primary fp-btn-sm" onclick="window.fpGenerateBehavioralSnippet()">' + (active ? fpT('Générer / régénérer le snippet') : fpT('Générer le snippet')) + '</button></div>'
+    : '<div style="font-size:11px;color:var(--fp-text-muted);margin-top:10px">' + fpT('Seuls les propriétaires, administrateurs et membres peuvent générer un snippet.') + '</div>';
+  return '<div class="fp-card fp-mb-20" data-behavior-setup="1">'
+    + '<div class="fp-card-title" style="margin-bottom:8px">' + fpT('Site suivi et snippet de collecte') + '</div>'
+    + (S.loading && !S.loaded ? '<div role="status" style="font-size:12px;color:var(--fp-text-muted)">' + fpT('Chargement des sites…') + '</div>' : '')
+    + (S.error ? '<div role="alert" style="font-size:12px;color:var(--fp-danger)">' + escHtml(S.error) + '</div>' : '')
+    + (S.list.length
+      ? '<label style="font-size:11px;color:var(--fp-text-muted)">' + fpT('Site actif')
+        + '<select class="fp-select" style="display:block;margin-top:4px;min-width:260px" onchange="window.fpSelectActiveSite(this.value)">' + options + '</select></label>'
+        + '<div style="font-size:11px;color:var(--fp-text-muted);margin-top:6px">' + escHtml(statusLine) + '</div>'
+      : (S.loaded && !S.error ? '<div style="font-size:12px;color:var(--fp-text-muted)">' + fpT('Aucun site suivi. Générez un snippet pour commencer la collecte ; aucune donnée n’est affichée tant qu’aucun événement réel n’est reçu.') + '</div>' : ''))
+    + form + snippetBlock + '</div>';
+}
+
+// Le statut GSC expose le site actif sous `activeSite` (et `siteUrl` apres FP_GSC_API.load).
+function fpGscActiveSite() {
+  var g = (window.STATE && window.STATE.gsc) || {};
+  return g.activeSite || g.siteUrl || '';
+}
+
+function fpForecastGenerateButton() {
+  var role = String((window.STATE && window.STATE.me && window.STATE.me.role) || 'viewer').toLowerCase();
+  if (['owner', 'admin', 'member'].indexOf(role) < 0) return '';
+  var gsc = (window.STATE && window.STATE.gsc) || {};
+  var site = fpGscActiveSite();
+  if (!gsc.connected || !site) {
+    return '<button class="fp-btn fp-btn-ghost fp-btn-sm" disabled style="opacity:.6;cursor:not-allowed" title="' + escHtml(fpT('Connectez Google Search Console et choisissez un site actif pour générer une prévision.')) + '">' + fpT('Générer la prévision') + '</button>';
+  }
+  return '<button class="fp-btn fp-btn-primary fp-btn-sm" onclick="window.FP_FORECAST_API.generate(' + escHtml(JSON.stringify(site)).replace(/'/g, '&#39;') + ')">' + fpT('Générer la prévision') + '</button>';
+}
+
 window.FP_GBP_POSTS_API = {
   async load() {
     window._fpGbpPostsError = null;
     try {
+      if (!fpGbpPostsEntitled()) { window._fpGbpPostsError = { status: 403, code: 'ADDON_REQUIRED', message: '' }; return null; }
       const data = await apiFetch('/api/gbp-posts');
       if (!data || data.ok === false) {
         const error = new Error(data?.error || fpT('Posts GBP indisponibles'));
@@ -76130,152 +78832,224 @@ window.FP_GBP_POSTS_API = {
 // RENDER: CRM HUB
 // ═══════════════════════════════════════════════════════════════════════════════
 function renderCRM() {
-  const plan = STATE.me?.plan || 'Pro';
-  const isStd = plan === 'Standard';
-  const isUltra = plan === 'Agency' || plan === 'Ultra';
   const crmData = window.FP_DATA?.crm || {};
-  const integrations = crmData.status?.integrations || [];
-  const stats = crmData.status?.stats || {};
+  const role = String(STATE.me?.role || 'viewer').toLowerCase();
+  const canManage = role === 'owner' || role === 'admin';   // connecter / déconnecter
+  const canSync = canManage || role === 'member';           // synchroniser / tester (le lecteur est en lecture seule)
+  const loading = !crmData.loadedAt;
+  const loadError = crmData.statusError || null;            // addon_required | forbidden | unavailable
+  const status = crmData.status || {};
+  const knownProviderIds = ['hubspot','salesforce','pipedrive','zoho','monday','airtable','notion','close'];
+  const integrations = (Array.isArray(status.integrations) ? status.integrations : []).filter((i) => knownProviderIds.includes(i.provider));
+  const stats = status.stats || {};
   const logs = crmData.logs || [];
-  const limit = isStd ? 1 : isUltra ? Infinity : 3;
+  const limit = Number.isFinite(status.limit) ? status.limit : null;
+  const planLabel = status.plan || STATE.me?.plan || '';
   const connected = integrations.filter((i) => i.status === 'connected');
-  const activeTab = window._crmTab || 'overview';
+  const reauth = integrations.filter((i) => i.status === 'reauth_required');
+  // La navigation par sous-pages (Connexions / Synchronisation / Logs / Mapping) pilote l'onglet affiché.
+  const activeTab = ({ connections: 'overview', sync: 'sync', logs: 'logs', 'field-mapping': 'mapping' })[STATE.subRoute] || 'overview';
 
   const providers = [
-    { id:'hubspot',    name:'HubSpot',     icon:'🎯', color:'#ff7a59', desc:'CRM marketing leader. Contacts, deals, pipelines et séquences email.' },
-    { id:'salesforce', name:'Salesforce',  icon:'☁️', color:'#00a1e0', desc:'Enterprise CRM. Leads, opportunités et reporting avancé.' },
-    { id:'pipedrive',  name:'Pipedrive',   icon:'🔧', color:'#00c851', desc:'CRM commercial visuel. Pipeline deals et automatisations.' },
-    { id:'zoho',       name:'Zoho CRM',    icon:'🔴', color:'#e42527', desc:'Suite CRM complète. Contacts, ventes et analytics.' },
-    { id:'monday',     name:'Monday CRM',  icon:'📋', color:'#ff3d57', desc:'CRM collaboratif. Gestion de projets et suivi clients.' },
-    { id:'airtable',   name:'Airtable',    icon:'📊', color:'#18bfff', desc:'Base de données flexible. CRM sur-mesure en quelques clics.' },
-    { id:'notion',     name:'Notion CRM',  icon:'📄', color:'#ffffff', desc:'Workspace all-in-one. Pages clients, notes et pipelines.' },
-    { id:'close',      name:'Close CRM',   icon:'🔑', color:'#7b68ee', desc:'CRM conçu pour les équipes sales. Calling intégré.' },
+    { id:'hubspot',    name:'HubSpot',     icon:'🎯', color:'#ff7a59', desc:'Lecture seule des contacts HubSpot via OAuth. Synchronisation manuelle et webhooks signés.' },
+    { id:'salesforce', name:'Salesforce',  icon:'☁️', color:'#00a1e0' },
+    { id:'pipedrive',  name:'Pipedrive',   icon:'🔧', color:'#00c851' },
+    { id:'zoho',       name:'Zoho CRM',    icon:'🔴', color:'#e42527' },
+    { id:'monday',     name:'Monday CRM',  icon:'📋', color:'#ff3d57' },
+    { id:'airtable',   name:'Airtable',    icon:'📊', color:'#18bfff' },
+    { id:'notion',     name:'Notion CRM',  icon:'📄', color:'#ffffff' },
+    { id:'close',      name:'Close CRM',   icon:'🔑', color:'#7b68ee' },
+  ];
+  const apiProviders = Array.isArray(crmData.providers) ? crmData.providers : null;
+
+  // État de chaque fournisseur : jamais « connecté » sans preuve (ligne `connected` d'un CRM réellement implémenté).
+  const providerState = (p) => {
+    const meta = apiProviders ? apiProviders.find((x) => x.id === p.id) : null;
+    const implemented = meta ? !!meta.implemented : p.id === 'hubspot';
+    const configured = meta ? !!meta.configured : true;
+    const intg = integrations.find((i) => i.provider === p.id);
+    if (loading) return { key: 'loading', intg };
+    if (loadError) return { key: 'error', intg };
+    if (!implemented) return { key: intg && intg.status === 'unavailable' ? 'legacy' : 'soon', intg };
+    if (intg && intg.status === 'connected') return { key: 'connected', intg };
+    if (intg && intg.status === 'reauth_required') return { key: 'reauth', intg };
+    if (!configured) return { key: 'not_configured', intg };
+    return { key: 'idle', intg };
+  };
+  const stateLabel = {
+    connected:      { text: 'Connecté',                          color: 'var(--fp-success)' },
+    reauth:         { text: 'Reconnexion requise',               color: 'var(--fp-warning)' },
+    idle:           { text: 'Non connecté',                      color: 'var(--fp-text-faint)' },
+    soon:           { text: 'Bientôt disponible',                color: 'var(--fp-text-faint)' },
+    not_configured: { text: 'Non configuré sur ce serveur',      color: 'var(--fp-warning)' },
+    legacy:         { text: 'Ancienne connexion non vérifiable', color: 'var(--fp-warning)' },
+    error:          { text: 'Indisponible',                      color: 'var(--fp-danger)' },
+    loading:        { text: 'Chargement…',                       color: 'var(--fp-text-faint)' },
+  };
+
+  const banner = (kind, textKey, withRetry) => `
+    <div role="alert" data-crm-banner="${kind}" style="padding:12px 14px;border-radius:10px;border:1px solid var(--fp-border);background:var(--fp-inner-card);margin-bottom:16px;font-size:12px;color:var(--fp-text-muted);display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+      <span style="flex:1;min-width:200px">${fpT(textKey)}</span>
+      ${withRetry ? `<button class="fp-btn fp-btn-ghost fp-btn-sm" onclick="window.FP_CRM_UI.refresh()">${fpT('Réessayer')}</button>` : ''}
+    </div>`;
+
+  const topBanner = loading
+    ? banner('loading', 'Chargement des intégrations CRM…', false)
+    : loadError === 'addon_required' ? banner('addon_required', 'Le module CRM Integrations n’est pas activé pour cette organisation.', false)
+    : loadError === 'forbidden' ? banner('forbidden', 'Vous n’avez pas les droits nécessaires pour cette action.', false)
+    : loadError ? banner('unavailable', 'Les intégrations CRM sont momentanément indisponibles. Réessayez dans un instant.', true)
+    : '';
+  const roleNotice = !loading && !loadError && !canManage
+    ? `<div style="font-size:11px;color:var(--fp-text-faint);margin-bottom:12px">${fpT(canSync ? 'Seuls les propriétaires et administrateurs peuvent connecter ou déconnecter un CRM.' : 'Votre rôle est en lecture seule : connexion, déconnexion et synchronisation sont réservées aux membres autorisés.')}</div>`
+    : '';
+
+  const capabilities = [
+    { label: 'Synchronisation manuelle des contacts (lecture seule)', ok: true },
+    { label: 'Mise à jour instantanée via webhooks HubSpot signés', ok: true },
+    { label: 'Synchronisation automatique planifiée', ok: false },
+    { label: 'Synchronisation bidirectionnelle (écriture vers le CRM)', ok: false },
+    { label: 'Mapping de champs personnalisé', ok: false },
+    { label: 'Leads, deals et entreprises', ok: false },
   ];
 
-  const syncEntities = ['contacts','leads','deals','companies'];
+  const countLabel = connected.length === 1 ? fpT('{count} connecté', { count: connected.length }) : fpT('{count} connectés', { count: connected.length });
+  const totalContacts = integrations.reduce((s, i) => s + (i.status === 'connected' || i.status === 'reauth_required' ? (i.synced_contacts || 0) : 0), 0);
+
+  const syncStatusLabel = (v) => ({ success: 'Réussie', failed: 'Échec', partial: 'Partielle', running: 'En cours' })[v] || null;
 
   return `
     <div class="fp-section-header">
       <div>
-        <h1 style="display:flex;align-items:center;gap:10px">🔗 CRM Hub ${connected.length>0?`<span style="font-size:11px;font-weight:700;padding:3px 10px;border-radius:20px;background:rgba(34,197,94,0.15);border:1px solid rgba(34,197,94,0.3);color:var(--fp-success)">${connected.length} connecté${connected.length>1?'s':''}</span>`:''}</h1>
-        <div class="fp-section-sub">HubSpot · Salesforce · Pipedrive · Zoho · Monday · Airtable · Notion · Close</div>
+        <h1 style="display:flex;align-items:center;gap:10px">🔗 CRM Hub ${connected.length>0?`<span style="font-size:11px;font-weight:700;padding:3px 10px;border-radius:20px;background:rgba(34,197,94,0.15);border:1px solid rgba(34,197,94,0.3);color:var(--fp-success)">${countLabel}</span>`:''}</h1>
+        <div class="fp-section-sub">${fpT('HubSpot disponible en lecture seule · autres CRM bientôt')}</div>
       </div>
-      <button class="fp-btn fp-btn-primary fp-btn-sm" onclick="window._crmTab='overview';window.FP_CRM_API?.load().then(()=>render(STATE.currentSection))">⟳ Actualiser</button>
+      <button class="fp-btn fp-btn-primary fp-btn-sm" onclick="window.FP_CRM_UI.refresh()">⟳ ${fpT('Actualiser')}</button>
     </div>
 
-    ${aiBlock(
-      connected.length>0
-        ? `${connected.length} CRM connecté${connected.length>1?'s':''}. Dernière sync : ${stats.totalRecords||0} contacts traités, taux de succès ${stats.totalFailed>0?Math.round((1-stats.totalFailed/Math.max(stats.totalRecords,1))*100):100}%. Recommandation : activer la sync automatique pour maintenir vos données à jour.`
-        : 'Connectez votre CRM pour synchroniser automatiquement vos leads, contacts et opportunités avec FlowPoint.',
-      ['Connecter HubSpot', 'Configurer la sync', 'Voir le mapping']
-    )}
+    ${topBanner}
+    ${roleNotice}
 
-    <!-- STATS -->
+    <!-- STATS : uniquement des valeurs mesurées par l'API -->
+    ${(loading || loadError) ? '' : `
     <div class="fp-stat-row fp-mb-20">
-      ${statCard('CRM connectés', String(connected.length), `sur ${isStd?1:isUltra?'∞':3} max (${plan})`, connected.length>0?'up':'neutral')}
-      ${statCard('Contacts synchronisés', String(integrations.reduce((s,i) => s+(i.synced_contacts||0),0)), 'au total', 'up')}
-      ${statCard('Syncs réalisées', String(stats.totalSyncs||0), 'opérations', 'up')}
+      ${statCard('CRM connectés', String(connected.length), limit !== null ? fpT('sur {limit} max ({plan})', { limit, plan: planLabel }) : '—', connected.length>0?'up':'neutral')}
+      ${statCard('Contacts synchronisés', String(totalContacts), 'au total', 'neutral')}
+      ${statCard('Syncs réalisées', String(stats.totalSyncs||0), 'opérations', 'neutral')}
       ${statCard('Latence moy.', stats.avgDurationMs ? stats.avgDurationMs+'ms' : '—', 'par sync', 'neutral')}
-    </div>
-
-    <!-- TABS -->
-    <div style="display:flex;gap:0;margin-bottom:16px;border-bottom:1px solid var(--fp-border)">
-      ${[['overview','🔗 Providers'],['sync','⚡ Synchronisation'],['logs','📋 Logs']].map(([id,label]) => `
-        <button onclick="window._crmTab='${id}';render(STATE.currentSection)"
-          style="padding:10px 18px;border:none;border-bottom:2px solid ${activeTab===id?'var(--fp-accent)':'transparent'};background:none;color:${activeTab===id?'var(--fp-accent)':'var(--fp-text-muted)'};font-size:13px;font-weight:${activeTab===id?'700':'500'};cursor:pointer">
-          ${label}
-        </button>
-      `).join('')}
-    </div>
+    </div>`}
 
     ${activeTab === 'overview' ? `
       <!-- PROVIDER CARDS -->
       <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px">
         ${providers.map(p => {
-          const conn = integrations.find((i) => i.provider === p.id && i.status === 'connected');
+          const st = providerState(p);
+          const lab = stateLabel[st.key];
+          const conn = st.key === 'connected' ? st.intg : null;
+          const actions = (() => {
+            if (st.key === 'soon') return `<button class="fp-btn fp-btn-ghost fp-btn-sm" style="width:100%;font-size:11px" disabled>${fpT('Bientôt disponible')}</button>`;
+            if (st.key === 'not_configured') return `<button class="fp-btn fp-btn-ghost fp-btn-sm" style="width:100%;font-size:11px" disabled>${fpT('Non configuré sur ce serveur')}</button>`;
+            if (st.key === 'error' || st.key === 'loading') return '';
+            if (st.key === 'connected') return `
+              <div style="display:flex;gap:6px">
+                ${canSync ? `<button class="fp-btn fp-btn-ghost fp-btn-sm" style="flex:1;font-size:10px" onclick="navigateSub('sync')">⚡ ${fpT('Synchroniser')}</button>` : ''}
+                ${canManage ? `<button class="fp-btn fp-btn-ghost fp-btn-sm" style="font-size:10px;color:var(--fp-danger)" onclick="window.FP_CRM_UI.disconnect('${p.id}','${p.name}')">${fpT('Déconnecter')}</button>` : ''}
+              </div>`;
+            if (st.key === 'reauth') return canManage ? `
+              <div style="display:flex;gap:6px">
+                <button class="fp-btn fp-btn-primary fp-btn-sm" style="flex:1;font-size:11px" onclick="window.FP_CRM_UI.openConnect('${p.id}','${p.name}','${p.icon}')">${fpT('Reconnecter')}</button>
+                <button class="fp-btn fp-btn-ghost fp-btn-sm" style="font-size:10px;color:var(--fp-danger)" onclick="window.FP_CRM_UI.disconnect('${p.id}','${p.name}')">${fpT('Déconnecter')}</button>
+              </div>` : '';
+            if (st.key === 'legacy') return canManage ? `<button class="fp-btn fp-btn-ghost fp-btn-sm" style="width:100%;font-size:10px;color:var(--fp-danger)" onclick="window.FP_CRM_UI.disconnect('${p.id}','${p.name}')">${fpT('Déconnecter')}</button>` : '';
+            return canManage ? `<button class="fp-btn fp-btn-primary fp-btn-sm" style="width:100%;font-size:11px" onclick="window.FP_CRM_UI.openConnect('${p.id}','${p.name}','${p.icon}')">${fpT('Connecter')}</button>` : '';
+          })();
+          const note = st.key === 'not_configured' ? fpT('Ce CRM n’est pas configuré sur ce serveur : contactez l’administrateur Flowpoint.')
+            : st.key === 'reauth' ? fpT('Reconnexion requise : l’autorisation du CRM a expiré ou a été révoquée.')
+            : st.key === 'legacy' ? fpT('Aucune connexion réelle n’a pu être vérifiée pour ce CRM.')
+            : p.desc ? fpT(p.desc) : fpT('Intégration en préparation : non disponible pour le moment.');
           return `
-            <div style="padding:16px;border-radius:12px;border:1px solid ${conn?p.color+'44':'rgba(255,255,255,0.06)'};background:${conn?p.color+'08':'var(--fp-inner-card)'}">
+            <div data-crm-provider="${p.id}" data-crm-state="${st.key}" style="padding:16px;border-radius:12px;border:1px solid ${conn?p.color+'44':'rgba(255,255,255,0.06)'};background:${conn?p.color+'08':'var(--fp-inner-card)'}">
               <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px">
                 <span style="font-size:24px">${p.icon}</span>
                 <div style="flex:1">
                   <div style="font-size:14px;font-weight:700;color:var(--fp-text)">${p.name}</div>
-                  ${conn ? `<span style="font-size:10px;color:var(--fp-success)">● Connecté · ${conn.synced_contacts||0} contacts</span>` : `<span style="font-size:10px;color:var(--fp-text-faint)">○ Non connecté</span>`}
+                  <span style="font-size:10px;color:${lab.color}">${conn ? `● ${fpT('Connecté')} · ${fpT('{count} contacts', { count: conn.synced_contacts || 0 })}` : `○ ${fpT(lab.text)}`}</span>
                 </div>
               </div>
-              <div style="font-size:11px;color:var(--fp-text-muted);margin-bottom:12px;line-height:1.5">${p.desc}</div>
-              ${conn ? `
-                <div style="display:flex;gap:6px">
-                  <button class="fp-btn fp-btn-ghost fp-btn-sm" style="flex:1;font-size:10px" onclick="window._crmTab='sync';render(STATE.currentSection)">⚡ Sync</button>
-                  <button class="fp-btn fp-btn-ghost fp-btn-sm" style="font-size:10px;color:var(--fp-danger)" onclick="window.FP_CRM_API?.disconnect('${p.id}').then(()=>{window.FP_CRM_API.load();render(STATE.currentSection)})">✕</button>
-                </div>
-              ` : `
-                <button class="fp-btn fp-btn-primary fp-btn-sm" style="width:100%;font-size:11px" onclick="window._connectCrm('${p.id}','${p.name}','${p.icon}')">+ Connecter</button>
-              `}
+              <div style="font-size:11px;color:var(--fp-text-muted);margin-bottom:12px;line-height:1.5">${note}</div>
+              ${actions}
             </div>
           `;
         }).join('')}
       </div>
     ` : activeTab === 'sync' ? `
       <div class="fp-card fp-mb-16">
-        <div class="fp-card-title" style="margin-bottom:14px">⚡ Synchronisation manuelle</div>
-        ${connected.length === 0 ? `<div style="text-align:center;padding:24px;color:var(--fp-text-muted);font-size:12px">Connectez un CRM d\'abord pour accéder à la synchronisation.</div>` : `
+        <div class="fp-card-title" style="margin-bottom:14px">⚡ ${fpT('Synchronisation manuelle')}</div>
+        <div style="font-size:11px;color:var(--fp-text-faint);margin-bottom:12px">${fpT('Seuls les contacts sont synchronisés (lecture seule, 2 000 contacts maximum par synchronisation). Aucune synchronisation automatique : lancez-la ici ou laissez les webhooks HubSpot mettre à jour les contacts.')}</div>
+        ${loadError ? '' : (connected.length + reauth.length) === 0 ? `<div style="text-align:center;padding:24px;color:var(--fp-text-muted);font-size:12px">${fpT('Connectez un CRM d\'abord pour accéder à la synchronisation.')}</div>` : `
           <div style="display:flex;flex-direction:column;gap:10px">
-            ${connected.map((i) => `
-              <div style="display:flex;align-items:center;gap:12px;padding:12px;border-radius:10px;border:1px solid var(--fp-border);background:var(--fp-inner-card)">
-                <div style="flex:1">
-                  <div style="font-size:13px;font-weight:600">${escHtml(i.name)}</div>
-                <div style="font-size:10px;color:var(--fp-text-faint)">${fpT('Dernière sync : {date} · Contacts : {count}', {date:i.last_sync_at ? new Date(i.last_sync_at).toLocaleDateString(getLocale()) : fpT('Jamais'),count:i.synced_contacts||0})}</div>
+            ${reauth.map((i) => {
+              const p = providers.find((x) => x.id === i.provider);
+              return `
+              <div data-crm-reauth="${p.id}" style="display:flex;align-items:center;gap:12px;padding:12px;border-radius:10px;border:1px solid var(--fp-warning);background:var(--fp-inner-card);flex-wrap:wrap">
+                <div style="flex:1;min-width:200px">
+                  <div style="font-size:13px;font-weight:600">${p.name}</div>
+                  <div style="font-size:11px;color:var(--fp-warning)">${fpT('Reconnexion requise : l’autorisation du CRM a expiré ou a été révoquée.')}</div>
                 </div>
-                ${syncEntities.map(ent => `
-                  <button class="fp-btn fp-btn-ghost fp-btn-sm" style="font-size:10px"
-                    onclick="showToast('info', fpT('Sync ${ent} en cours…'));window.FP_CRM_API?.sync('${i.provider}','${ent}').then(r=>{showToast('success',r?.created+' créés, '+r?.updated+' mis à jour');window.FP_CRM_API.load();render(STATE.currentSection)}).catch(e=>showToast('error',String(e)))">
-                    ⟳ ${ent}
-                  </button>
-                `).join('')}
+                ${canManage ? `<button class="fp-btn fp-btn-primary fp-btn-sm" onclick="window.FP_CRM_UI.openConnect('${p.id}','${p.name}','${p.icon}')">${fpT('Reconnecter')}</button>` : ''}
+              </div>`;
+            }).join('')}
+            ${connected.map((i) => `
+              <div style="display:flex;align-items:center;gap:12px;padding:12px;border-radius:10px;border:1px solid var(--fp-border);background:var(--fp-inner-card);flex-wrap:wrap">
+                <div style="flex:1;min-width:200px">
+                  <div style="font-size:13px;font-weight:600">${escHtml(i.name || i.provider)}</div>
+                  <div style="font-size:10px;color:var(--fp-text-faint)">${fpT('Dernière sync : {date} · Contacts : {count}', {date:i.last_sync_at ? new Date(i.last_sync_at).toLocaleDateString(getLocale()) : fpT('Jamais'),count:i.synced_contacts||0})}</div>
+                </div>
+                ${canSync ? `
+                  <button class="fp-btn fp-btn-ghost fp-btn-sm" style="font-size:10px" onclick="window.FP_CRM_UI.sync('${escHtml(i.provider)}')">⟳ ${fpT('Synchroniser les contacts')}</button>
+                  <button class="fp-btn fp-btn-ghost fp-btn-sm" style="font-size:10px" onclick="window.FP_CRM_UI.test('${escHtml(i.provider)}')">${fpT('Tester la connexion')}</button>
+                ` : ''}
               </div>
             `).join('')}
           </div>
         `}
       </div>
 
-      <!-- SYNC SETTINGS -->
+      <!-- CAPACITÉS RÉELLES (lecture seule : aucun réglage factice) -->
       <div class="fp-card">
-        <div class="fp-card-title" style="margin-bottom:14px">⚙️ Paramètres de synchronisation</div>
+        <div class="fp-card-title" style="margin-bottom:14px">⚙️ ${fpT('Capacités de synchronisation')}</div>
         <div style="display:flex;flex-direction:column;gap:10px">
-          ${[
-            {label:'Sync automatique', desc:'Synchronise toutes les 60 min', active:true},
-            {label:'Sync bidirectionnelle', desc:'FlowPoint ↔ CRM en temps réel', active:false, pro:true},
-            {label:'Résolution de conflits', desc:'FlowPoint a priorité sur les doublons', active:true},
-            {label:'Webhook sync', desc:'Mise à jour instantanée via webhooks CRM', active:false, ultra:true},
-          ].map(s => `
-            <div style="display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid rgba(255,255,255,0.04)">
-              <div style="flex:1">
-                <div style="font-size:13px;font-weight:600;color:var(--fp-text)">${s.label}</div>
-                <div style="font-size:11px;color:var(--fp-text-faint)">${s.desc}</div>
-              </div>
-              ${s.ultra&&!isUltra ? `<span style="font-size:10px;color:var(--fp-text-faint)">Ultra</span>` : s.pro&&isStd ? `<span style="font-size:10px;color:var(--fp-text-faint)">Pro</span>` : `<button class="fp-toggle${s.active?' on':''}" onclick="(function(btn){var key=btn.dataset.settingKey||'setting';var val=!btn.classList.contains('on');apiAction('PATCH','/api/me/prefs',{settings:{[key]:val}}).then(()=>{btn.classList.toggle('on');}).catch(()=>showToast('error', fpT('Erreur')));}).call(this,this)"></button>`}
+          ${capabilities.map(c => `
+            <div data-crm-capability="${c.ok ? 'available' : 'unavailable'}" style="display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid rgba(255,255,255,0.04)">
+              <div style="flex:1;font-size:13px;font-weight:600;color:var(--fp-text)">${fpT(c.label)}</div>
+              <span style="font-size:10px;font-weight:700;color:${c.ok ? 'var(--fp-success)' : 'var(--fp-text-faint)'}">${c.ok ? fpT('Disponible') : fpT('Pas encore disponible')}</span>
             </div>
           `).join('')}
         </div>
       </div>
+    ` : activeTab === 'mapping' ? `
+      <div class="fp-card" data-crm-mapping="unavailable">
+        <div class="fp-card-title" style="margin-bottom:14px">🧩 ${fpT('Mapping de champs')}</div>
+        <div style="font-size:12px;color:var(--fp-text-muted);line-height:1.6">${fpT('Le mapping personnalisé n’est pas encore disponible : la synchronisation utilise les champs standard HubSpot (nom, e-mail, téléphone, étape).')}</div>
+      </div>
     ` : `
       <!-- LOGS -->
       <div class="fp-card">
-        <div class="fp-card-title" style="margin-bottom:14px">📋 Historique de synchronisation</div>
-        ${logs.length===0 ? `<div style="text-align:center;padding:24px;color:var(--fp-text-muted);font-size:12px">Aucune synchronisation encore. Lancez une sync pour commencer.</div>` : `
+        <div class="fp-card-title" style="margin-bottom:14px">📋 ${fpT('Historique de synchronisation')}</div>
+        ${crmData.logsError ? `<div role="alert" style="text-align:center;padding:24px;color:var(--fp-text-muted);font-size:12px">${fpT(crmData.logsError === 'addon_required' ? 'Le module CRM Integrations n’est pas activé pour cette organisation.' : 'Les intégrations CRM sont momentanément indisponibles. Réessayez dans un instant.')}</div>`
+        : logs.length===0 ? `<div style="text-align:center;padding:24px;color:var(--fp-text-muted);font-size:12px">${fpT('Aucune synchronisation encore. Lancez une sync pour commencer.')}</div>` : `
           <div style="overflow-x:auto">
             <table class="fp-data-table">
-              <thead><tr><th>CRM</th><th>Direction</th><th>Entité</th><th style="text-align:center">Créés</th><th style="text-align:center">MàJ</th><th style="text-align:center">Échecs</th><th style="text-align:center">Durée</th><th>Statut</th><th>Date</th></tr></thead>
+              <thead><tr><th>CRM</th><th>${fpT('Direction')}</th><th>${fpT('Entité')}</th><th style="text-align:center">${fpT('Créés')}</th><th style="text-align:center">${fpT('MàJ')}</th><th style="text-align:center">${fpT('Échecs')}</th><th style="text-align:center">${fpT('Durée')}</th><th>${fpT('Statut')}</th><th>${fpT('Date')}</th></tr></thead>
               <tbody>
                 ${logs.map((l) => `<tr>
                   <td style="font-size:12px;font-weight:600">${escHtml(l.integration_name||l.provider||'—')}</td>
-                  <td style="font-size:10px;color:var(--fp-text-faint)">${l.direction||'—'}</td>
-                  <td style="font-size:11px">${l.entity_type||'—'}</td>
+                  <td style="font-size:10px;color:var(--fp-text-faint)">${l.direction==='import'?fpT('Import'):escHtml(l.direction||'—')}</td>
+                  <td style="font-size:11px">${l.entity_type==='contacts'?fpT('Contacts'):escHtml(l.entity_type||'—')}</td>
                   <td style="text-align:center;font-size:12px;color:var(--fp-success)">${l.records_created||0}</td>
                   <td style="text-align:center;font-size:12px">${l.records_updated||0}</td>
                   <td style="text-align:center;font-size:12px;color:${l.records_failed>0?'var(--fp-danger)':'var(--fp-text-faint)'}">${l.records_failed||0}</td>
                   <td style="text-align:center;font-size:11px;color:var(--fp-text-faint)">${l.duration_ms?l.duration_ms+'ms':'—'}</td>
-                  <td><span style="font-size:10px;font-weight:700;color:${l.status==='success'?'var(--fp-success)':l.status==='failed'?'var(--fp-danger)':'var(--fp-warning)'}">${l.status||'—'}</span></td>
+                  <td><span style="font-size:10px;font-weight:700;color:${l.status==='success'?'var(--fp-success)':l.status==='failed'?'var(--fp-danger)':'var(--fp-warning)'}">${syncStatusLabel(l.status)?fpT(syncStatusLabel(l.status)):escHtml(l.status||'—')}</span></td>
                   <td style="font-size:10px;color:var(--fp-text-faint)">${l.started_at?new Date(l.started_at).toLocaleDateString(getLocale(),{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):''}</td>
                 </tr>`).join('')}
               </tbody>
@@ -76285,42 +79059,21 @@ function renderCRM() {
       </div>
     `}
 
-    <!-- CONNECT MODAL -->
+    <!-- CONNECT MODAL (actions : window.FP_CRM_UI) -->
     <div id="fp-crm-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.75);z-index:1000;align-items:center;justify-content:center">
       <div class="fp-card" style="width:440px;max-width:92vw;padding:24px">
-        <div id="fp-crm-modal-title" style="font-size:16px;font-weight:700;margin-bottom:16px">Connecter un CRM</div>
+        <div id="fp-crm-modal-title" style="font-size:16px;font-weight:700;margin-bottom:16px">${fpT('Connecter un CRM')}</div>
         <div style="display:flex;flex-direction:column;gap:12px">
           <div style="font-size:12px;color:var(--fp-text-muted);line-height:1.5">
             ${fpT('Vous allez être redirigé vers votre CRM pour autoriser Flowpoint en lecture seule. Aucun jeton n’est à copier : il est échangé et chiffré côté serveur.')}
           </div>
         </div>
         <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px">
-          <button class="fp-btn fp-btn-ghost" onclick="document.getElementById('fp-crm-modal').style.display='none'">Annuler</button>
-          <button class="fp-btn fp-btn-primary" onclick="window._submitCrmConnect()">Connecter</button>
+          <button class="fp-btn fp-btn-ghost" onclick="window.FP_CRM_UI.closeConnect()">${fpT('Annuler')}</button>
+          <button class="fp-btn fp-btn-primary" onclick="window.FP_CRM_UI.submitConnect()">${fpT('Connecter')}</button>
         </div>
       </div>
     </div>
-    <script>
-    window._crmTab = window._crmTab || 'overview';
-    window._currentCrmProvider = null;
-    window._connectCrm = function(id, name, icon) {
-      window._currentCrmProvider = id;
-      document.getElementById('fp-crm-modal-title').textContent = icon + ' Connecter ' + name;
-      document.getElementById('fp-crm-modal').style.display = 'flex';
-    };
-    window._submitCrmConnect = async function() {
-      showToast('info', fpT('Redirection vers le CRM…'));
-      try {
-        const r = await window.FP_CRM_API.connect(window._currentCrmProvider, {});
-        if (r?.ok && typeof r.url === 'string' && /^https:\/\//.test(r.url)) { window.location.assign(r.url); return; }
-        showToast('error', r?.error || fpT('Connexion impossible pour le moment.'));
-      } catch(e) {
-        const msg = String(e?.message || e);
-        if (/limite|limit/i.test(msg)) showToast('error', fpT('Limite du plan atteinte. Passez à un plan supérieur.'));
-        else showToast('error', fpT('Connexion impossible pour le moment.'));
-      }
-    };
-    </script>
   `;
 }
 
@@ -76331,8 +79084,27 @@ function renderMarketIntelligence() {
   const plan = STATE.me?.plan || 'Pro';
   const isUltra = plan === 'Agency' || plan === 'Ultra';
   const mi = window.FP_DATA?.marketIntel || {};
-  if (mi.unavailable) {
-    return `<div class="fp-card"><h2>Market Intelligence</h2><p class="fp-text-muted" role="alert">${fpT('Les données de veille sont momentanément indisponibles. Réessayez dans un instant.')}</p></div>`;
+  if (mi.status === 'locked' || mi.status === 'error' || !mi.status) {
+    const _miPrice = STATE.billingCatalog && STATE.billingCatalog.addonsByKey && STATE.billingCatalog.addonsByKey.marketIntelligence;
+    const _miEur = _miPrice && Number(_miPrice.priceMinor) > 0 ? ((Number(_miPrice.priceMinor) / 100) % 1 === 0 ? String(Number(_miPrice.priceMinor) / 100) : (Number(_miPrice.priceMinor) / 100).toFixed(2).replace('.', ',')) + ' €/mois' : '';
+    const _head = `<div class="fp-section-header"><div><h1>🧠 Market Intelligence</h1><div class="fp-section-sub">${fpT('Tendances · Opportunités · Mouvements concurrents · Signaux marché')}</div></div></div>`;
+    if (mi.status === 'locked') {
+      return _head + `<div class="fp-card" data-fp-state="locked" style="text-align:center;padding:32px">
+        <div style="font-size:32px;margin-bottom:12px">🔒</div>
+        <div style="font-size:14px;font-weight:700;margin-bottom:6px">${fpT('Add-on AI Market Intelligence non activé')}</div>
+        <div style="font-size:12px;color:var(--fp-text-muted);margin-bottom:16px">${fpT('Activez l’add-on depuis Facturation pour accéder aux tendances, opportunités et rapports de marché.')}${_miEur ? ' ' + escHtml(_miEur) + '.' : ''}</div>
+        <button class="fp-btn fp-btn-primary" onclick="navigate('addons')">${fpT('Voir les add-ons')}</button>
+      </div>`;
+    }
+    if (mi.status === 'error') {
+      return _head + `<div class="fp-card" data-fp-state="error" role="alert" style="text-align:center;padding:32px">
+        <div style="font-size:14px;font-weight:700;margin-bottom:6px">${fpT('Données de marché indisponibles')}</div>
+        <div style="font-size:12px;color:var(--fp-text-muted);margin-bottom:16px">${escHtml(mi.message || fpT('Réessayez dans un instant.'))}</div>
+        <button class="fp-btn fp-btn-primary" onclick="window.FP_MARKET_INTEL_API.load().then(()=>render())">${fpT('Réessayer')}</button>
+      </div>`;
+    }
+    setTimeout(() => { window.FP_MARKET_INTEL_API.load().then(() => render()); }, 0);
+    return _head + `<div class="fp-card" role="status" style="text-align:center;padding:32px;color:var(--fp-text-muted)">${fpT('Chargement des données de marché…')}</div>`;
   }
   const trends = mi.trends || [];
   const opportunities = mi.opportunities || [];
@@ -76353,8 +79125,8 @@ function renderMarketIntelligence() {
         <div class="fp-section-sub">Données GSC mesurées · Opportunités calculées · Mouvements issus des observations de classement</div>
       </div>
       <div class="fp-section-actions">
-        <button class="fp-btn fp-btn-ghost fp-btn-sm" onclick="window.FP_MARKET_INTEL_API?.load().then(()=>render(STATE.currentSection))">⟳ Actualiser</button>
-        <button class="fp-btn fp-btn-primary fp-btn-sm" onclick="window.FP_MARKET_INTEL_API?.generateReport().then(r=>{if(!r?.ok)throw new Error(r?.error||'Rapport indisponible');showToast('success','Rapport de synthèse généré');window.FP_MARKET_INTEL_API.load().then(()=>render(STATE.currentSection))}).catch(e=>showToast('error',e?.message||'Échec de génération'))">Générer le rapport</button>
+        <button class="fp-btn fp-btn-ghost fp-btn-sm" onclick="window.FP_MARKET_INTEL_API?.load().then(()=>render())">⟳ Actualiser</button>
+        <button class="fp-btn fp-btn-primary fp-btn-sm" onclick="window.fpMiGenerateReport(this)">${fpT("📋 Enregistrer un rapport")}</button>
       </div>
     </div>
 
@@ -76362,16 +79134,16 @@ function renderMarketIntelligence() {
       trends.length>0
         ? fpT('{count} tendance(s) émergente(s) détectée(s). Score opportunité moyen : {score}/100.', {count:stats.emergingTrends||0,score:stats.avgOpportunityScore||0}) +
           (opportunities.length > 0 ? ' ' + fpT('{count} opportunité(s) à saisir dès maintenant.', {count:opportunities.length}) : '')
-        : 'Analyse du marché en cours. Les tendances et opportunités seront détectées automatiquement.',
+        : fpT('Aucune tendance mesurée pour le moment. Connectez Google Search Console et synchronisez vos données.'),
       ['Voir les opportunités', 'Analyser les concurrents', 'Générer rapport stratégique']
     )}
 
     <!-- STAT ROW -->
     <div class="fp-stat-row fp-mb-16">
-      ${statCard('Tendances détectées', String(trends.length), `dont ${stats.emergingTrends||0} émergentes`, 'up')}
-      ${statCard('Score moy. opport.', String(stats.avgOpportunityScore||0)+'/100', 'potentiel de croissance', stats.avgOpportunityScore>70?'up':'neutral')}
-      ${statCard('Opportunités', String(opportunities.length), 'à exploiter maintenant', 'up')}
-      ${statCard('Mouvements concurrents', String(movements.length), 'sur les observations disponibles', movements.length>0?'down':'neutral')}
+      ${statCard('Tendances détectées', String(trends.length), `dont ${stats.emergingTrends||0} émergentes`, trends.length>0?'up':'neutral')}
+      ${statCard('Score moy. opport.', opportunities.length>0 ? String(stats.avgOpportunityScore||0)+'/100' : '—', 'potentiel de croissance', stats.avgOpportunityScore>70?'up':'neutral')}
+      ${statCard('Opportunités', String(opportunities.length), 'calculées sur vos données', opportunities.length>0?'up':'neutral')}
+      ${statCard('Mouvements concurrents', String(movements.length), 'détectés ce mois', movements.length>0?'down':'neutral')}
       ${statCard('Signaux marché', String(signals.length), 'actifs', signals.filter(s=>s.severity==='critical').length>0?'down':'neutral')}
       ${statCard('Rapports de synthèse', String(reports.length), 'enregistrés', 'neutral')}
     </div>
@@ -76391,6 +79163,7 @@ function renderMarketIntelligence() {
         <!-- TOP TRENDS -->
         <div class="fp-card">
           <div class="fp-card-title" style="margin-bottom:12px">🔥 Top tendances</div>
+          ${trends.length===0 ? `<div style="text-align:center;padding:16px;color:var(--fp-text-muted);font-size:12px">${fpT('Aucune tendance mesurée. Connectez Google Search Console et synchronisez au moins deux périodes de 28 jours.')}</div>` : ''}
           ${trends.slice(0,5).map((t) => `
             <div style="display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid rgba(255,255,255,0.04)">
               ${trendDir(t.trend_direction)}
@@ -76408,6 +79181,7 @@ function renderMarketIntelligence() {
         <!-- TOP OPPORTUNITIES -->
         <div class="fp-card">
           <div class="fp-card-title" style="margin-bottom:12px">💎 Meilleures opportunités</div>
+          ${opportunities.length===0 ? `<div style="text-align:center;padding:16px;color:var(--fp-text-muted);font-size:12px">${fpT('Aucune opportunité calculée pour le moment.')}</div>` : ''}
           ${opportunities.slice(0,4).map((o) => `
             <div style="padding:10px 0;border-bottom:1px solid rgba(255,255,255,0.04)">
               <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin-bottom:4px">
@@ -76444,7 +79218,8 @@ function renderMarketIntelligence() {
     ` : activeTab==='trends' ? `
       <div class="fp-card">
         <div class="fp-card-title" style="margin-bottom:14px">📈 Tendances marché</div>
-        <div style="overflow-x:auto">
+        ${trends.length===0 ? `<div style="text-align:center;padding:24px;color:var(--fp-text-muted);font-size:12px">${fpT('Aucune tendance mesurée pour le moment. Connectez Google Search Console et synchronisez vos données.')}</div>` : ''}
+        <div style="overflow-x:auto;${trends.length===0?'display:none':''}">
           <table class="fp-data-table">
             <thead><tr><th>Mot-clé</th><th style="text-align:center">Direction</th><th style="text-align:center">Croissance</th><th style="text-align:center">Impressions (28 j)</th><th style="text-align:center">Score</th><th style="text-align:center">Compétition</th><th>Zone</th><th style="text-align:center">Émergent</th></tr></thead>
             <tbody>
@@ -76463,6 +79238,7 @@ function renderMarketIntelligence() {
         </div>
       </div>
     ` : activeTab==='opportunities' ? `
+      ${opportunities.length===0 ? `<div class="fp-card" style="text-align:center;padding:24px;color:var(--fp-text-muted);font-size:12px">${fpT('Aucune opportunité calculée pour le moment.')}</div>` : ''}
       <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px">
         ${opportunities.map((o) => `
           <div style="padding:16px;border-radius:12px;border:1px solid rgba(255,255,255,0.07);background:var(--fp-inner-card);border-top:3px solid ${o.score>=80?'var(--fp-success)':o.score>=60?'var(--fp-warning)':'var(--fp-text-faint)'}">
@@ -76477,7 +79253,7 @@ function renderMarketIntelligence() {
               ${o.timeframe?`<span style="font-size:9px;padding:2px 8px;border-radius:8px;background:var(--fp-track);color:var(--fp-text-faint)">${o.timeframe}</span>`:''}
             </div>
             ${o.estimated_traffic?`<div style="font-size:11px;color:var(--fp-success);font-weight:600">${fpT('📈 +{count} visites/mois estimées', {count:(o.estimated_traffic).toLocaleString(getLocale())})}</div>`:''}
-            <button class="fp-btn fp-btn-primary fp-btn-sm" style="width:100%;font-size:10px;margin-top:10px" onclick="_fpMQ(o.title||o.keyword||'Opportunité','Keywords','high',true)">⚡ Créer mission</button>
+            <button class="fp-btn fp-btn-primary fp-btn-sm" style="width:100%;font-size:10px;margin-top:10px" data-title="${escHtml(o.title||o.keyword||'Opportunité')}" onclick="window._fpMQ(this.dataset.title,'Keywords','high',true)">⚡ Créer mission</button>
           </div>
         `).join('')}
       </div>
@@ -76563,7 +79339,7 @@ function renderPermissions() {
       ${statCard('Rôles total', String(stats.totalRoles||0), 'système + personnalisés', 'up')}
       ${statCard('Rôles personnalisés', String(stats.customRoles||0), isUltra?'Add-on actif':'Add-on requis', isUltra?'up':'neutral')}
       ${statCard('Changements (7j)', String(stats.recentChanges||0), 'modifications de permissions', 'neutral')}
-      ${statCard('Alertes sécurité', String(stats.securityAlerts||0), 'dans les 24h', stats.securityAlerts>0?'down':'up')}
+      ${statCard('Accès refusés', String(stats.securityAlerts||0), 'dans les 24h', stats.securityAlerts>0?'down':'up')}
     </div>
 
     <!-- TABS — rendered by the global sub-nav (SUB_TABS config); do NOT duplicate here -->
@@ -76581,9 +79357,11 @@ function renderPermissions() {
                   ${r.is_system?`<span style="font-size:9px;padding:1px 6px;border-radius:6px;background:var(--fp-track);color:var(--fp-text-faint)">Système</span>`:`<span style="font-size:9px;padding:1px 6px;border-radius:6px;background:rgba(37,99,235,0.12);color:var(--fp-accent)">Personnalisé</span>`}
                 </div>
                 <div style="font-size:11px;color:var(--fp-text-faint)">${escHtml(r.description||'')}</div>
+                <div class="fp-role-perm-summary" style="font-size:10px;color:var(--fp-text-muted);margin-top:3px">${escHtml(_fpRolePermSummary(r))}</div>
               </div>
               <div style="text-align:right;font-size:11px;color:var(--fp-text-muted)">${r.member_count||0} membre${r.member_count!==1?'s':''}</div>
               ${!r.is_system&&isUltra?`
+                <button class="fp-btn fp-btn-ghost fp-btn-sm" style="font-size:10px" onclick="window._showCreateRoleModal('${escHtml(r.id)}')">Modifier</button>
                 <button class="fp-btn fp-btn-ghost fp-btn-sm" style="font-size:10px" onclick="window._showAssignRoleModal('${escHtml(r.id)}','${escHtml(r.name)}')">Attribuer</button>
                 <button class="fp-btn fp-btn-ghost fp-btn-sm" style="font-size:10px;color:var(--fp-danger)" onclick="window.FP_PERMISSIONS_API?.deleteRole('${escHtml(r.id)}').then(()=>{showToast('success','Rôle supprimé');window.FP_PERMISSIONS_API.load();render(STATE.currentSection)})">✕</button>
               `:''}
@@ -76625,7 +79403,8 @@ function renderPermissions() {
       </div>
     ` : activeTab==='matrix' ? `
       <div class="fp-card" style="overflow-x:auto">
-        <div class="fp-card-title" style="margin-bottom:14px">📊 Matrice de permissions</div>
+        <div class="fp-card-title" style="margin-bottom:4px">📊 Matrice de permissions</div>
+        <div style="font-size:11px;color:var(--fp-text-faint);margin-bottom:12px">${fpT('Référence des droits par défaut de chaque rôle FlowPoint.')}</div>
         <table class="fp-data-table">
           <thead>
             <tr>
@@ -76655,49 +79434,81 @@ function renderPermissions() {
         </table>
       </div>
     ` : `
-      <!-- AUDIT SECURITY -->
+      <!-- AUDIT D'ACCES : journal reel (/api/access/logs), jamais de constat invente -->
       <div class="fp-card">
-        <div class="fp-card-title" style="margin-bottom:14px">🔍 Audit de sécurité</div>
-        <div style="display:flex;flex-direction:column;gap:6px">
-          ${[
-            {icon:'✅', msg:'Aucune tentative d\'accès non autorisé (24h)', color:'var(--fp-success)'},
-            {icon:'✅', msg:'Tous les tokens API actifs valides', color:'var(--fp-success)'},
-            {icon:'⚠️', msg:'2 membres sans authentification MFA', color:'var(--fp-warning)'},
-            {icon:'✅', msg:'Dernière rotation des secrets : il y a 14 jours', color:'var(--fp-success)'},
-            {icon:'✅', msg:'Logs d\'audit activés — rétention 90 jours', color:'var(--fp-success)'},
-            {icon:'ℹ️', msg:'3 rôles personnalisés actifs (Ultra)', color:'var(--fp-accent)'},
-          ].map(item=>`
+        <div class="fp-card-title" style="margin-bottom:14px">🔍 ${fpT("Journal d'accès")}</div>
+        ${(() => {
+          const st = window._fpPermLogsState || (window._fpPermLogsState = { loading: false, loaded: false, error: '', logs: [] });
+          if (!st.loaded && !st.loading && !st.error) {
+            st.loading = true;
+            apiFetch('/api/access/logs?limit=50').then(r => { st.logs = Array.isArray(r?.logs) ? r.logs : []; st.loaded = true; })
+              .catch(() => { st.error = fpT('Impossible de charger le journal d’accès.'); })
+              .finally(() => { st.loading = false; if (STATE.route === 'permissions') render(STATE.currentSection); });
+          }
+          if (st.error) return `<div style="font-size:12px;color:var(--fp-text-muted)">${escHtml(st.error)}</div>`;
+          if (!st.loaded) return `<div style="font-size:12px;color:var(--fp-text-muted)">${fpT('Chargement…')}</div>`;
+          if (!st.logs.length) return `<div style="font-size:12px;color:var(--fp-text-muted)">${fpT('Aucune action enregistrée pour le moment.')}</div>`;
+          return `<div style="display:flex;flex-direction:column;gap:6px">${st.logs.map(l => `
             <div style="display:flex;align-items:center;gap:10px;padding:8px 12px;border-radius:8px;background:var(--fp-inner-card)">
-              <span style="font-size:14px">${item.icon}</span>
-              <span style="font-size:12px;color:${item.color}">${item.msg}</span>
-            </div>
-          `).join('')}
-        </div>
+              <span style="font-size:14px">${l.allowed === false ? '⛔' : '✅'}</span>
+              <span style="font-size:12px;flex:1;color:var(--fp-text)">${escHtml(l.action || '')} · ${escHtml(l.resource || '')}</span>
+              <span style="font-size:10px;color:var(--fp-text-faint)">${l.created_at ? new Date(l.created_at).toLocaleString(getLocale()) : ''}</span>
+            </div>`).join('')}</div>`;
+        })()}
       </div>
     `}
 
-    <div id="fp-role-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.75);z-index:1000;align-items:center;justify-content:center">
-      <div class="fp-card" style="width:420px;max-width:92vw;padding:24px">
-        <div style="font-size:16px;font-weight:700;margin-bottom:16px">+ Créer un rôle personnalisé</div>
-        <div style="display:flex;flex-direction:column;gap:10px">
-          <input id="role-name" class="fp-input" placeholder="Nom du rôle (ex: SEO Junior)"/>
-          <input id="role-desc" class="fp-input" placeholder="Description du rôle"/>
-          <input id="role-color" type="color" value="#6b7280" style="height:36px;border-radius:8px;border:1px solid var(--fp-border);background:transparent;cursor:pointer"/>
-        </div>
-        <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px">
-          <button class="fp-btn fp-btn-ghost" onclick="document.getElementById('fp-role-modal').style.display='none'">Annuler</button>
-          <button class="fp-btn fp-btn-primary" onclick="window._submitCreateRole()">Créer</button>
-        </div>
-      </div>
-    </div>
+    <div id="fp-role-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.75);z-index:1000;align-items:center;justify-content:center"></div>
   `;
 }
 
 // ── Permissions modal functions — must live at IIFE global scope (script tags
 // inside innerHTML are inert and never execute).
-window._showCreateRoleModal = function() {
+const _FP_PERM_RES_LABELS = { audits:'Audits', monitors:'Monitors', reports:'Rapports', keywords:'Mots-clés', competitors:'Concurrents', missions:'Missions', automation:'Automatisations', team:'Équipe', billing:'Facturation', integrations:'Intégrations', settings:'Paramètres', ai:'Assistant IA', exports:'Exports', api_keys:'Clés API' };
+const _FP_PERM_ACT_LABELS = { view:'Voir', create:'Créer', update:'Modifier', delete:'Supprimer', export:'Exporter', admin:'Admin' };
+const _FP_PERM_RES_DEFAULT = ['audits','monitors','reports','keywords','competitors','missions','automation','team','billing','integrations','settings','ai','exports','api_keys'];
+const _FP_PERM_ACT_DEFAULT = ['view','create','update','delete','export','admin'];
+function _fpRolePermSummary(r) {
+  const p = (r && r.permissions && typeof r.permissions === 'object' && !Array.isArray(r.permissions)) ? r.permissions : {};
+  const keys = Object.keys(p).filter(k => Array.isArray(p[k]) && p[k].length);
+  if (!keys.length) return 'Aucune permission définie';
+  const n = keys.reduce((t, k) => t + p[k].length, 0);
+  return keys.slice(0, 4).map(k => (_FP_PERM_RES_LABELS[k] || k) + ' : ' + p[k].map(a => (_FP_PERM_ACT_LABELS[a] || a).toLowerCase()).join(', ')).join(' · ')
+    + (keys.length > 4 ? ' · +' + (keys.length - 4) + ' ressource' + (keys.length - 4 > 1 ? 's' : '') : '') + '  (' + n + ' permission' + (n > 1 ? 's' : '') + ')';
+}
+window._showCreateRoleModal = function(roleId) {
   const el = document.getElementById('fp-role-modal');
-  if (el) el.style.display = 'flex';
+  if (!el) return;
+  const permData = (window.FP_DATA && window.FP_DATA.permissions) || {};
+  const resources = (permData.resources && permData.resources.length) ? permData.resources : _FP_PERM_RES_DEFAULT;
+  const actions = (permData.actions && permData.actions.length) ? permData.actions : _FP_PERM_ACT_DEFAULT;
+  const role = roleId ? (permData.roles || []).find(r => r.id === roleId && !(r.is_system ?? r.isSystem)) : null;
+  window._fpRoleEditId = role ? role.id : null;
+  const perms = (role && role.permissions && !Array.isArray(role.permissions)) ? role.permissions : {};
+  const color = (role && /^#[0-9a-fA-F]{6}$/.test(role.color || '')) ? role.color : '#6b7280';
+  el.innerHTML = `
+    <div class="fp-card" style="width:680px;max-width:94vw;max-height:92vh;overflow:auto;padding:24px">
+      <div style="font-size:16px;font-weight:700;margin-bottom:16px">${role ? fpT('Modifier le rôle') : fpT('+ Créer un rôle personnalisé')}</div>
+      <div style="display:flex;flex-direction:column;gap:10px">
+        <input id="role-name" class="fp-input" placeholder="Nom du rôle (ex: SEO Junior)" value="${escHtml(role ? role.name : '')}"/>
+        <input id="role-desc" class="fp-input" placeholder="Description du rôle" value="${escHtml(role ? (role.description || '') : '')}"/>
+        <label style="font-size:11px;color:var(--fp-text-muted)">${fpT('Couleur')}</label>
+        <input id="role-color" type="color" value="${color}" style="height:36px;border-radius:8px;border:1px solid var(--fp-border);background:transparent;cursor:pointer"/>
+        <div style="font-size:12px;font-weight:700;margin-top:6px">${fpT('Permissions par ressource')}</div>
+        <div style="overflow-x:auto;border:1px solid var(--fp-border);border-radius:8px">
+          <table class="fp-data-table" id="role-perm-matrix" style="margin:0">
+            <thead><tr><th>${fpT('Ressource')}</th>${actions.map(a => `<th style="text-align:center">${escHtml(_FP_PERM_ACT_LABELS[a] || a)}</th>`).join('')}</tr></thead>
+            <tbody>${resources.map(r => `<tr><td style="font-size:12px;font-weight:600">${escHtml(_FP_PERM_RES_LABELS[r] || r)}</td>${actions.map(a => `<td style="text-align:center"><input type="checkbox" data-res="${escHtml(r)}" data-act="${escHtml(a)}" aria-label="${escHtml((_FP_PERM_RES_LABELS[r] || r) + ' — ' + (_FP_PERM_ACT_LABELS[a] || a))}" ${Array.isArray(perms[r]) && perms[r].includes(a) ? 'checked' : ''}/></td>`).join('')}</tr>`).join('')}</tbody>
+          </table>
+        </div>
+        <div style="font-size:10px;color:var(--fp-text-faint);line-height:1.5">${fpT('Les permissions sont enregistrées avec le rôle et affichées dans la liste. Leur application automatique aux accès de chaque membre n’est pas encore active : le rôle attribué sert aujourd’hui de référence d’organisation.')}</div>
+      </div>
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px">
+        <button class="fp-btn fp-btn-ghost" onclick="document.getElementById('fp-role-modal').style.display='none'">Annuler</button>
+        <button class="fp-btn fp-btn-primary" id="role-submit" onclick="window._submitCreateRole()">${role ? fpT('Enregistrer') : fpT('Créer')}</button>
+      </div>
+    </div>`;
+  el.style.display = 'flex';
 };
 window._submitCreateRole = async function() {
   const nameEl  = document.getElementById('role-name');
@@ -76707,16 +79518,23 @@ window._submitCreateRole = async function() {
   const desc  = descEl  ? descEl.value.trim()  : '';
   const color = colorEl ? colorEl.value        : '#6b7280';
   if (!name) { showToast('error', fpT('Nom requis')); return; }
+  const permissions = {};
+  document.querySelectorAll('#role-perm-matrix input[type=checkbox][data-res]:checked').forEach(cb => {
+    (permissions[cb.dataset.res] = permissions[cb.dataset.res] || []).push(cb.dataset.act);
+  });
+  const editId = window._fpRoleEditId;
   try {
-    const r = await window.FP_PERMISSIONS_API.createRole({ name, description: desc, color });
+    const payload = { name, description: desc, color, permissions };
+    const r = editId ? await window.FP_PERMISSIONS_API.updateRole(editId, payload) : await window.FP_PERMISSIONS_API.createRole(payload);
     if (r && r.ok) {
       const el = document.getElementById('fp-role-modal');
       if (el) el.style.display = 'none';
-      showToast('success', fpT('Rôle créé !'));
+      window._fpRoleEditId = null;
+      showToast('success', fpT(editId ? 'Rôle modifié !' : 'Rôle créé !'));
       await window.FP_PERMISSIONS_API.load();
       render(STATE.currentSection);
     } else showToast('error', (r && r.error) || 'Erreur');
-  } catch(e) { showToast('error', String(e)); }
+  } catch(e) { showToast('error', (e && e.message) || String(e)); }
 };
 
 // ── Assign members to a custom role ─────────────────────────────────────────
@@ -77596,7 +80414,7 @@ function renderLocalDominationMaps() {
               <span style="font-size:9px;padding:2px 8px;border-radius:8px;background:rgba(37,99,235,0.1);color:var(--fp-accent)">${o.opportunity_type}</span>
               ${o.geo ? `<span style="font-size:9px;padding:2px 8px;border-radius:8px;background:var(--fp-track);color:var(--fp-text-faint)">📍 ${escHtml(o.geo)}</span>` : ''}
             </div>
-            <button class="fp-btn fp-btn-primary fp-btn-sm" style="width:100%;font-size:10px" onclick="_fpMQ(o.title||o.keyword||'Opportunité locale','Local SEO','high',true)">⚡ Créer mission</button>
+            <button class="fp-btn fp-btn-primary fp-btn-sm" style="width:100%;font-size:10px" data-title="${escHtml(o.title||o.keyword||'Opportunité locale')}" onclick="window._fpMQ(this.dataset.title,'Local SEO','high',true)">⚡ Créer mission</button>
           </div>
         `).join('')}
       </div>

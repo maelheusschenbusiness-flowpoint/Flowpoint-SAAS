@@ -4,6 +4,7 @@ import {
   getMarketDashboard, generateMarketReport, detectCompetitorMovements,
 } from "../services/market-intel-service.js";
 import { requireAddon } from "../middlewares/planGate.js";
+import { localizeMarketReport, resolveReportLocale } from "../services/market-report-i18n.js";
 import { canWrite } from "../middlewares/requireRole.js";
 
 const router = Router();
@@ -78,7 +79,8 @@ router.get("/market-intelligence/reports", async (req, res) => {
         LIMIT 20`,
       [org(req)]
     );
-    res.json({ reports: r.rows, count: r.rows.length, source: "saved_reports" });
+    const lang = resolveReportLocale(req.query["lang"], req.headers["accept-language"]);
+    res.json({ reports: r.rows.map(row => localizeMarketReport(row, lang)), count: r.rows.length, source: "saved_reports" });
   } catch (err) {
     res.status(503).json({ error: safeErrMsg(err), code: "MARKET_REPORTS_UNAVAILABLE" });
   }
@@ -94,7 +96,7 @@ router.get("/market-intelligence/reports/:id", async (req, res) => {
       [req.params["id"], org(req)]
     );
     if (!r.rows[0]) { res.status(404).json({ error: "Rapport introuvable." }); return; }
-    res.json({ report: r.rows[0] });
+    res.json({ report: localizeMarketReport(r.rows[0], resolveReportLocale(req.query["lang"], req.headers["accept-language"])) });
   } catch (err) {
     res.status(503).json({ error: safeErrMsg(err), code: "MARKET_REPORT_UNAVAILABLE" });
   }
@@ -103,7 +105,7 @@ router.get("/market-intelligence/reports/:id", async (req, res) => {
 router.post("/market-intelligence/report/generate", canWrite, async (req, res) => {
   try {
     const report = await generateMarketReport(org(req));
-    res.json({ ok: true, report });
+    res.json({ ok: true, report: localizeMarketReport(report, resolveReportLocale(req.query["lang"], req.headers["accept-language"])) });
   } catch (err) { res.status(500).json({ error: safeErrMsg(err) }); }
 });
 

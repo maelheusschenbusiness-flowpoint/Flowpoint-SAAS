@@ -1,6 +1,7 @@
 import { Router, type Request, type Response } from "express";
 import { createHash, createHmac, timingSafeEqual } from "crypto";
 import { randomBytes } from "crypto";
+import { canWrite } from "../middlewares/requireRole.js";
 import { BEHAVIORAL_SESSION_ID_FACTORY } from "../services/behavioral-session-id.js";
 import {
   trackBehaviorEvent, upsertSession, generateBehaviorInsights, getBehaviorInsights,
@@ -498,6 +499,39 @@ router.get("/behavioral/status", async (req: Request, res: Response) => {
   }
 });
 
+// ── GET /api/behavioral/sites ─────────────────────────────────────────────────
+/**
+ * Sites enregistres (jeton de snippet genere) de l'organisation appelante. Lecture seule, hors garde
+ * add-on comme /status : le tableau de bord s'en sert pour choisir le site actif des panneaux
+ * Behavioral AI / CRO / Revenue Leak. Aucun jeton n'est renvoye (seul le hash est stocke).
+ */
+router.get("/behavioral/sites", async (req: Request, res: Response) => {
+  const orgId = req.orgId ?? "default";
+  if (!orgId || orgId === "default") { res.status(401).json({ error: "Authentication required" }); return; }
+  try {
+    const { rows } = await orgDb(req)(
+      `SELECT t.site_url AS "siteUrl", t.created_at AS "createdAt", t.last_used_at AS "lastUsedAt",
+              (SELECT COUNT(*) FROM behavior_events e WHERE e.site_url = t.site_url AND e.org_id = t.org_id) AS "totalEvents"
+         FROM behavior_site_tokens t
+        WHERE t.org_id = $1
+        ORDER BY t.created_at DESC NULLS LAST
+        LIMIT 50`,
+      [orgId]
+    );
+    res.json({
+      ok: true,
+      sites: rows.map((r: Record<string, unknown>) => ({
+        siteUrl: String(r["siteUrl"] ?? ""),
+        createdAt: r["createdAt"] ?? null,
+        lastUsedAt: r["lastUsedAt"] ?? null,
+        totalEvents: Number(r["totalEvents"] ?? 0),
+      })),
+    });
+  } catch {
+    res.status(500).json({ error: "Failed to list behavioral sites" });
+  }
+});
+
 // Gate scoped to /behavioral/* only — must NOT be a path-less catch-all or it intercepts
 // every unmatched route that reaches this router (26+ route files mounted after it in index.ts).
 router.use("/behavioral", requireAddon("behavioralAI", "Behavioral AI"));
@@ -569,7 +603,7 @@ router.post("/behavioral/funnels/analyze", async (req: Request, res: Response) =
   }
 });
 
-router.post("/behavioral/generate-insights", async (req: Request, res: Response) => {
+router.post("/behavioral/generate-insights", canWrite, async (req: Request, res: Response) => {
   const { siteUrl } = req.body ?? {};
   const periodRaw = req.body?.periodDays ?? 7;
   const periodDays = Number(periodRaw);

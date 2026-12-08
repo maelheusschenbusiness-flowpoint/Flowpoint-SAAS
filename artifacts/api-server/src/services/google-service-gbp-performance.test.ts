@@ -46,11 +46,13 @@ describe("Google Business Profile Performance API request", () => {
     );
     const url = new URL(String(fetchMock.mock.calls[0]?.[0]));
     expect(url.searchParams.getAll("dailyMetrics")).toEqual([
+      "BUSINESS_IMPRESSIONS_DESKTOP_MAPS",
+      "BUSINESS_IMPRESSIONS_DESKTOP_SEARCH",
+      "BUSINESS_IMPRESSIONS_MOBILE_MAPS",
+      "BUSINESS_IMPRESSIONS_MOBILE_SEARCH",
       "CALL_CLICKS",
       "WEBSITE_CLICKS",
       "BUSINESS_DIRECTION_REQUESTS",
-      "BUSINESS_IMPRESSIONS_DESKTOP_MAPS",
-      "BUSINESS_IMPRESSIONS_MOBILE_MAPS",
     ]);
     expect(url.searchParams.get("dailyRange.start_date.day")).toBe("1");
     expect(url.searchParams.get("dailyRange.end_date.day")).toBe("8");
