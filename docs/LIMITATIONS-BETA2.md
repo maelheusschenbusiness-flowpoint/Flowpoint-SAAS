@@ -24,7 +24,7 @@ Ce document ne rouvre aucun chantier : il liste ce qui est volontairement limit�
 
 ## 3. Dépendances externes toujours bloquantes pour la vente
 
-`globalMonitoring`, `agencyPacks`, `crmIntegration` et `aiGbpPosting` restent `coming_soon` par décision du propriétaire ; `slaMonitoring`, `customDomain`, `ssoEnterprise`, `aiWorkflows`, `aiContentStrategist`, `abTestingAI`, `aiExecutiveReport`, `gbpSlots10` et `reviewIntelligence` sont également servis comme non achetables. SEO Content Decay Radar n'apparaît dans le catalogue que si sa variable de prix Stripe existe dans l'environnement.
+`globalMonitoring`, `agencyPacks`, `crmIntegration` et `aiGbpPosting` restent `coming_soon` par décision du propriétaire ; `slaMonitoring`, `customDomain`, `ssoEnterprise`, `aiContentStrategist` et `aiExecutiveReport` sont également servis comme non achetables. `aiWorkflows`, `abTestingAI`, `gbpSlots10` et `reviewIntelligence` ne sont plus publiés commercialement (statut `retired`, clés et droits conservés côté serveur). SEO Content Decay Radar n'apparaît dans le catalogue que si sa variable de prix Stripe existe dans l'environnement.
 
 ## 4. Hors périmètre signalé
 

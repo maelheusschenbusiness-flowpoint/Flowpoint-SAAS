@@ -458,6 +458,69 @@ export const FLAG_ADDONS = new Set([
 export const REMOVED_ADDONS = new Set<string>(["prioritySupport", "aiWorkspaceLaunch"]);
 
 /**
+ * Clés REMPLACÉES par le catalogue commercial cible (32 cartes / 8 sections) : plus aucune carte,
+ * aucune ligne de pricing, aucune publication dans /api/plans/catalog. Contrairement à
+ * REMOVED_ADDONS, la clé garde sa définition, son statut « bientôt » (COMING_SOON_ADDONS : jamais
+ * achetable, devis -> ADDON_COMING_SOON, activation -> 503) et SURTOUT ses droits acquis : une
+ * ligne org_addons existante continue d'être lue (GET /api/addons, quotas, requireAddon).
+ * gbpSlots10 -> Local Presence Optimizer / GBP Performance & Leads ; reviewIntelligence et
+ * abTestingAI / aiWorkflows -> nouvelles cartes du catalogue cible.
+ */
+export const RETIRED_ADDONS = new Set<string>(["gbpSlots10", "reviewIntelligence", "abTestingAI", "aiWorkflows"]);
+
+/**
+ * Fonctionnalités EXCLUSIVEMENT incluses dans un forfait : jamais une carte commerciale d'add-on
+ * (Billing, pricing.html, catalogue de cartes). Leurs clés, gardes serveur (requireAddon), droits
+ * par forfait (PLAN_INCLUDED_ADDONS) et l'API (includedByPlan) restent intacts ; elles restent
+ * visibles dans le comparatif des forfaits. Publiées par l'API avec showAsCard=false / inclusionOnly=true.
+ */
+export const INCLUSION_ONLY_ADDONS = new Set<string>([
+  "advancedSeoLab", "backlinkIntelligence", "whiteLabel", "enterprisePermissions", "advancedWebhooks",
+]);
+
+/**
+ * Quatre packs de quotas existants regroupés sous UNE carte « Additional Usage Packs »
+ * (Capacity & Storage). Mêmes clés, mêmes prix, mêmes produits Stripe, mêmes droits
+ * (QTY_ADDON_GRANTS) : seule l'interface change (un bouton ouvre la liste des 4 packs).
+ */
+export const USAGE_PACK_ADDONS: readonly string[] = ["auditsPack200", "auditsPack1000", "pdfPack200", "exportsPack1000"];
+export const USAGE_PACKS_CARD_ID = "additionalUsagePacks";
+export const USAGE_PACKS_CARD_NAME = "Additional Usage Packs";
+
+/**
+ * Catalogue commercial cible : 8 sections, 32 cartes principales (ordre = ordre d'affichage).
+ * Les identifiants sont des clés d'add-on, sauf USAGE_PACKS_CARD_ID (carte regroupée).
+ * Les crédits IA (aiCreditsPack*) restent dans leur interface d'achat séparée, hors cartes.
+ * Les add-ons « garde prix » (PRICE_GATED_ADDONS) figurent ici mais ne sont publiés/achetables
+ * que si leur variable de prix existe.
+ */
+export const COMMERCIAL_SECTIONS: ReadonlyArray<{ id: string; name: string; cards: readonly string[] }> = [
+  { id: "monitoring", name: "Monitoring", cards: ["monitorsPack10", "monitorsPack50", "globalMonitoring", "slaMonitoring"] },
+  { id: "seo", name: "SEO", cards: ["keywordDomination", "aiContentStrategist", "seoContentDecayRadar", "seoChangeImpact", "technicalSeoFixVerification", "organicCampaignTracker"] },
+  { id: "local-seo", name: "Local SEO", cards: ["localDominationMaps", "gbpPerformanceLeads", "localLandingOpportunities", "localPresenceOptimizer", "aiGbpPosting"] },
+  { id: "conversion", name: "Conversion", cards: ["aiCro", "conversionOpportunityEngine", "behavioralAI", "revenueLeak"] },
+  { id: "reporting", name: "Reporting", cards: ["agencyPacks", "aiExecutiveReport", "agencyPortfolioPriorities"] },
+  { id: "ai-intelligence", name: "AI Intelligence", cards: ["aiForecasting", "marketIntelligence"] },
+  { id: "capacity-storage", name: "Capacity & Storage", cards: ["extraSeats", "retention90d", "retention365d", USAGE_PACKS_CARD_ID] },
+  { id: "integrations-enterprise", name: "Integrations & Enterprise", cards: ["zapierIntegration", "crmIntegration", "customDomain", "ssoEnterprise"] },
+];
+
+/** Section commerciale d'une clé d'add-on portée par une carte (null : aucune carte, ex. inclus seulement). */
+export function getAddonCardSection(addonKey: string): string | null {
+  for (const section of COMMERCIAL_SECTIONS) {
+    if (section.cards.includes(addonKey)) return section.name;
+  }
+  if (USAGE_PACK_ADDONS.includes(addonKey)) return "Capacity & Storage";
+  return null;
+}
+
+/** Vrai quand l'add-on est une carte principale du catalogue (jamais inclus seulement, pack regroupé ou retiré). */
+export function isAddonShownAsCard(addonKey: string): boolean {
+  if (INCLUSION_ONLY_ADDONS.has(addonKey) || RETIRED_ADDONS.has(addonKey) || REMOVED_ADDONS.has(addonKey)) return false;
+  return COMMERCIAL_SECTIONS.some(section => section.cards.includes(addonKey));
+}
+
+/**
  * COMING_SOON_ADDONS — add-ons visible in the UI (roadmap) but NOT yet
  * available for purchase.  Activation is blocked at every layer:
  *   1. API  — POST /api/addons/:key/activate returns 503
@@ -737,6 +800,20 @@ const _STANDARD_PURCHASABLE = new Set<string>([
   // NOTE: "prioritySupport" removed — feature not implemented
 ]);
 
+/**
+ * Matrice de rétention (catalogue cible validé par le propriétaire) :
+ *   • retention90d  : achat STANDARD seulement ; inclus Pro et Ultra (PLAN_INCLUDED_ADDONS).
+ *   • retention365d : achat STANDARD et PRO ; inclus Ultra.
+ * Un plan qui INCLUT déjà la rétention ne peut pas l'acheter : aucun achat inutile.
+ * L'éligibilité n'est contrôlée qu'à l'activation et au devis (non rétroactive) : les lignes
+ * org_addons existantes et les droits inclus par forfait continuent de fonctionner.
+ */
+const _RETENTION_STANDARD_ONLY = new Set<string>(["retention90d"]);
+const _RETENTION_STANDARD_PRO = new Set<string>(["retention365d"]);
+const _CAPACITY_ALL_PLANS = new Set<string>(
+  [..._STANDARD_PURCHASABLE].filter(k => !_RETENTION_STANDARD_ONLY.has(k)),
+);
+
 const _PRO_EXCLUSIVE = new Set<string>([
   // NOTE: COMING_SOON_ADDONS must never appear here — they are not purchasable.
   // Removed: globalMonitoring, slaMonitoring, aiContentStrategist, abTestingAI,
@@ -751,16 +828,14 @@ const _PRO_EXCLUSIVE = new Set<string>([
   // enterprisePermissions / advancedWebhooks : inclus Pro/Ultra (PLAN_INCLUDED_ADDONS), non vendables.
 ]);
 
-const _ULTRA_EXCLUSIVE = new Set<string>([
-  // NOTE: agencyPacks, ssoEnterprise are COMING_SOON — not purchasable. aiWorkspaceLaunch is REMOVED.
-  "retention365d",
-]);
+// NOTE: agencyPacks, ssoEnterprise sont COMING_SOON — non achetables. aiWorkspaceLaunch est REMOVED.
+// retention365d n'est plus « Ultra exclusif » : inclus Ultra, achetable Standard et Pro (cf. ci-dessus).
 
 export const PLAN_ALLOWED_ADDONS: Record<string, ReadonlySet<string>> = {
-  standard: _STANDARD_PURCHASABLE,
-  pro:      new Set<string>([..._STANDARD_PURCHASABLE, ..._PRO_EXCLUSIVE]),
-  ultra:    new Set<string>([..._STANDARD_PURCHASABLE, ..._PRO_EXCLUSIVE, ..._ULTRA_EXCLUSIVE]),
-  agency:   new Set<string>([..._STANDARD_PURCHASABLE, ..._PRO_EXCLUSIVE, ..._ULTRA_EXCLUSIVE]),
+  standard: new Set<string>([..._CAPACITY_ALL_PLANS, ..._RETENTION_STANDARD_ONLY, ..._RETENTION_STANDARD_PRO]),
+  pro:      new Set<string>([..._CAPACITY_ALL_PLANS, ..._PRO_EXCLUSIVE, ..._RETENTION_STANDARD_PRO]),
+  ultra:    new Set<string>([..._CAPACITY_ALL_PLANS, ..._PRO_EXCLUSIVE]),
+  agency:   new Set<string>([..._CAPACITY_ALL_PLANS, ..._PRO_EXCLUSIVE]),
 };
 
 /** Returns true when a plan is allowed to purchase the given add-on key. */

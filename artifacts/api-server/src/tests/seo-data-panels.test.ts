@@ -23,7 +23,10 @@ describe.each(Object.entries(DASHBOARDS))("%s", (_n, src) => {
     }
     for (const fn of ["fpOpenKeywordDomination", "fpOpenAdvancedSeoLab", "fpOpenBacklinkIntelligence", "fpOpenMarketIntelligence"]) {
       expect(src).toContain(`window.${fn} = function`);
-      expect(src).toContain(`openFn:'${fn}'`);
+      // Advanced SEO Lab et Backlink Intelligence sont des fonctionnalités incluses sans carte commerciale
+      // (catalogue à 32 cartes) : leur panneau reste ouvrable (route + fonction), mais plus depuis une carte.
+      if (fn === "fpOpenAdvancedSeoLab" || fn === "fpOpenBacklinkIntelligence") expect(src).not.toContain(`openFn:'${fn}'`);
+      else expect(src).toContain(`openFn:'${fn}'`);
     }
   });
   it("un add-on inclus garde un bouton Ouvrir", () => {
@@ -42,9 +45,15 @@ describe.each(Object.entries(DASHBOARDS))("%s", (_n, src) => {
     }
   });
   it("ne modifie ni nom ni statut des add-ons du lot", () => {
-    for (const name of ["Advanced SEO Lab", "Keyword Domination Engine", "Backlink Intelligence", "AI Market Intelligence"]) {
+    for (const name of ["Keyword Domination Engine", "AI Market Intelligence"]) {
       expect(src).toContain(`name:'${name}'`);
     }
+    // Inclusions seules : pas de carte commerciale, mais clé, garde et panneau conservés.
+    for (const name of ["Advanced SEO Lab", "Backlink Intelligence"]) {
+      expect(src).not.toContain(`name:'${name}'`);
+    }
+    expect(src).toContain("window.navigate('advanced-seo-lab')");
+    expect(src).toContain("window.navigate('backlink-intelligence')");
   });
 });
 

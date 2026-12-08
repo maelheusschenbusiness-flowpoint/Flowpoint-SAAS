@@ -579,6 +579,10 @@
     "Tous les forfaits": "All plans",
     "✓ Inclus dans tous les forfaits": "✓ Included in all plans",
     "Add-ons à la carte": "Individual add-ons",
+    // ── pricing.html : catalogue cible (8 sections) et carte « Additional Usage Packs » ──
+    "Voir les packs →": "View packs →",
+    "Étendez vos quotas mensuels d'audits, de rapports PDF et d'exports avec des packs cumulables, choisis dans une liste unique.": "Extend your monthly audit, PDF report and export quotas with stackable packs, chosen from a single list.",
+    "Choisissez un pack de quotas, la quantité, puis ajoutez-le au panier : le paiement passe par le tunnel standard.": "Choose a quota pack and a quantity, then add it to your cart: payment goes through the standard checkout.",
     // ── pricing.html : cartes ajoutées (packs de capacité, add-ons à garde de prix) ──
     "Ajoutez 200 audits SEO par mois. Cumulable : chaque pack ajoute sa capacité.": "Add 200 SEO audits per month. Stackable: each pack adds its capacity.",
     "Ajoutez 1 000 audits SEO par mois pour les gros portefeuilles. Cumulable.": "Add 1,000 SEO audits per month for large portfolios. Stackable.",
@@ -1147,6 +1151,7 @@
     // Statuts des cartes add-ons (pricing.html) : listes de forfaits.
     [/^Achat : (.+)$/, function (m) { return 'Available on: ' + m[1].replace('Tous les forfaits', 'All plans'); }],
     [/^Inclus : (.+)$/, function (m) { return 'Included in: ' + m[1].replace('Tous les forfaits', 'All plans'); }],
+    [/^Dès (\d+(?:,\d+)?€)$/, function (m) { return 'From ' + m[1]; }],
     [/^✓ Inclus avec (.+)$/, function (m) { return '✓ Included with ' + m[1]; }],
     [/^Voir tous les add-ons \((\d+) de plus\)$/, function (m) { return 'View all add-ons (' + m[1] + ' more)'; }],
     [/^Voir toutes les fonctionnalités \((\d+) de plus\)$/, function (m) { return 'View all features (' + m[1] + ' more)'; }],
