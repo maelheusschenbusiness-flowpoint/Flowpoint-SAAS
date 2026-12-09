@@ -19,8 +19,9 @@
       ]
     },
     "production": {
-      "name": "flowpoint-public-audit-gateway-production",
+      "name": "flowpoint-audit-production",
       "vars": {
+        "BACKEND_ORIGIN": "https://flowpoint-marketing-staging.onrender.com",
         "PUBLIC_SITE_ORIGIN": "https://flowpoint.pro"
       },
       "routes": [
