@@ -1,0 +1,78 @@
+name: Marketing Render Staging CI
+
+on:
+  pull_request:
+    branches: [marketing-render-staging]
+    paths:
+      - "marketing/**"
+      - ".github/workflows/marketing-render-staging.yml"
+  push:
+    branches: [marketing-render-staging]
+    paths:
+      - "marketing/**"
+      - ".github/workflows/marketing-render-staging.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: marketing-render-staging-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-marketing:
+    name: Marketing checks, audit, SEO and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.26.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20.20.0
+          cache: pnpm
+          cache-dependency-path: marketing/pnpm-lock.yaml
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install marketing dependencies
+        working-directory: marketing
+        run: pnpm install --frozen-lockfile
+
+      - name: Check TypeScript
+        working-directory: marketing
+        run: pnpm run check
+
+      - name: Test public audit and gateway
+        working-directory: marketing
+        run: pnpm run test:public-audit
+
+      - name: Test production migration and Render job command
+        working-directory: marketing
+        run: pnpm run test:public-audit:migration
+
+      - name: Test production Worker target and environment
+        working-directory: marketing
+        run: pnpm run test:public-audit:config
+
+      - name: Test SEO metadata and route contracts
+        working-directory: marketing
+        run: pnpm run test:seo:metadata
+
+      - name: Test Render security and robots policy
+        working-directory: marketing
+        run: pnpm run test:render-security
+
+      - name: Build marketing production bundle
+        working-directory: marketing
+        run: pnpm run build
