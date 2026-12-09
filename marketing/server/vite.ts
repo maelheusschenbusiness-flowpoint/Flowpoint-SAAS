@@ -4,7 +4,7 @@ import { type Server } from "http";
 import viteConfig from "../vite.config";
 import fs from "fs";
 import path from "path";
-import { nanoid } from "nanoid";
+import { randomUUID } from "node:crypto";
 import { isPublicPath } from "./routes/public-paths";
 import { injectMetadata } from "./seo-metadata";
 import { getPublishedResourceArticles } from "@shared/resource-articles";
@@ -89,7 +89,7 @@ export async function setupVite(server: Server, app: Express) {
       let template = await fs.promises.readFile(clientTemplate, "utf-8");
       template = template.replace(
         `src="/src/main.tsx"`,
-        `src="/src/main.tsx?v=${nanoid()}"`,
+        `src="/src/main.tsx?v=${randomUUID()}"`,
       );
       const transformed = await vite.transformIndexHtml(url, template);
       const pathname = req.path;
