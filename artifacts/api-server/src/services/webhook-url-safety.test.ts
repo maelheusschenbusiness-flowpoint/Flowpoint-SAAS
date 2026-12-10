@@ -67,18 +67,26 @@ describe("validatePublicHttpsWebhook — IPv6 littérales", () => {
     expect(resolveCalls).toEqual([]);
   });
 
+  /**
+   * Une forme que `new URL` refuse (identifiant de zone, IPv6 sans crochets) est
+   * écartée dès l'analyse : le refus reste total et sans résolution DNS, mais le
+   * message est alors « URL invalide ». L'assertion couvre exactement les deux
+   * issues possibles, sans jamais accepter l'adresse.
+   */
+  const attendu = (raw: string) => {
+    try { new URL(raw); } catch { return { ok: false, error: "URL invalide" }; }
+    return { ok: false, error: IPV6_LITERAL_WEBHOOK_ERROR };
+  };
+
   it("refuse une IPv6 littérale avec identifiant de zone si l'URL est analysable", async () => {
     const raw = webhookUrl("[fe80::1%25eth0]");
-    let parsable = true;
-    try { new URL(raw); } catch { parsable = false; }
-    const res = await validatePublicHttpsWebhook(raw, spyResolve);
-    expect(res.ok).toBe(false);
-    if (parsable) expect(res).toEqual({ ok: false, error: IPV6_LITERAL_WEBHOOK_ERROR });
+    expect(await validatePublicHttpsWebhook(raw, spyResolve)).toEqual(attendu(raw));
     expect(resolveCalls).toEqual([]);
   });
 
   it("refuse une IPv6 littérale sans crochets sans résolution DNS", async () => {
-    expect((await validatePublicHttpsWebhook(webhookUrl("2606:4700:4700::1111"), spyResolve)).ok).toBe(false);
+    const raw = webhookUrl("2606:4700:4700::1111");
+    expect(await validatePublicHttpsWebhook(raw, spyResolve)).toEqual(attendu(raw));
     expect(resolveCalls).toEqual([]);
   });
 

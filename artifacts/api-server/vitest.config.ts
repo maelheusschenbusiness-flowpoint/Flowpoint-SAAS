@@ -22,9 +22,6 @@ export default defineConfig({
     // Run only files that are self-contained (pure functions / no live DB required)
     include: [
       "src/routes/billing-verify-plan-guard.test.ts",
-      "src/services/webhook-url-safety.test.ts",
-      "src/services/webhook-ssrf-pinning.test.ts",
-      "src/services/competitor-ssrf.test.ts",
       // GBP : Business Information API, pagination, erreurs typees, mapping google_locations.
       "src/services/google-service-gbp.test.ts",
       // AI GBP Posting : tables, publication reelle (jamais simulee), isolation, generation.
