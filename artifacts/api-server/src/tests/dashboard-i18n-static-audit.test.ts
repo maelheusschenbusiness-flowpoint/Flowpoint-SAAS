@@ -913,7 +913,9 @@ describe("private dashboard static English localization", () => {
     expect(dashboardSource).toContain("escHtml(ce.title)");
     expect(dashboardSource).toContain("escHtml(ce.notes)");
     expect(dashboardSource).toContain("escHtml(m.title)");
-    expect(dashboardSource).toContain("escHtml(m.category)");
+    // La categorie de mission est desormais affichee traduite (missionDisplayText, c6b117bc), toujours echappee.
+    expect(dashboardSource).toContain("escHtml(missionDisplayText(m, m.category))");
+    expect(dashboardSource).not.toMatch(/\$\{m\.category\}/);
     expect(dashboardSource).toContain("escHtml(ev.title)");
     expect(dashboardSource).toContain("escHtml(ev.notes||'')");
   });
@@ -2094,7 +2096,8 @@ describe("private dashboard static English localization", () => {
       "fpT(a.roi)",
       "escHtml(PREVIEW_MODE ? fpT(ws.name) : ws.name)",
       'data-addon-name="${escHtml(a.name)}"',
-      "const _ADDON_STRIPE_KEYS = Object.fromEntries(allAddons.map(a => [a.name, a.key]));",
+      // 4992c9a5 : carte « Additional Usage Packs » (usagePackDefs) ajoutee a l'index des cles.
+      "const _ADDON_STRIPE_KEYS = Object.fromEntries(allAddons.concat(usagePackDefs).map(a => [a.name, a.key]));",
       "escHtml(inv.addons)",
       "escHtml(inv.amount)",
       "STATE.billing?.nextAmount",

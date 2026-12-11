@@ -364,6 +364,7 @@ export default defineConfig({
       // Prix TEST des add-ons et parite des deux API du catalogue (jamais executes avant le 11/12/2026).
       "src/lib/addon-test-price-coverage.test.ts",
       "src/lib/addon-test-price-mappings.test.ts",
+      "src/tests/dashboard-i18n-static-audit.test.ts",
     ],
     environment: "node",
     // DETERMINISME : les fichiers ne s'executent pas en parallele.
