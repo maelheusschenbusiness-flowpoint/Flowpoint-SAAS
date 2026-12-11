@@ -361,6 +361,9 @@ export default defineConfig({
       "src/services/pdf-agency-report.test.ts",
       // Advanced Webhooks : client sortant anti-SSRF / DNS rebinding / redirections.
       "src/lib/safe-outbound-fetch.test.ts",
+      // Prix TEST des add-ons et parite des deux API du catalogue (jamais executes avant le 11/12/2026).
+      "src/lib/addon-test-price-coverage.test.ts",
+      "src/lib/addon-test-price-mappings.test.ts",
     ],
     environment: "node",
     // DETERMINISME : les fichiers ne s'executent pas en parallele.

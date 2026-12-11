@@ -73,6 +73,13 @@ const _ADDON_PRESENTATION: Record<string, { icon: string; unit: string }> = {
   aiGbpPosting:          { icon: "📱", unit: "publication IA GBP"   },
   localPresenceOptimizer: { icon: "📍", unit: "optimisation fiches GBP" },
   localLandingOpportunities: { icon: "📍", unit: "opportunités locales" },
+  // Retirees le 24/10 (f5ac6cda) puis remises au catalogue par 4992c9a5 sans leur presentation :
+  // /billing/plans les omettait alors que /plans/catalog les publie (mesure du 11/12/2026).
+  // Entrees d'origine (1a5e7f15) restaurees.
+  localDominationMaps:   { icon: "🗺️", unit: "cartes locales"        },
+  enterprisePermissions: { icon: "🔐", unit: "permissions avancées" },
+  advancedWebhooks:      { icon: "🔔", unit: "webhooks avancés"      },
+  zapierIntegration:     { icon: "⚡", unit: "Zapier + Make"         },
   // ── Conversion / IA ────────────────────────────────────────────────────────
   aiCro:                 { icon: "🚀", unit: "CRO IA"               },
   conversionOpportunityEngine: { icon: "📈", unit: "opportunités conversion" },
