@@ -14,7 +14,7 @@ import { Script } from "node:vm";
 const SCRIPT = readFileSync(join(process.cwd(), "../flowpoint-export/funnel-tracking.js"), "utf8");
 const FP_LID = "TestLeadFp_0000000004D";
 
-interface Options { path?: string; consent?: boolean; fpLid?: string | null; signupHidden?: boolean; withForm?: boolean; search?: string; stored?: Record<string, string> }
+interface Options { clock?: { t: number }; path?: string; consent?: boolean; fpLid?: string | null; signupHidden?: boolean; withForm?: boolean; search?: string; stored?: Record<string, string> }
 
 function executer(o: Options = {}) {
   const envois: Record<string, unknown>[] = [];
@@ -29,7 +29,12 @@ function executer(o: Options = {}) {
     envois.push(JSON.parse(init.body) as Record<string, unknown>);
     return { catch: () => undefined };
   };
+  const surFenetre: Record<string, Array<() => void>> = {};
+  const minuteries: Array<() => void> = [];
+  const horloge = o.clock ?? { t: 1_000_000 };
   const contexte: Record<string, unknown> = {
+    Date: { now: () => horloge.t },
+    setTimeout: (fn: () => void) => { minuteries.push(fn); return 0; },
     URL, URLSearchParams, JSON, Set, Element: class {}, HTMLAnchorElement: class {},
     crypto: { randomUUID: () => "11111111-1111-4111-8111-111111111111" },
     location: { pathname: o.path ?? "/signin.html", search: o.search ?? "", hostname: "app.flowpoint.pro", href: "https://app.flowpoint.pro/signin.html" },
@@ -51,12 +56,20 @@ function executer(o: Options = {}) {
     },
     localStorage: { getItem: (k: string) => local.get(k) ?? null, setItem: (k: string, v: string) => local.set(k, v) },
     sessionStorage: { getItem: (k: string) => session.get(k) ?? null, setItem: (k: string, v: string) => session.set(k, v) },
-    window: { fetch },
+    window: {
+      fetch,
+      addEventListener: (t: string, fn: () => void) => { (surFenetre[t] ??= []).push(fn); },
+      removeEventListener: (t: string, fn: () => void) => {
+        surFenetre[t] = (surFenetre[t] ?? []).filter((f) => f !== fn);
+      },
+    },
   };
   new Script(SCRIPT).runInNewContext(contexte);
   const saisir = () => (ecouteurs["input"] ?? []).forEach((fn) => fn());
   const fenetre = contexte["window"] as { fetch: (u: string, i: { body: string }) => unknown };
-  return { envois, saisir, local, fenetre };
+  const interagir = (t = "scroll") => (surFenetre[t] ?? []).slice().forEach((fn) => fn());
+  const avancer = () => minuteries.splice(0).forEach((fn) => fn());
+  return { envois, saisir, local, fenetre, interagir, avancer, horloge };
 }
 
 describe("page d'inscription : formulaire affiche, puis premiere saisie", () => {
@@ -93,7 +106,11 @@ describe("page d'inscription : formulaire affiche, puis premiere saisie", () => 
   });
 
   it("les autres pages gardent leur comportement", () => {
-    expect(executer({ path: "/pricing.html" }).envois.map((e) => e["etape"])).toEqual(["tarifs_vus"]);
+    // La page tarifs n'emet qu'apres un signal humain (voir plus bas).
+    const tarifs = executer({ path: "/pricing.html" });
+    expect(tarifs.envois).toHaveLength(0);
+    tarifs.horloge.t += 2500; tarifs.interagir();
+    expect(tarifs.envois.map((e) => e["etape"])).toEqual(["tarifs_vus"]);
     // checkout.html redirige vers signin.html, qui compte deja l'affichage : plus de double compte.
     expect(executer({ path: "/checkout.html" }).envois).toHaveLength(0);
     expect(executer({ path: "/dashboard.html" }).envois).toHaveLength(0);
@@ -176,5 +193,37 @@ describe("le crochet de la page d'inscription", () => {
     expect(hook).toContain('step === "signup_submitted"');
     expect(hook).toContain('step === "signup_failed"');
     expect(hook).not.toContain("= send;");
+  });
+});
+
+describe("vue de page : signal humain exige (filtre robots sans defi JS)", () => {
+  it("le simple chargement de la page d'accueil n'emet rien", () => {
+    const { envois } = executer({ path: "/", fpLid: FP_LID });
+    expect(envois).toHaveLength(0);
+  });
+
+  it("une interaction apres 2 s emet landing_vue une fois, avec interaction et duree", () => {
+    const r = executer({ path: "/", fpLid: FP_LID });
+    r.horloge.t += 3500;
+    r.interagir("scroll"); r.interagir("pointermove");
+    expect(r.envois).toHaveLength(1);
+    expect(r.envois[0]).toMatchObject({ etape: "landing_vue", interaction: true, dwellMs: 3500, fp_lid: FP_LID });
+  });
+
+  it("une interaction trop tot attend les 2 s avant d'emettre", () => {
+    const r = executer({ path: "/pricing.html", fpLid: FP_LID });
+    r.horloge.t += 300;
+    r.interagir("pointerdown");
+    expect(r.envois).toHaveLength(0);
+    r.horloge.t += 2000;
+    r.avancer();
+    expect(r.envois.map((e) => e["etape"])).toEqual(["tarifs_vus"]);
+    expect(r.envois[0]).toMatchObject({ interaction: true });
+  });
+
+  it("sans consentement, aucune vue meme apres interaction", () => {
+    const r = executer({ path: "/", consent: false, fpLid: FP_LID });
+    r.horloge.t += 5000; r.interagir();
+    expect(r.envois).toHaveLength(0);
   });
 });

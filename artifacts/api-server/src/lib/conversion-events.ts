@@ -23,12 +23,13 @@
  * immuable, horodatage compris, et refuse le contraire comme une collision
  * d'identifiant. Un horodatage regenere transforme un rejeu legitime en erreur.
  */
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { logger } from "./logger.js";
 
 /** Les etapes que ce module sait emettre. Le clic est prouve par Smartlead. */
 export type ConversionStage =
-  | "visit" | "signup_page" | "signup_started" | "signup" | "checkout" | "trial" | "paid";
+  | "visit" | "pricing_view" | "cta_click" | "signup_page" | "signup_started" | "signup"
+  | "checkout" | "trial" | "paid";
 
 /** La provenance de la preuve, telle qu'AI Lab la contraint. */
 export type ConversionSource = "marketing" | "saas" | "stripe";
@@ -54,6 +55,18 @@ export interface ConversionEvent {
 const DEFAULT_TIMEOUT_MS = 2000;
 
 const HEADER = "X-Flowpoint-Event-Secret";
+/**
+ * Signature horodatee : `t=<unix>,v1=HMAC-SHA256(secret, "<t>." + corps)`.
+ * Le moteur la verifie (fenetre +/-300 s) et refuse un rejeu capture hors
+ * fenetre ; l'ancien en-tete reste envoye pour les moteurs pas encore a jour.
+ */
+export const SIGNATURE_HEADER = "X-Flowpoint-Signature";
+
+export function signerCorps(secret: string, body: string, nowMs = Date.now()): string {
+  const t = Math.floor(nowMs / 1000);
+  const v1 = createHmac("sha256", secret).update(`${t}.${body}`).digest("hex");
+  return `t=${t},v1=${v1}`;
+}
 /** AI Lab refuse un secret plus court : le verifier ici evite un appel inutile. */
 const MIN_SECRET_LENGTH = 32;
 
@@ -154,16 +167,21 @@ export async function envoyerJalon(
   if (!jalonValide(event)) return { outcome: "invalid-input" };
 
   try {
+    const body = JSON.stringify({
+      event_id: event.eventId,
+      stage: event.stage,
+      source: event.source,
+      fp_lid: event.fpLid,
+      occurred_at: event.occurredAt,
+    });
     const response = await fetch(config.url, {
       method: "POST",
-      headers: { "Content-Type": "application/json", [HEADER]: config.secret },
-      body: JSON.stringify({
-        event_id: event.eventId,
-        stage: event.stage,
-        source: event.source,
-        fp_lid: event.fpLid,
-        occurred_at: event.occurredAt,
-      }),
+      headers: {
+        "Content-Type": "application/json",
+        [HEADER]: config.secret,
+        [SIGNATURE_HEADER]: signerCorps(config.secret, body),
+      },
+      body,
       signal: AbortSignal.timeout(timeoutMs ?? config.timeoutMs),
     });
 
