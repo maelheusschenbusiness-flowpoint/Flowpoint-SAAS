@@ -156,27 +156,32 @@ export const EXCLUSIONS = [
   // 11/12/2026 (base PostgreSQL 17 identique a la CI, execution en serie), ils
   // echouent : ce sont des DEFAUTS a corriger (test perime OU regression du
   // produit, a arbitrer fichier par fichier), PAS des exclusions d'environnement.
+  // audit-langues : sorti de quarantaine le 11/12 (base du cliquet abaissee, aucune hausse).
   // Ils ne sont pas desactives pour obtenir du vert : ils ne tournaient deja pas,
   // et la PR qui les met ici les liste comme defauts ouverts. Pour en lancer un :
   //   pnpm exec vitest run --config vitest.quarantaine.config.ts <fichier>
   // Retirer l'entree des que le fichier passe.
   ...[
-    ["src/lib/addon-catalog-ui.test.ts",
-      "12/12 echecs : attend l'ancien catalogue (33 add-ons, 35 offres ; 39/43 aujourd'hui) et des marqueurs de pricing.html disparus (_fpRenderAddonCards, fp-addon-catalog-loading, bloc de politique add-on)."],
+    // Defauts reels corriges dans la PR #605 (brouillon) : retirer ces deux entrees et celle de
+    // dashboard-i18n-static-audit a sa fusion (les tests y tournent deja en CI).
     ["src/lib/addon-test-price-coverage.test.ts",
-      "7 echecs : statuts attendus beta/retired contre coming_soon/not_sold_separately, offres standard absentes, et correction du prix TEST Local Presence Optimizer (plans.ts:245) non appliquee : regression possible du produit."],
+      "DEFAUT corrige par #605 : applyPriceGatedAddons ecrasait les prix TEST verifies (plans.ts) et 4 add-ons manquaient a /billing/plans ; assertions obsoletes alignees sur la matrice officielle dans #605."],
     ["src/lib/addon-test-price-mappings.test.ts",
-      "1 echec : localLandingOpportunities rend price_test_localLandingOpportunities au lieu du prix TEST verifie price_1UUTPc9eqtbj6iPBKZ9Zlbay : regression possible du produit."],
-    ["src/tests/audit-langues.test.ts",
-      "2 echecs du cliquet : la base est trop haute (ex. ai-workspace-launch.ts 0 < base 6) ; corriger avec node scripts/audit-langues.mjs --update-baseline apres revue."],
+      "DEFAUT corrige par #605 : localLandingOpportunities rendait la valeur brute de l'environnement au lieu du prix TEST verifie price_1UUTPc9eqtbj6iPBKZ9Zlbay."],
     ["src/tests/dashboard-i18n-static-audit.test.ts",
-      "3 echecs : chaines attendues absentes de dashboard.js (escHtml(m.category), _ADDON_STRIPE_KEYS figee, fragments francais traduits)."],
+      "DEFAUT corrige par #605 : toast 'Erreur : ... activation impossible' non localise (dashboard.js:11309) ; 2 litteraux obsoletes mis a jour dans #605."],
+    // Regression probable ou choix non documente, SOUMIS A L'ARBITRAGE DE L'UTILISATEUR : 4992c9a5
+    // (07/12) a remplace pricing.html et dashboard.js par les versions de Flowpoint ; les fonctions
+    // ci-dessous, propres a Test-Replit, ont disparu (absentes aussi de Flowpoint). Les restaurer touche
+    // la page de tarifs commerciale ; reecrire les tests entérinerait leur suppression.
+    ["src/lib/addon-catalog-ui.test.ts",
+      "A ARBITRER : 12 echecs ; rendu dynamique du catalogue (_fpRenderAddonCards, etat fp-addon-catalog-loading, statut price_unavailable, bloc de politique add-on) supprime de pricing.html par 4992c9a5 ; decomptes 33/35 devenus 39/43 (catalogue 32 cartes, voulu)."],
     ["src/tests/funnel-front-plan-direct.test.ts",
-      "4 echecs : window.selectPlan de pricing.html n'appelle plus goToCheckout() ni la garde addonCount === 0 ; script pricing-funnel.js non charge."],
+      "A ARBITRER : 4 echecs ; parcours A-01 (selectPlan -> goToCheckout() si panier vide) et chargement de pricing-funnel.js supprimes de pricing.html par 4992c9a5 ; pricing-funnel.js reste dans le depot sans etre charge."],
     ["src/tests/pricing-catalogue-course-d1.test.ts",
-      "2 echecs : la logique d'attente/relance du catalogue (D1) n'est plus presente dans pricing.html."],
+      "A ARBITRER : 2 echecs ; attente/relance du chargement du catalogue (D1, _fpCatalogPromise) supprimee de pricing.html par 4992c9a5."],
     ["src/tests/pricing-mobile.test.ts",
-      "1 echec : media query (max-width: 600px) de centrage mobile absente de pricing.html."],
+      "A ARBITRER : 1 echec ; centrage mobile de la carte mise en avant (matchMedia('(max-width: 600px)')) supprime de pricing.html par 4992c9a5."],
   ].map(([fichier, constat]) => ({
     fichier,
     raison: "QUARANTAINE (jamais execute avant le 11/12/2026, echoue) : " + constat,
