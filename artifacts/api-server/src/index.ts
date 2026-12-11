@@ -20,6 +20,7 @@ import { initPhase1Users } from "./services/init-phase1-users.js";
 import { reportSchemaGateStatus } from "./services/schema-gate-status.js";
 import { initAgentTables } from "./services/init-agent-tables.js";
 import { ensureGbpPerformanceSettingsSchema } from "./services/init-gbp-performance-settings.js";
+import { ensureGscOAuthSchema } from "./services/init-gsc-oauth-schema.js";
 import { ensureReplacementAddonTables } from "./services/init-replacement-addon-tables.js";
 import { startMonitorCron } from "./services/monitor-cron.js";
 import { startGBPPostScheduler } from "./services/gbp-posting-service.js";
@@ -210,6 +211,16 @@ async function main() {
       const client = await pool.connect();
       try {
         await ensureGbpPerformanceSettingsSchema(client);
+      } finally {
+        client.release();
+      }
+    });
+    // Meme reparation pour le schema OAuth Search Console (bloc v3 jamais rejoue
+    // quand le marqueur est pose) : additive, idempotente.
+    await runCriticalStartupStep("GSC OAuth schema", async () => {
+      const client = await pool.connect();
+      try {
+        await ensureGscOAuthSchema(client);
       } finally {
         client.release();
       }
