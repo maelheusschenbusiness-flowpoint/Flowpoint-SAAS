@@ -8,7 +8,7 @@ Aucun secret dans ce document : les valeurs se copient de Render à Render.
 |---|---|
 | Service actuel | `Flowpoint-Main` (`srv-d631rbonputs738jgjq0`), Oregon, Starter, branche `Flowpoint`, auto-déploiement sur commit, health check `/api/healthz` |
 | Base de production | Supabase, `eu-central-1` (Francfort) |
-| Domaine | `app.flowpoint.pro` → CNAME `flowpoint-saas-1.onrender.com` ; le « Cloudflare » visible est le CDN de **Render** (réponse `server: cloudflare`, `x-render-origin-server`), pas un proxy du compte du propriétaire. Pas de mode Under Attack ni de page de maintenance Cloudflare applicable |
+| Domaine | `app.flowpoint.pro` répond via Cloudflare (`server: cloudflare`, `x-render-origin-server: Render`, origine Oregon). **À confirmer par le propriétaire** : enregistrement DNS réel (CNAME vers `flowpoint-saas-1.onrender.com` ?), proxy orange du compte ou CDN Render, règles Cloudflare. Ne PAS utiliser le mode Under Attack comme page de maintenance |
 | TLS | Certificat géré par Render pour le domaine personnalisé ; HSTS `max-age=31536000; includeSubDomains` actif : **aucun repli HTTP possible** pendant un trou de certificat |
 | Pre-Deploy Render | Aucun configuré (volontaire, cf. `render.yaml`). Build : `pnpm install` + `pnpm run build`, sans `migrate` |
 | Schéma au démarrage | Chaque démarrage exécute des `CREATE … IF NOT EXISTS`/réparations idempotentes (`init*Tables`, RLS) — comportement **déjà celui de Main à chaque déploiement** |
@@ -22,8 +22,8 @@ Coupe (10 tâches, `BACKGROUND_JOB_NAMES`) : rappels de fin d'essai, relance e-m
 - Stripe : un seul endpoint LIVE (`app.flowpoint.pro`). Le nouveau service n'a **aucun** endpoint enregistré tant que le domaine n'est pas basculé → aucun événement ne lui parvient avant la bascule. Si l'URL du webhook LIVE est `app.flowpoint.pro`, ni l'URL ni le secret de signature ne changent.
 - Tâches de fond : nouveau service créé avec `DISABLE_BACKGROUND_JOBS=1` ; retirée **seulement après** suspension de l'ancien.
 - Base de production : le nouveau service utilise la même base ; aucune migration lancée (`migrate.mjs` non branché en Pre-Deploy) ; ne jamais exécuter `pnpm run migrate` pendant la bascule.
-- Déploiement Render : pendant tout déploiement, Render maintient brièvement l'ancienne et la nouvelle instance du **même** service (chevauchement déjà existant aujourd'hui).
-- Verrou applicatif (leader lock PostgreSQL) volontairement non ajouté : le pooler Supabase (mode session) rend les verrous de session peu fiables ; la séquence ci-dessous est la protection.
+- Déploiement Render : un déploiement à zéro interruption fait brièvement coexister deux instances du même service (chevauchement déjà existant aujourd'hui, jobs actifs sur les deux).
+- Verrou applicatif (leader lock PostgreSQL) non ajouté dans cette PR : choix à valider (les verrous de session sont fragiles derrière un pooler) ; la séquence ci-dessous est la protection.
 
 ## 3. Pré-requis (J-2 → J-0)
 1. PR `DISABLE_BACKGROUND_JOBS` fusionnée dans `Flowpoint` et déployée sur Main (aucun changement tant que la variable est absente).
@@ -45,7 +45,7 @@ Coupe (10 tâches, `BACKGROUND_JOB_NAMES`) : rappels de fin d'essai, relance e-m
 
 Coupure attendue : étapes 4→5 (retrait du domaine, propagation DNS à TTL 60 s, émission du certificat) ; ordre de quelques minutes. Les webhooks Stripe reçus pendant la coupure sont rejoués par Stripe (jusqu'à 3 jours).
 
-## 5. Retour arrière (testé sur l'environnement TEST le 2026-12-11)
+## 5. Retour arrière (procédure à répéter à blanc avant la bascule ; non encore testée sur Main)
 Avant l'étape 6 (ancien service encore intact) :
 1. Render : retirer le domaine de `flowpoint-main-fra`, le rattacher à `Flowpoint-Main` ; DNS : CNAME `app` → `flowpoint-saas-1.onrender.com`.
 2. Suspendre `flowpoint-main-fra`.
