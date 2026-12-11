@@ -110,18 +110,19 @@ const NEEDS_ORG_ID_SET = new Set(NEEDS_ORG_ID);
  * RLS is ENABLED + FORCED with NO public policies → implicit deny-all for
  * anon/authenticated roles.  The superuser pool (BYPASSRLS) is unaffected.
  *
- * These tables either contain sensitive tokens (pending_signups.token,
- * checkout_post_tokens.token_hash) or use a non-standard tenant key
- * (organization_members uses organization_id, not org_id) and are handled
- * separately by their own init files.
+ * These tables contain sensitive tokens (pending_signups.token) or are pure
+ * infrastructure, and carry no client-facing policy.
+ * NB: checkout_post_tokens n'en fait PAS partie : elle porte org_id et ses
+ * quatre policies tenant_* (init-checkout-post-tokens.ts) sont voulues. La
+ * classer ici faisait remonter un faux avertissement [SECURITY] a chaque
+ * demarrage ; elle est auditee comme table tenant (4 policies attendues).
  *
  * Adding them here ensures the catch-all loop in runRlsMigrationIfNeeded()
  * also applies FORCE RLS on every boot, making the deny-all explicit and
  * visible in Supabase Advisor as "protected, no client policies".
  */
-const BACKEND_ONLY_TABLES: readonly string[] = [
+export const BACKEND_ONLY_TABLES: readonly string[] = [
   "pending_signups",
-  "checkout_post_tokens",
   // Verrou de creation d'abonnement : ecrit par finalize-checkout via pool
   // (superuser), jamais par une session client.
   "checkout_subscription_claims",
@@ -367,7 +368,9 @@ export async function runRlsMigrationIfNeeded(): Promise<void> {
       // Uses organization_id key — handled by init-phase1-users.ts
       "organization_members",
       // Backend-only (no client policies)
-      "pending_signups", "checkout_post_tokens",
+      "pending_signups",
+      // Tenant-keyed (org_id) : 4 policies tenant_* attendues
+      "checkout_post_tokens",
       // api_keys — verified below; added to NEEDS_ORG_ID if org_id present
       "api_keys",
     ];
