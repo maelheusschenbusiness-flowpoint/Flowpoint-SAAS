@@ -27,6 +27,7 @@ import { initMissionsTables }    from "./services/init-missions.js";
 import { initAutomationTables }  from "./services/init-automation.js";
 import { initMonitorsTables }    from "./services/init-monitors.js";
 import { initDataTables }        from "./services/init-data-tables.js";
+import { ensureGscOAuthSchema } from "./services/init-gsc-oauth-schema.js";
 import { initPhase1Users } from "./services/init-phase1-users.js";
 import { stampSchemaGate } from "./services/schema-gate-status.js";
 import { findMisalignedOrgPolicies, TENANT_GUC } from "./services/rls-guc-repair.js";
@@ -135,7 +136,7 @@ async function migrate() {
   // Sans effet sur une base existante, ou organizations est deja la ; mais un
   // environnement ne pouvait pas etre recree depuis zero.
   section("[5/14] init-data-tables (tables de base)");
-  try { await initDataTables();  console.log("  ✓ init-data-tables done"); }
+  try { await initDataTables();  console.log("  ✓ init-data-tables done"); await ensureGscOAuthSchema(pool); console.log("  ✓ gsc oauth schema ensured"); }
   catch (err: any) { console.error(`  ✗ initDataTables: ${err.message}`); process.exit(1); }
 
   // ── 6–8. Domain tables ──────────────────────────────────────────────────────

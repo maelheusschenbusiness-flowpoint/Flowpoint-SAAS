@@ -208,6 +208,7 @@ export default defineConfig({
       "src/lib/addon-seo-content-decay-radar-gate.test.ts",
       "src/services/billing-quote.test.ts",
       "src/services/mailer-nodemailer10.test.ts",
+      "src/services/gsc-oauth-schema-db.test.ts",
       "src/services/billing-schedule.test.ts",
       "src/routes/white-label.test.ts",
       "src/services/addons-provisioning.test.ts",
