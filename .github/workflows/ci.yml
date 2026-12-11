@@ -93,6 +93,12 @@ jobs:
       - name: Installer les dependances
         run: pnpm install --frozen-lockfile
 
+      - name: Selection reelle de vitest = perimetre declare
+        # Compare `vitest list --filesOnly` au perimetre de vitest.exclusions.mjs :
+        # echoue si un test couvert par INCLUDE n'est pas selectionne (ex. cle
+        # `include` ecrasee dans vitest.config.ts, cas reel jusqu'au 11/12/2026).
+        run: node scripts/verifier-tests-orphelins.mjs --vitest
+
       - name: Preparer la base isolee
         # Les roles Supabase n'existent pas sur un PostgreSQL nu, et les
         # policies d'isolation les nomment. Sans eux, la migration poserait
