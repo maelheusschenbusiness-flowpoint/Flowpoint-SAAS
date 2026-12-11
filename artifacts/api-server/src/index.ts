@@ -18,7 +18,7 @@ import { initBehavioralCroTables } from "./services/init-behavioral-cro-tables.j
 import { loadBehavioralCorsAllowlist } from "./routes/behavioral.js";
 import { initCrmTables } from "./services/init-crm-tables.js";
 import { initGbpPostingTables } from "./services/init-gbp-posting-tables.js";
-import { startMonitorCron } from "./services/monitor-cron.js";
+import { startBackgroundJobs } from "./services/background-jobs.js";
 import { runCriticalStartupStep, getErrorCode, getSafeErrorMessage } from "./lib/startup-retry.js";
 
 const PORT = env.PORT;
@@ -464,47 +464,7 @@ async function main() {
   // ── All critical steps succeeded — safe to open port and start crons ────────
   const server = app.listen(PORT, () => {
     logger.info(`FlowPoint API listening on port ${PORT} (${env.NODE_ENV})`);
-    startMonitorCron();
-    import("./services/agency-report-scheduler.js")
-      .then(({ startAgencyReportScheduler }) => startAgencyReportScheduler())
-      .catch(err => logger.warn({ err }, "[agency-report-scheduler] not started"));
-
-    // GBP Posting : publication des posts programmes echus (appel Google reel, jamais simule).
-    import("./services/gbp-posting-service.js")
-      .then(({ startGBPPostScheduler }) => startGBPPostScheduler())
-      .catch((err) => logger.warn({ err }, "[gbp-posting] scheduler not started"));
-
-    // Durable recovery of AI usage writes that failed after provider consumption
-    // (idempotent replays — survives restarts, unlike in-process timers).
-    // Conversion B : relivre les jalons qu'AI Lab n'a pas encore accuses.
-    import("./lib/conversion-outbox.js")
-      .then(({ startConversionOutboxWorker }) => startConversionOutboxWorker())
-      .catch((err) => logger.warn({ err }, "[AI Lab] conversion outbox worker not started"));
-
-    import("./services/ai-engine.js")
-      .then(({ startAiUsageOutboxWorker }) => startAiUsageOutboxWorker())
-      .catch((err) => logger.warn({ err }, "[AI] usage outbox worker not started"));
-
-    // Cleanup cron: purge expired pending_signups and checkout_post_tokens every hour
-    setInterval(async () => {
-      const client = await pool.connect();
-      try {
-        const ps = await client.query(
-          `DELETE FROM pending_signups WHERE expires_at < NOW() - INTERVAL '1 hour' RETURNING token`
-        );
-        const ct = await client.query(
-          `DELETE FROM checkout_post_tokens WHERE expires_at < NOW() - INTERVAL '1 hour' RETURNING stripe_session_id`
-        );
-        if (ps.rowCount || ct.rowCount) {
-          logger.info({ purgedPendingSignups: ps.rowCount, purgedPostTokens: ct.rowCount },
-            "[signup-cleanup] Purged expired signup records");
-        }
-      } catch (e) {
-        logger.warn({ e }, "[signup-cleanup] Cleanup failed (non-fatal)");
-      } finally {
-        client.release();
-      }
-    }, 60 * 60 * 1000); // every hour
+    startBackgroundJobs(pool);
   });
 
   async function shutdown(signal: string) {
