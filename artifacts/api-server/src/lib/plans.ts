@@ -1122,7 +1122,11 @@ export function applyPriceGatedAddons(
     const test = gated.testPriceEnvVars.map((n) => (env[n] ?? "").trim()).find((v) => v !== "") ?? "";
     if (testMode ? !test : !live) continue;
     if (live) ADDON_PRICE_IDS[key] = live;
-    if (test) ADDON_PRICE_IDS_TEST[key] = test;
+    // Meme resolution que ADDON_PRICE_IDS_TEST : un identifiant VERIFIE du catalogue Stripe TEST
+    // prime, et une valeur Render perimee connue est corrigee. Sans cela, l'ouverture ecrasait
+    // la resolution par la valeur brute (prix TEST inexistant => achat impossible).
+    if (test) ADDON_PRICE_IDS_TEST[key] =
+      VERIFIED_TEST_ADDON_PRICE_IDS[key] ?? VERIFIED_TEST_ADDON_PRICE_CORRECTIONS[key]?.[test] ?? test;
     COMING_SOON_ADDONS.delete(key);
     VALIDATION_REQUIRED_ADDONS.delete(key);
     for (const planId of gated.plans ?? ["standard", "pro", "ultra", "agency"]) {

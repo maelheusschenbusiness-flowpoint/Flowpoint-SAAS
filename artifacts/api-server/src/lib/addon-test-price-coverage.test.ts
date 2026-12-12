@@ -76,7 +76,11 @@ it("uses the verified Conversion Opportunity Engine TEST price over a stale envi
   });
 });
 
-it("enables Custom Domain beta only on a configured TEST target and keeps it Ultra-only", async () => {
+// Decision produit (cloture Beta 2.0, plans.ts au-dessus de getAddonAvailability) : Custom Domain
+// reste « Bientot disponible » au catalogue MEME sur une cible TEST complete ; seul le predicat
+// des routes de provisionnement (isCustomDomainTestBetaEnabled) s'ouvre. Le test attendait l'ancien
+// statut beta (jamais execute avant le 11/12/2026).
+it("keeps Custom Domain Coming Soon on a configured TEST target, opens only the provisioning predicate, and keeps it Ultra-only", async () => {
   const disabled = await loadPlans();
   expect(disabled.getAddonAvailability("customDomain")).toBe("coming_soon");
 
@@ -89,14 +93,15 @@ it("enables Custom Domain beta only on a configured TEST target and keeps it Ult
   });
   const { FEATURE_FLAGS } = await import("./config.js");
 
-  expect(plans.getAddonAvailability("customDomain")).toBe("beta");
-  expect(plans.COMING_SOON_ADDONS.has("customDomain")).toBe(false);
-  expect(plans.BETA_ADDONS.has("customDomain")).toBe(true);
+  expect(plans.isCustomDomainTestBetaEnabled()).toBe(true);
+  expect(plans.getAddonAvailability("customDomain")).toBe("coming_soon");
+  expect(plans.COMING_SOON_ADDONS.has("customDomain")).toBe(true);
+  expect(plans.BETA_ADDONS.has("customDomain")).toBe(false);
   expect(plans.PLAN_INCLUDED_ADDONS.ultra.has("customDomain")).toBe(true);
   expect(plans.PLAN_INCLUDED_ADDONS.pro.has("customDomain")).toBe(false);
   expect(FEATURE_FLAGS.ultra.customDomain).toBe(true);
   expect(FEATURE_FLAGS.pro.customDomain).toBe(false);
-  expect(plans.getAddonPurchaseStatus("customDomain")).toBe("not_sold_separately");
+  expect(plans.getAddonPurchaseStatus("customDomain")).toBe("coming_soon");
   expect(plans.getAddonSeparateSalePlans("customDomain")).toEqual([]);
   expect(plans.getAddonPurchasablePlans("customDomain")).toEqual([]);
   expect(plans.isPlanAllowedAddon("standard", "customDomain")).toBe(false);
@@ -114,19 +119,16 @@ it("enables Custom Domain beta only on a configured TEST target and keeps it Ult
       inclusionPlan: plan,
       addons: { customDomain: true },
       trialEligible: false,
-    })).toThrow("ADDON_NOT_SOLD_SEPARATELY");
+    })).toThrow("ADDON_COMING_SOON");
   }
-  const ultraQuote = createBillingQuote({
+  // Meme sur Ultra (qui l'inclut), un module « Bientot disponible » ne se devise pas : la garde
+  // COMING_SOON de createBillingQuote precede l'inclusion (decision Beta 2.0 ci-dessus).
+  expect(() => createBillingQuote({
     plan: "",
     inclusionPlan: "ultra",
     addons: { customDomain: true },
     trialEligible: false,
-  });
-  expect(ultraQuote.lines.find((line) => line.key === "customDomain")).toMatchObject({
-    kind: "addon",
-    includedInPlan: true,
-    amountMinor: 0,
-  });
+  })).toThrow("ADDON_COMING_SOON");
 });
 
 it("keeps Custom Domain Coming Soon on a LIVE Stripe key even with Render configuration", async () => {
@@ -156,7 +158,8 @@ it("corrects the stale Local Presence Optimizer TEST price only when configured"
   const { createBillingQuote } = await import("../services/billing-quote.js");
   const quote = createBillingQuote({
     plan: "",
-    inclusionPlan: "standard",
+    // Matrice officielle : Local Presence Optimizer Pro/Ultra seulement (plans.ts, PRICE_GATED_ADDONS).
+    inclusionPlan: "pro",
     addons: { localPresenceOptimizer: true },
     trialEligible: false,
   });
@@ -187,7 +190,8 @@ it("builds quote-only lines for all eight replacement add-ons with TEST price ma
   for (const key of Object.keys(variables)) {
     const quote = createBillingQuote({
       plan: "",
-      inclusionPlan: "standard",
+      // "pro" : seul forfait commun aux huit (Local Presence Optimizer est Pro/Ultra seulement).
+      inclusionPlan: "pro",
       addons: { [key]: true },
       trialEligible: false,
     });
@@ -236,7 +240,9 @@ it("keeps offer lifecycle separate from active-mode purchase readiness", async (
   expect(plans.getAddonPurchaseStatus("backlinkIntelligence")).toBe("not_sold_separately");
   expect(plans.getAddonPurchaseStatus("customDomain")).toBe("coming_soon");
   expect(plans.getAddonPurchaseStatus("whiteLabel")).toBe("included");
-  expect(plans.getAddonPurchaseStatus("advancedWebhooks")).toBe("retired");
+  // advancedWebhooks : inclus seul (Pro/Ultra), plus une cle retiree (catalogue 4992c9a5).
+  expect(plans.RETIRED_ADDONS.has("advancedWebhooks")).toBe(false);
+  expect(plans.getAddonPurchaseStatus("advancedWebhooks")).toBe("not_sold_separately");
 });
 
 it("keeps historical packs absent and unpriced TEST purchases blocked", async () => {
@@ -305,7 +311,8 @@ it("advertises a TEST add-on for purchase only after a TEST price is configured"
   const plans = await loadPlans({
     STRIPE_TEST_PRICE_ID_ADDON_KDE: "price_test_keyword",
   });
-  expect(plans.getAddonPurchasablePlans("keywordDomination")).toEqual(["standard", "pro", "ultra"]);
+  // Matrice officielle (4992c9a5) : Keyword Domination Pro/Ultra, pas Standard.
+  expect(plans.getAddonPurchasablePlans("keywordDomination")).toEqual(["pro", "ultra"]);
   expect(plans.getAddonPurchasablePlans("aiCreditsPack50k")).toEqual([]);
 });
 
@@ -329,10 +336,12 @@ it("publishes identical mode-aware purchasable tiers from both catalogue APIs", 
   }));
   const plans = await loadPlans(env);
 
-  expect(plans.getAddonPurchasablePlans("keywordDomination")).toEqual(["standard", "pro", "ultra"]);
-  // Modules BETA (decision proprietaire) : achetables hors Ultra (inclus), jamais coming_soon.
-  expect(plans.getAddonPurchasablePlans("behavioralAI")).toEqual(["standard", "pro"]);
-  expect(plans.getAddonPurchasablePlans("aiForecasting")).toEqual(["standard", "pro"]);
+  // Matrice officielle (4992c9a5) : Keyword Domination Pro/Ultra, pas Standard.
+  expect(plans.getAddonPurchasablePlans("keywordDomination")).toEqual(["pro", "ultra"]);
+  // Modules BETA (decision proprietaire) : jamais coming_soon ; inclus Ultra ; la matrice officielle
+  // (plans.ts, exceptions « pas Standard ») les retire de Standard : achetables en Pro seulement.
+  expect(plans.getAddonPurchasablePlans("behavioralAI")).toEqual(["pro"]);
+  expect(plans.getAddonPurchasablePlans("aiForecasting")).toEqual(["pro"]);
   expect(plans.getAddonAvailability("behavioralAI")).toBe("beta");
   expect(plans.getAddonAvailability("aiForecasting")).toBe("beta");
   expect(plans.getAddonPurchasablePlans("retention90d")).toEqual(["standard"]);
@@ -398,7 +407,9 @@ it("publishes identical mode-aware purchasable tiers from both catalogue APIs", 
   expect(proPlan.addons).not.toEqual(proPlan.includedAddons);
   expect(catalogResponse.body.addons.find((addon: { key: string }) => addon.key === "customDomain"))
     .toMatchObject({ availability: "coming_soon", includedByPlan: { ultra: true }, purchaseStatus: "coming_soon" });
-  expect(catalogResponse.body.addons.some((addon: { key: string }) => addon.key === "advancedWebhooks")).toBe(false);
+  // Depuis 4992c9a5 (INCLUSION_ONLY_ADDONS, plans.ts) : publie par l'API, mais jamais comme carte.
+  expect(catalogResponse.body.addons.find((addon: { key: string }) => addon.key === "advancedWebhooks"))
+    .toMatchObject({ showAsCard: false, inclusionOnly: true, allowedPlans: [], purchaseStatus: "not_sold_separately" });
   expect(catalogResponse.body.plans.find((plan: { id: string }) => plan.id === "pro").includedAddons)
     .toContain("advancedWebhooks");
   expect(catalogResponse.body.plans.find((plan: { id: string }) => plan.id === "pro").includedAddons)

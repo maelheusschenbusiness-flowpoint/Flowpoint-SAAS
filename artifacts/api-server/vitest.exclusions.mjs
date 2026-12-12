@@ -162,26 +162,22 @@ export const EXCLUSIONS = [
   //   pnpm exec vitest run --config vitest.quarantaine.config.ts <fichier>
   // Retirer l'entree des que le fichier passe.
   ...[
-    // Defauts reels corriges dans la PR #605 (brouillon) : retirer ces deux entrees et celle de
-    // dashboard-i18n-static-audit a sa fusion (les tests y tournent deja en CI).
-    ["src/lib/addon-test-price-coverage.test.ts",
-      "DEFAUT corrige par #605 : applyPriceGatedAddons ecrasait les prix TEST verifies (plans.ts) et 4 add-ons manquaient a /billing/plans ; assertions obsoletes alignees sur la matrice officielle dans #605."],
-    ["src/lib/addon-test-price-mappings.test.ts",
-      "DEFAUT corrige par #605 : localLandingOpportunities rendait la valeur brute de l'environnement au lieu du prix TEST verifie price_1UUTPc9eqtbj6iPBKZ9Zlbay."],
-    ["src/tests/dashboard-i18n-static-audit.test.ts",
-      "DEFAUT corrige par #605 : toast 'Erreur : ... activation impossible' non localise (dashboard.js:11309) ; 2 litteraux obsoletes mis a jour dans #605."],
-    // Regression probable ou choix non documente, SOUMIS A L'ARBITRAGE DE L'UTILISATEUR : 4992c9a5
+    // addon-test-price-coverage, addon-test-price-mappings et dashboard-i18n-static-audit :
+    // sortis de quarantaine par #605 (defauts corriges, ils tournent en CI).
+    // Regression probable ou choix non documente, DECISION UTILISATEUR DU 12/12/2026 : maintenus
+    // en quarantaine, tests et echecs conserves, assertions NON reecrites ; restauration eventuelle
+    // dans une PR distincte. Aucune nouvelle exclusion autorisee. Origine : 4992c9a5
     // (07/12) a remplace pricing.html et dashboard.js par les versions de Flowpoint ; les fonctions
     // ci-dessous, propres a Test-Replit, ont disparu (absentes aussi de Flowpoint). Les restaurer touche
     // la page de tarifs commerciale ; reecrire les tests entérinerait leur suppression.
     ["src/lib/addon-catalog-ui.test.ts",
-      "A ARBITRER : 12 echecs ; rendu dynamique du catalogue (_fpRenderAddonCards, etat fp-addon-catalog-loading, statut price_unavailable, bloc de politique add-on) supprime de pricing.html par 4992c9a5 ; decomptes 33/35 devenus 39/43 (catalogue 32 cartes, voulu)."],
+      "MAINTENU (decision utilisateur 12/12) : 12 echecs ; rendu dynamique du catalogue (_fpRenderAddonCards, etat fp-addon-catalog-loading, statut price_unavailable, bloc de politique add-on) supprime de pricing.html par 4992c9a5 ; decomptes 33/35 devenus 39/43 (catalogue 32 cartes, voulu)."],
     ["src/tests/funnel-front-plan-direct.test.ts",
-      "A ARBITRER : 4 echecs ; parcours A-01 (selectPlan -> goToCheckout() si panier vide) et chargement de pricing-funnel.js supprimes de pricing.html par 4992c9a5 ; pricing-funnel.js reste dans le depot sans etre charge."],
+      "MAINTENU (decision utilisateur 12/12) : 4 echecs ; parcours A-01 (selectPlan -> goToCheckout() si panier vide) et chargement de pricing-funnel.js supprimes de pricing.html par 4992c9a5 ; pricing-funnel.js reste dans le depot sans etre charge."],
     ["src/tests/pricing-catalogue-course-d1.test.ts",
-      "A ARBITRER : 2 echecs ; attente/relance du chargement du catalogue (D1, _fpCatalogPromise) supprimee de pricing.html par 4992c9a5."],
+      "MAINTENU (decision utilisateur 12/12) : 2 echecs ; attente/relance du chargement du catalogue (D1, _fpCatalogPromise) supprimee de pricing.html par 4992c9a5."],
     ["src/tests/pricing-mobile.test.ts",
-      "A ARBITRER : 1 echec ; centrage mobile de la carte mise en avant (matchMedia('(max-width: 600px)')) supprime de pricing.html par 4992c9a5."],
+      "MAINTENU (decision utilisateur 12/12) : 1 echec ; centrage mobile de la carte mise en avant (matchMedia('(max-width: 600px)')) supprime de pricing.html par 4992c9a5."],
   ].map(([fichier, constat]) => ({
     fichier,
     raison: "QUARANTAINE (jamais execute avant le 11/12/2026, echoue) : " + constat,

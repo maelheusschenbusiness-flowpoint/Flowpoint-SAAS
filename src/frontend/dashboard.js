@@ -11306,7 +11306,7 @@ function renderBilling() {
         cart.addons[key] = _qty;
         localStorage.setItem('fp_cart', JSON.stringify(cart));
         window.location.href = '/pricing.html?from=dashboard&addon=' + encodeURIComponent(key);
-      } catch(e) { showToast('error', 'Erreur : ' + ((e && e.message) || 'activation impossible')); }
+      } catch(e) { showToast('error', fpT('Erreur : ') + ((e && e.message) || fpT('activation impossible'))); }
     };
     window.fpShowAddonDetail = function(idx) {
       const a = window._fpAllAddons[idx];
