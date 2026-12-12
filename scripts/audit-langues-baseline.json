@@ -13,10 +13,6 @@
       "compte": 6,
       "raison": "heritage : messages d'erreur en francais, a traduire"
     },
-    "artifacts/api-server/src/routes/ai-workspace-launch.ts": {
-      "compte": 6,
-      "raison": "heritage : messages d'erreur en francais, a traduire"
-    },
     "artifacts/api-server/src/routes/ai.ts": {
       "compte": 4,
       "raison": "heritage : messages d'erreur en francais, a traduire"
@@ -168,7 +164,7 @@
   },
   "pages": {
     "pricing.html": {
-      "compte": 43,
+      "compte": 13,
       "raison": "heritage : texte francais sans entree PUBLIC_ENGLISH, a ajouter"
     }
   }

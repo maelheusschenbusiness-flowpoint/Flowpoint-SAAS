@@ -93,6 +93,12 @@ jobs:
       - name: Installer les dependances
         run: pnpm install --frozen-lockfile
 
+      - name: Selection reelle de vitest = perimetre declare
+        # Compare `vitest list --filesOnly` au perimetre de vitest.exclusions.mjs :
+        # echoue si un test couvert par INCLUDE n'est pas selectionne (ex. cle
+        # `include` ecrasee dans vitest.config.ts, cas reel jusqu'au 11/12/2026).
+        run: node scripts/verifier-tests-orphelins.mjs --vitest
+
       - name: Preparer la base isolee
         # Les roles Supabase n'existent pas sur un PostgreSQL nu, et les
         # policies d'isolation les nomment. Sans eux, la migration poserait
@@ -161,6 +167,50 @@ jobs:
         working-directory: artifacts/api-server
         if: always()
         run: node ../../scripts/verifier-tests-ignores.mjs resultats-ci.json
+
+      - name: Preuve d'execution vitest (metadonnees)
+        # Accompagne resultats-ci.json (rapport JSON vitest : fichiers, tests, etats,
+        # compteurs) du SHA reellement teste et de l'identite du run. Format :
+        # docs/perimetre-vitest-2026-12-11/ARTEFACT-CI.md.
+        working-directory: artifacts/api-server
+        if: always()
+        env:
+          SHA_PR: ${{ github.event.pull_request.head.sha }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const e = process.env;
+            let r = null;
+            try { r = JSON.parse(fs.readFileSync("resultats-ci.json", "utf8")); } catch {}
+            const fichiers = r ? r.testResults.map((t) => t.name.split("/artifacts/api-server/").pop()) : [];
+            fs.writeFileSync("resultats-ci.meta.json", JSON.stringify({
+              schema: "flowpoint.vitest-ci-meta/1",
+              sha: e.SHA_PR || e.GITHUB_SHA,
+              github_sha: e.GITHUB_SHA,
+              ref: e.GITHUB_REF,
+              run_id: Number(e.GITHUB_RUN_ID),
+              run_attempt: Number(e.GITHUB_RUN_ATTEMPT),
+              repository: e.GITHUB_REPOSITORY,
+              rapport_present: !!r,
+              succes: r ? r.success : false,
+              fichiers: fichiers.length,
+              tests: r ? { total: r.numTotalTests, reussis: r.numPassedTests, echoues: r.numFailedTests,
+                           ignores: r.numPendingTests, todo: r.numTodoTests } : null,
+              genere_le: new Date().toISOString(),
+            }, null, 2));
+          '
+          cat resultats-ci.meta.json
+
+      - name: Publier l'artefact vitest
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vitest-resultats-${{ github.event.pull_request.head.sha || github.sha }}
+          path: |
+            artifacts/api-server/resultats-ci.json
+            artifacts/api-server/resultats-ci.meta.json
+          retention-days: 90
+          if-no-files-found: warn
 
       - name: Audit des dependances de production (informatif)
         # NON BLOQUANT pour l'instant : l'audit du 08/11/2026 remonte 2 failles

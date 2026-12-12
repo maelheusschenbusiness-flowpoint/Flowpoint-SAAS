@@ -14,9 +14,25 @@
  * entree sans raison, ou qui ne designe plus aucun fichier, fait echouer aussi
  * (sinon la liste pourrirait en silence).
  *
- *   node scripts/verifier-tests-orphelins.mjs
+ * Depuis le 11/12/2026, deux controles de plus, parce que le glob ci-dessus etait
+ * MORT : une seconde cle `include: [ ...248 fichiers ]` dans l'objet `test` de
+ * vitest.config.ts ecrasait `include: INCLUDE` (en JavaScript, la derniere cle
+ * d'un litteral gagne), et 219 fichiers de test ne tournaient pas alors que ce
+ * script affichait « aucun orphelin » :
+ *   1. statique (toujours) : `vitest.config.ts` doit declarer `include` et
+ *      `exclude` UNE seule fois, sous la forme `include: INCLUDE` et une
+ *      exclusion construite depuis EXCLUSIONS ;
+ *   2. reel (`--vitest`, apres `pnpm install`) : la liste des fichiers que
+ *      vitest selectionne VRAIMENT (`vitest list --filesOnly --json`) doit etre
+ *      exactement celle que ce script attend. Ce controle ne lit plus le texte
+ *      de la configuration : il attrape toute autre forme d'ecrasement.
+ *
+ *   node scripts/verifier-tests-orphelins.mjs            # statique, sans dependances
+ *   node scripts/verifier-tests-orphelins.mjs --vitest   # + selection reelle de vitest
  */
-import { readdirSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, statSync, mkdtempSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { tmpdir } from "node:os";
 import { join, relative, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { INCLUDE, EXCLUSIONS } from "../artifacts/api-server/vitest.exclusions.mjs";
@@ -68,12 +84,72 @@ for (const e of exclus) {
 }
 
 const orphelins = [];
-let nbExecutes = 0;
+const attendus = [];
 for (const f of fichiers) {
   const exclu = exclus.some((e) => e.re.test(f));
   const execute = !exclu && inclus.some((re) => re.test(f));
-  if (execute) nbExecutes += 1;
+  if (execute) attendus.push(f);
   else if (!exclu) orphelins.push(f);
+}
+const nbExecutes = attendus.length;
+
+// ── 1. Controle statique de vitest.config.ts ─────────────────────────────────
+// Chaque cle de perimetre doit apparaitre une seule fois, et sous la forme qui la relie a
+// vitest.exclusions.mjs. Une seconde cle ecrase silencieusement la premiere.
+const config = readFileSync(resolve(racine, "vitest.config.ts"), "utf8")
+  .replace(/\/\*[\s\S]*?\*\//g, "")
+  .replace(/(^|[^:"'])\/\/.*$/gm, "$1");
+for (const cle of ["include", "exclude"]) {
+  const n = (config.match(new RegExp(`\\b${cle}\\s*:`, "g")) ?? []).length;
+  if (n !== 1) {
+    erreurs.push(
+      `vitest.config.ts declare \`${cle}:\` ${n} fois (attendu : 1). Une cle repetee dans un objet ` +
+        "JavaScript ecrase la precedente : le perimetre de vitest.exclusions.mjs ne s'appliquerait plus.",
+    );
+  }
+}
+if (!/\binclude\s*:\s*INCLUDE\s*,/.test(config)) {
+  erreurs.push("vitest.config.ts doit declarer `include: INCLUDE` (importe de vitest.exclusions.mjs), rien d'autre.");
+}
+if (!/\bexclude\s*:\s*\[[^\]]*EXCLUSIONS\.map/.test(config)) {
+  erreurs.push("vitest.config.ts doit construire `exclude` depuis EXCLUSIONS (vitest.exclusions.mjs).");
+}
+
+// ── 2. Controle reel : ce que vitest selectionne ─────────────────────────────
+if (process.argv.includes("--vitest")) {
+  const dossier = mkdtempSync(join(tmpdir(), "vitest-list-"));
+  const sortie = join(dossier, "liste.json");
+  try {
+    // `vitest list` collecte les fichiers sans executer les tests (aucune base requise pour
+    // la selection elle-meme).
+    execFileSync("pnpm", ["exec", "vitest", "list", "--filesOnly", `--json=${sortie}`], {
+      cwd: racine,
+      stdio: ["ignore", "ignore", "inherit"],
+    });
+    const reels = new Set(
+      JSON.parse(readFileSync(sortie, "utf8")).map((t) =>
+        relative(racine, t.file).split("\\").join("/"),
+      ),
+    );
+    const attendusSet = new Set(attendus);
+    const nonSelectionnes = attendus.filter((f) => !reels.has(f));
+    const inattendus = [...reels].filter((f) => !attendusSet.has(f)).sort();
+    if (nonSelectionnes.length) {
+      erreurs.push(
+        `${nonSelectionnes.length} test(s) couvert(s) par INCLUDE mais NON selectionne(s) par vitest ` +
+          "(cle `include` ecrasee ? filtre ajoute ?) :\n  " + nonSelectionnes.join("\n  "),
+      );
+    }
+    if (inattendus.length) {
+      erreurs.push(
+        `${inattendus.length} fichier(s) selectionne(s) par vitest hors du perimetre attendu :\n  ` +
+          inattendus.join("\n  "),
+      );
+    }
+    console.log(`vitest list : ${reels.size} fichiers selectionnes (attendus : ${attendus.length}).`);
+  } finally {
+    rmSync(dossier, { recursive: true, force: true });
+  }
 }
 
 if (orphelins.length) {
