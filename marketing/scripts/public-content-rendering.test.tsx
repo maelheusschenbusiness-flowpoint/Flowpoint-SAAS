@@ -72,6 +72,11 @@ test("every public route renders English SSR with the selected theme control", (
   for (const route of allPublicRoutes) {
     const html = render(route, "en", "dark");
     assert.match(html, /<h1\b/, `${route} must render its primary heading`);
+    assert.equal(
+      (html.match(/<h1\b/g) ?? []).length,
+      1,
+      `${route} must have exactly one primary heading`,
+    );
     assert.match(html, /data-testid="theme-picker"/, `${route} must expose the theme selector`);
     assert.match(
       html,
@@ -83,6 +88,18 @@ test("every public route renders English SSR with the selected theme control", (
     assert.match(document, /<html lang="en" data-theme="dark">/, `${route} document language/theme`);
     assert.match(document, /<meta name="description"/, `${route} SEO description`);
   }
+});
+
+test("not-found content is server-rendered in English and excluded from indexing", () => {
+  const html = render("/not-a-known-marketing-page");
+  const document = injectMetadata(clientTemplate, "/not-a-known-marketing-page");
+
+  assert.equal((html.match(/<h1\b/g) ?? []).length, 1);
+  assert.match(html, /404 Page Not Found/);
+  assert.match(document, /<title>Page not found \| FlowPoint<\/title>/);
+  assert.match(document, /<meta name="description" content="This page does not exist or may have moved\."/);
+  assert.match(document, /<meta name="robots" content="noindex,follow"/);
+  assert.doesNotMatch(document, /<link rel="canonical"/);
 });
 
 test("free SEO audit explains its single-page scope before hydration", () => {
