@@ -28,8 +28,8 @@ export function evaluer(profil, env) {
     // Variables EXACTEMENT celles lues par la suite reelle (tools/certification-stripe/config.ts).
     add("CERT_STRIPE_REEL=1", v("CERT_STRIPE_REEL") === "1" ? "READY" : "MISSING", "garde-fou : la suite ne tourne que sur demande explicite");
     const base = v("CERT_STRIPE_BASE_URL");
-    const cibleOk = /^(http:\/\/(127\.0\.0\.1|localhost)(:\d+)?|https:\/\/flowpoint-test\.onrender\.com)\/?$/.test(base);
-    add("CERT_STRIPE_BASE_URL", cibleOk ? "READY" : base ? "REFUSED" : "MISSING", "admis : localhost, 127.0.0.1 (Mode L) ou flowpoint-test.onrender.com (Mode R) ; jamais app.flowpoint.pro");
+    const cibleOk = /^(http:\/\/(127\.0\.0\.1|localhost)(:\d+)?|https:\/\/flowpoint-test(-fra)?\.onrender\.com)\/?$/.test(base);
+    add("CERT_STRIPE_BASE_URL", cibleOk ? "READY" : base ? "REFUSED" : "MISSING", "admis : localhost, 127.0.0.1 (Mode L) ou flowpoint-test-fra.onrender.com / flowpoint-test.onrender.com (Mode R) ; jamais app.flowpoint.pro");
     const local = /^http:\/\/(127\.0\.0\.1|localhost)/.test(base);
     add("CERT_STRIPE_EMAIL_BASE (nom@domaine, sans +)", /^[^@+\s]+@[^@\s]+\.[^@\s]+$/.test(v("CERT_STRIPE_EMAIL_BASE")) ? "READY" : v("CERT_STRIPE_EMAIL_BASE") ? "REFUSED" : "MISSING", "boite de test : adressage « + »");
     const sk = v("STRIPE_TEST_SECRET_KEY");
