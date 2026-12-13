@@ -39,7 +39,7 @@ export async function validatePublicHttpsWebhook(
   raw: unknown,
   resolve: (hostname: string) => Promise<string[]> = async hostname =>
     (await lookup(hostname, { all: true, verbatim: true })).map(result => result.address),
-): Promise<{ ok: true; url: string } | { ok: false; error: string }> {
+): Promise<{ ok: true; url: string; addresses: string[] } | { ok: false; error: string }> {
   if (typeof raw !== "string" || raw.length > 2048) return { ok: false, error: "URL invalide" };
   let url: URL;
   try { url = new URL(raw); } catch { return { ok: false, error: "URL invalide" }; }
@@ -51,15 +51,17 @@ export async function validatePublicHttpsWebhook(
       hostname.endsWith(".local") || hostname.endsWith(".internal")) {
     return { ok: false, error: "Les hôtes locaux ou privés sont interdits" };
   }
+  let addresses: string[];
   try {
-    const addresses = isIP(hostname) ? [hostname] : await resolve(hostname);
+    addresses = isIP(hostname) ? [hostname] : await resolve(hostname);
     if (!addresses.length || addresses.some(address => !isPublicAddress(address))) {
       return { ok: false, error: "L’hôte doit résoudre uniquement vers des adresses publiques" };
     }
   } catch {
     return { ok: false, error: "Le nom d’hôte ne peut pas être résolu" };
   }
-  return { ok: true, url: url.toString() };
+  // Les adresses VALIDÉES sont rendues : l'envoi s'y connecte, sans seconde résolution (voir postWebhookPinned).
+  return { ok: true, url: url.toString(), addresses: [...addresses] };
 }
 
 export interface WebhookDelivery {
@@ -71,7 +73,10 @@ export interface WebhookDelivery {
 /**
  * Envoi POST d'un webhook sortant, protégé contre le SSRF et le DNS rebinding :
  *  - l'URL est revalidée À CHAQUE ENVOI (https, pas d'identifiants, port 443, hôte public) ;
- *  - la connexion TCP/TLS est ÉPINGLÉE sur l'IP validée (aucune seconde résolution) ;
+ *  - la connexion TCP/TLS est ÉPINGLÉE sur une IP validée par isPublicAddress : pinnedRequest reçoit
+ *    exactement les adresses de la validation, aucune seconde résolution DNS n'a lieu. Avant ce correctif,
+ *    pinnedRequest résolvait une seconde fois et ne revérifiait qu'avec isPrivate*, plus permissif (NAT64,
+ *    6to4, Teredo, documentation, 192.88.99.0/24) : un DNS changeant entre les deux résolutions y menait ;
  *  - les redirections ne sont JAMAIS suivies (3xx = échec) ;
  *  - le corps de la réponse n'est pas lu (connexion détruite).
  */
@@ -93,14 +98,13 @@ export async function postWebhookPinned(
     Math.min(Math.max(opts.timeoutMs ?? 10_000, 1_000), 15_000),
   );
   try {
-    const custom = opts.resolve;
+    const validees = safe.addresses.map(address => ({ address, family: isIP(address) }));
     const res = await pinnedRequest(safe.url, ctrl.signal, {
       method: "POST",
       headers: opts.headers,
       body: opts.body,
-      ...(custom
-        ? { resolve: async (h: string) => (await custom(h)).map(address => ({ address, family: isIP(address) })) }
-        : {}),
+      // Épinglage sur les adresses validées : aucun appel au résolveur ici.
+      resolve: async () => validees,
     });
     res.incomingMessage.destroy();
     const status = res.statusCode;
