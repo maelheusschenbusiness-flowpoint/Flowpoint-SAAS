@@ -1,4 +1,5 @@
 import { Router, type Request, type Response } from "express";
+import { getGithubAuthRedirectUri } from "../lib/github-oauth-redirect.js";
 import { normalizeSubscriptionStatus } from "../lib/subscription-state.js";
 import { normalizeSignupLanguage, SIGNUP_LANGUAGE_COOKIE } from "../services/signup-language.js";
 import { fetchBorne, DELAIS } from "../lib/fetch-borne.js";
@@ -2231,7 +2232,7 @@ router.get("/auth/google/callback", async (req: Request, res: Response) => {
 // ── GitHub OAuth Login (for authentication, not just integration) ─────────────
 router.get("/auth/github/login", (req: Request, res: Response) => {
   const clientId = process.env["GITHUB_CLIENT_ID"] || "";
-  const redirectUri = process.env["GITHUB_AUTH_REDIRECT_URI"] || `${process.env["PUBLIC_URL"] || ""}/api/auth/github/callback`;
+  const redirectUri = getGithubAuthRedirectUri();
 
   if (!clientId) {
     res.status(503).json({ error: "GitHub OAuth not configured" });
