@@ -1,7 +1,9 @@
 # Runbook — bascule de Flowpoint-Main vers Francfort (même forfait Starter)
 
-Statut : **préparé, non exécuté**. Aucune étape ne s'exécute sans l'accord explicite du propriétaire.
+Statut : **EXÉCUTÉ le 2026-12-13** (voir « Compte rendu d'exécution » en fin de document). Les sections 0 à 6 décrivent la procédure préparée ; les écarts constatés à l'exécution sont dans le compte rendu.
 Aucun secret dans ce document : les valeurs se copient de Render à Render.
+
+> ⚠️ **Ne pas réexécuter la séquence historique ci-dessous telle quelle.** Les sections 0 à 6 sont le plan rédigé *avant* la bascule et contiennent des données obsolètes : SHA attendu `60755956` (production = `5a9d194f` au 2026-12-13), un seul domaine `app` (les deux domaines `app.flowpoint.pro` **et** `api.flowpoint.pro` sont migrés ensemble), « §4 bis non répété » (la répétition a été faite : ≈16 min de TLS), statut Stripe LIVE « à confirmer » (endpoint LIVE = `https://app.flowpoint.pro/api/billing/webhook`, 12 événements). Pour l'état réel, voir [`ARCHITECTURE-RENDER-FRANCFORT.md`](ARCHITECTURE-RENDER-FRANCFORT.md) et le §7 ci-dessous. Pour un retour arrière, il faut déplacer **les deux domaines** et leurs deux CNAME.
 
 ## 0. Constats (vérifiés le 2026-12-11)
 | Élément | Constat |
@@ -95,3 +97,23 @@ Les tâches de fond ont des réservations atomiques pour les rappels d'essai (`F
 - Coupure d'au moins quelques minutes (domaine unique par service + certificat + HSTS).
 - Les écritures de schéma au démarrage s'exécutent sur la base de production à chaque démarrage (comme aujourd'hui).
 - Mon audit des tâches est statique : toute future tâche de fond ajoutée hors de `startBackgroundJobs` échapperait à l'interrupteur (un test d'audit statique le détecte pour `index.ts`).
+
+
+## 7. Compte rendu d'exécution (2026-12-13, heures UTC)
+| Jalon | Constat |
+|---|---|
+| 15:26 | Création de `flowpoint-main-fra` : premier déploiement en échec (`EROFS`, `npm install -g pnpm@10` impossible dans l'image Node 24 de Render, `/usr/lib` en lecture seule). Correctif : commande de build identique à `flowpoint-test-fra` (`npx --yes pnpm@10 …`) |
+| 15:54-15:55 | Déploiement `dep-dcfbv8om7kps73dt1a90`, SHA `5a9d194f`, Francfort, `live` en 65 s, `DISABLE_BACKGROUND_JOBS=1` : avertissement présent, aucune tâche lancée, connexion base OK |
+| ≤17:24 | CNAME `app` et `api` basculés vers `flowpoint-main-fra.onrender.com` (DNS seul) : 200 sur les deux ; corrélation de logs : 3 requêtes `/api/me` côté Francfort (app, api, directe), 1 côté Main (directe) |
+| 17:36 | Dernière tick du monitor sur Main : 17:36:39 ; Main suspendu ensuite |
+| 17:36:41 → 17:37:11 | Redéploiement `dep-dcfdfabl550s738po6cg` après suppression de `DISABLE_BACKGROUND_JOBS` ; jobs démarrés à 17:37:08, **une seule** ligne « Monitor cron started » ; pas de recouvrement : Main arrêté ≈30 s avant |
+| 17:37-17:42 | 200 sur `app`, `api` et l'URL Render ; POST non signé sur `/api/billing/webhook` et `/api/webhooks/stripe` → 400 (les deux erreurs de signature des logs sont ces sondes) ; Google OAuth : `redirect_uri` = `https://app.flowpoint.pro/api/auth/google/callback` |
+
+Écarts et enseignements :
+1. Build : ne pas utiliser `npm install -g` sur un nouveau service Render (image en lecture seule). `render.yaml` / réglages historiques de Main utilisent encore l'ancienne commande : elle fonctionne sur l'ancien service mais **ne fonctionnera pas** sur un nouveau.
+2. Le changement d'une variable d'environnement redéploie le service (≈30 s à 3 min).
+3. Les logs applicatifs ne contiennent pas les paramètres d'URL : une corrélation par jeton de requête est impossible, utiliser la corrélation temporelle sur des routes peu fréquentes.
+4. Les métriques Render (CPU/RAM) apparaissent environ 5 à 10 min après un déploiement ; les métriques de latence HTTP n'étaient pas disponibles.
+5. L'auto-déploiement est **désactivé** sur `flowpoint-main-fra` : un merge dans `Flowpoint` ne déploie plus la production. À décider explicitement (voir ARCHITECTURE-RENDER-FRANCFORT.md).
+6. `api.flowpoint.pro` était un second domaine de Main : il a été migré avec `app`.
+7. Pré-existant, non traité : connexion GitHub avec `redirect_uri` relatif (`/api/auth/github/callback`) faute de `PUBLIC_URL`/`GITHUB_AUTH_REDIRECT_URI`.
