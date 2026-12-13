@@ -49,7 +49,17 @@ export function serveStatic(app: Express) {
   // Do not let express.static serve index.html automatically for `/`.
   // The homepage must pass through the SSR middleware below so crawlers
   // receive the rendered page instead of an empty React root.
-  app.use(express.static(distPath, { index: false }));
+  app.use(
+    express.static(distPath, {
+      index: false,
+      setHeaders(res, filePath) {
+        // Vite emits content-hashed files under /assets: safe to cache forever.
+        if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+          res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+        }
+      },
+    }),
+  );
 
   app.use((req, res, next) => {
     // Match GET status and headers for HEAD requests; Express omits the body.

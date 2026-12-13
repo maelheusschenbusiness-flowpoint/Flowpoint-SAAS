@@ -4,6 +4,7 @@ import { serveStatic } from "./static";
 import { createServer } from "http";
 import { isPublicPath } from "./routes/public-paths";
 import { shouldSetNoindex } from "./robots-policy";
+import { legacyRedirects } from "./legacy-redirects";
 
 const app = express();
 const httpServer = createServer(app);
@@ -28,6 +29,8 @@ app.use((req, res, next) => {
   }
   next();
 });
+
+app.use(legacyRedirects);
 
 app.get("/healthz", (_req, res) => {
   res.status(200).json({ status: "ok" });

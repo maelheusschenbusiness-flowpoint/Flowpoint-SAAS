@@ -22,7 +22,7 @@
     "test:public-audit:gateway-replay-db": "SESSION_SECRET=public-audit-test-session-secret-long-enough RUN_PUBLIC_AUDIT_DB_TESTS=true tsx --test --test-name-pattern=\"gateway replay nonce\" server/public-audit-quota.integration.test.ts",
     "test:portable-integrations": "tsx --test server/resendClient.test.ts",
     "seo:validate": "python3 scripts/validate-seo.py",
-    "test:render-security": "tsx --test server/marketing-security.test.ts server/robots-policy.test.ts server/contact-config.test.ts"
+    "test:render-security": "tsx --test server/marketing-security.test.ts server/robots-policy.test.ts server/contact-config.test.ts server/legacy-redirects.test.ts"
   },
   "dependencies": {
     "@radix-ui/react-accordion": "^1.2.4",
