@@ -44,6 +44,7 @@ let pending: Array<{ token: string; fp_lid: string | null; created_at: Date }>;
 let orgFpLid: string | null;
 let billingClaim: boolean;
 export let statusWrites: Record<string, unknown>[] = [];
+const outbox = new Set<string>();
 
 function answer(sql: string, v: unknown[] = []) {
   const s = sql.replace(/\s+/g, " ").trim();
@@ -66,6 +67,16 @@ function answer(sql: string, v: unknown[] = []) {
     return { rows: [], rowCount: 1 };
   }
   if (/UPDATE billing_events SET metadata/i.test(s)) return { rows: [], rowCount: 1 };
+  // File durable : sans ces reponses, `INSERT ... ON CONFLICT DO NOTHING RETURNING`
+  // rendait zero ligne, le jalon passait pour un doublon et RIEN ne partait —
+  // les tests restaient verts sans qu'un seul jalon traverse le reseau.
+  if (/^INSERT INTO conversion_event_outbox/i.test(s)) {
+    if (outbox.has(String(v[0]))) return { rows: [], rowCount: 0 };
+    outbox.add(String(v[0]));
+    return { rows: [{ event_id: v[0], stage: v[1], source: v[2], fp_lid: v[3], occurred_at: v[4],
+                      attempts: 0, rejets_400: 0, status: "pending" }], rowCount: 1 };
+  }
+  if (/conversion_event_outbox/i.test(s)) return { rows: [], rowCount: 1 };
   if (/SELECT fp_lid FROM organizations/i.test(s)) {
     return { rows: [{ fp_lid: orgFpLid }], rowCount: 1 };
   }
@@ -184,10 +195,29 @@ describe("E2E — les quatre jalons traversent vraiment le reseau", () => {
   });
 
   it("redelivraison : les memes evenements ne peuvent pas gonfler le funnel", async () => {
+    outbox.clear(); // meme si la file locale oubliait, le moteur deduplique
     for (const e of [checkoutEvent(), trialEvent(), paidEvent()]) {
       const r = await deliverStripe(e);
       expect(r.status).toBe(200);
     }
+  });
+
+  // Preuve cote moteur : lue dans SA base locale (jamais la production).
+  it("le moteur a enregistre exactement signup, checkout, trial, paid — une fois chacun", async (ctx) => {
+    const url = process.env["E2E_ENGINE_DATABASE_URL"];
+    if (!url) return ctx.skip();
+    if (!/\/flowpoint_acquisition(\?|$)/.test(url) || !/@(127\.0\.0\.1|localhost)[:/]/.test(url)) {
+      throw new Error("E2E_ENGINE_DATABASE_URL doit viser une base locale flowpoint_acquisition");
+    }
+    const { default: pg } = await import("pg");
+    const c = new pg.Client({ connectionString: url });
+    await c.connect();
+    try {
+      const r = await c.query(`SELECT e.stage, count(*)::int n FROM conversion_funnel_events e
+        JOIN lead_tokens t ON t.prospect_id = e.prospect_id WHERE t.fp_lid = $1 GROUP BY 1`, [FP_LID]);
+      const got = Object.fromEntries(r.rows.map((x: { stage: string; n: number }) => [x.stage, x.n]));
+      expect(got).toEqual({ signup: 1, checkout: 1, trial: 1, paid: 1 });
+    } finally { await c.end(); }
   });
 });
 

@@ -43,6 +43,10 @@ export default defineConfig({
       // File durable des jalons Conversion B : service endormi (21/10/2026).
       "src/lib/conversion-outbox-db.test.ts",
       "src/routes/conversion-b-funnel-route-db.test.ts",
+      // Filtre robots et verdict bot / humain probable / indetermine ; signature HMAC.
+      "src/tests/bot-filter.test.ts",
+      "src/tests/bot-filter-verdict.test.ts",
+      "src/tests/conversion-signature.test.ts",
       "src/tests/funnel-tracking-inscription.test.ts",
       // Croissance — faits commerciaux par jour ouvre (clients, essais, MRR).
       "src/tests/growth-facts.test.ts",

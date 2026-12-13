@@ -12,6 +12,8 @@ import { store } from "../services/store.js";
 import { normalizeFpLid } from "../lib/fp-lid.js";
 import { stableEventId } from "../lib/conversion-events.js";
 import { queueConversionEvent } from "../lib/conversion-outbox.js";
+import { classifyBot } from "../lib/bot-filter.js";
+import { compterFiltre } from "../lib/bot-filter-counts.js";
 import {
   ETAPES_PUBLIQUES, CATEGORIES_ECHEC,
   enregistrerEtape,
@@ -29,11 +31,13 @@ const publicFunnelEventRateLimit = createIpRateLimit("public_funnel_event", 60, 
  * du site vitrine ; les deux autres de la page d'inscription de l'application.
  */
 const JALONS_NAVIGATEUR: Record<string, {
-  stage: "visit" | "signup_page" | "signup_started";
+  stage: "visit" | "pricing_view" | "cta_click" | "signup_page" | "signup_started";
   source: "marketing" | "saas";
   prefixe: string;
 }> = {
   landing_vue:         { stage: "visit",          source: "marketing", prefixe: "marketing:visit" },
+  tarifs_vus:          { stage: "pricing_view",   source: "marketing", prefixe: "marketing:pricing_view" },
+  cta_clique:          { stage: "cta_click",      source: "marketing", prefixe: "marketing:cta_click" },
   signup_started:      { stage: "signup_page",    source: "saas",      prefixe: "saas:signup_page" },
   signup_form_engaged: { stage: "signup_started", source: "saas",      prefixe: "saas:signup_started" },
 };
@@ -86,7 +90,14 @@ router.post("/public/funnel-event", publicFunnelEventRateLimit, async (req: Requ
   // une autre etape, et sans bloquer la reponse.
   const fpLid = normalizeFpLid(req.body?.fp_lid);
   const jalon = JALONS_NAVIGATEUR[etape];
-  if (insere && jalon && fpLid) {
+  // Filtre robots AVANT le jalon : l'etape interne reste enregistree (elle a ses
+  // propres compteurs), seul le jalon attribue est retenu, et le motif compte.
+  const motifRobot = jalon && fpLid ? classifyBot({
+    userAgent: req.get("user-agent"), acceptLanguage: req.get("accept-language"), ip: req.ip,
+    stage: jalon.stage, interaction: req.body?.interaction, dwellMs: req.body?.dwellMs,
+  }) : null;
+  if (jalon && fpLid && motifRobot) void compterFiltre(jalon.stage, motifRobot);
+  if (insere && jalon && fpLid && !motifRobot) {
     void queueConversionEvent({
       eventId: stableEventId(jalon.prefixe, `${fpLid}:${attribution.visiteurId}:${day}`),
       stage: jalon.stage,
