@@ -20,6 +20,8 @@ const SUFFIXES_AUTORISES = [
   ".test",
   // Instance de recette Render
   "flowpoint-test.onrender.com",
+  // Recette Francfort (depuis la migration du 2026-12-13)
+  "flowpoint-test-fra.onrender.com",
 ];
 
 export function verifierCible(urlBrute: string): URL {

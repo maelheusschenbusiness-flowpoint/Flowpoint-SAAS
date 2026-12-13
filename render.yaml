@@ -40,7 +40,7 @@
 
 services:
   # ── Production ────────────────────────────────────────────────────────────
-  # Sert https://flowpoint-saas-1.onrender.com. Parametres operationnels repris
+  # [OBSOLETE depuis 2026-12-13] Ancien service Oregon (suspendu). Production = flowpoint-main-fra (Francfort), voir docs/ARCHITECTURE-RENDER-FRANCFORT.md. Ancienne URL : https://flowpoint-saas-1.onrender.com. Parametres operationnels repris
   # a l'identique de la configuration en vigueur (relevee le 13/10/2026).
   - type: web
     name: Flowpoint-Main
@@ -111,7 +111,7 @@ services:
       # sans jamais exposer de valeur. Render les conserve telles quelles.
 
   # ── Test ──────────────────────────────────────────────────────────────────
-  # Sert https://flowpoint-test.onrender.com, suit Test-Replit. C'est ici que
+  # [OBSOLETE depuis 2026-12-13] Ancien service Oregon (suspendu). Recette = flowpoint-test-fra (Francfort, https://flowpoint-test-fra.onrender.com), suit Test-Replit. Ancienne URL : https://flowpoint-test.onrender.com. C'est ici que
   # chaque ecart ci-dessus doit etre certifie avant la production.
   - type: web
     name: flowpoint-test
