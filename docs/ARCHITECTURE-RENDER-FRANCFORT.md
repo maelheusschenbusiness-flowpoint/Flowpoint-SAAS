@@ -20,7 +20,7 @@ Identiques à l'ancien Main, plus `CRM_OAUTH_REDIRECT_BASE=https://app.flowpoint
 
 ## Déploiement
 - Build : `cd artifacts/api-server && npx --yes pnpm@10 install --no-frozen-lockfile --config.catalogs=false && npx --yes pnpm@10 run build` ; start : `cd artifacts/api-server && pnpm run start` ; health check `/api/healthz`.
-- Pas d'étape Pre-Deploy : **aucune migration automatique** sur la base de production. Les écritures de schéma idempotentes au démarrage sont documentées dans le runbook (§5bis).
+- Pas de commande `migrate.mjs` ni d'étape Pre-Deploy ; **des écritures de schéma idempotentes (création/ajout de colonnes, réparation RLS, quelques dédoublonnages) s'exécutent toujours à chaque démarrage** de l'API, y compris sur la base de production. Détail et gardes vérifiées : runbook §5bis.
 - Déploiement manuel (Render « Manual Deploy » ou API) : ne jamais démarrer deux instances avec tâches de fond actives en même temps.
 - Reprendre un service suspendu **reconstruit** le dernier commit de la branche (≈5 min).
 

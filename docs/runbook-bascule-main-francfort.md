@@ -3,6 +3,8 @@
 Statut : **EXÉCUTÉ le 2026-12-13** (voir « Compte rendu d'exécution » en fin de document). Les sections 0 à 6 décrivent la procédure préparée ; les écarts constatés à l'exécution sont dans le compte rendu.
 Aucun secret dans ce document : les valeurs se copient de Render à Render.
 
+> ⚠️ **Ne pas réexécuter la séquence historique ci-dessous telle quelle.** Les sections 0 à 6 sont le plan rédigé *avant* la bascule et contiennent des données obsolètes : SHA attendu `60755956` (production = `5a9d194f` au 2026-12-13), un seul domaine `app` (les deux domaines `app.flowpoint.pro` **et** `api.flowpoint.pro` sont migrés ensemble), « §4 bis non répété » (la répétition a été faite : ≈16 min de TLS), statut Stripe LIVE « à confirmer » (endpoint LIVE = `https://app.flowpoint.pro/api/billing/webhook`, 12 événements). Pour l'état réel, voir [`ARCHITECTURE-RENDER-FRANCFORT.md`](ARCHITECTURE-RENDER-FRANCFORT.md) et le §7 ci-dessous. Pour un retour arrière, il faut déplacer **les deux domaines** et leurs deux CNAME.
+
 ## 0. Constats (vérifiés le 2026-12-11)
 | Élément | Constat |
 |---|---|
