@@ -23771,6 +23771,9 @@ function bindGlobalEvents() {
     " déconnecté": " disconnected",
     "Erreur déconnexion ": "Disconnect error for ",
     "Connexion GitHub impossible : ": "Unable to connect to GitHub: ",
+    "Votre connexion GitHub a expiré ou a été révoquée. Cliquez sur « Se connecter avec GitHub » pour la rétablir : vos analyses sont conservées.": "Your GitHub connection has expired or was revoked. Click \"Sign in with GitHub\" to restore it: your analyses are kept.",
+    "Reconnexion GitHub requise": "GitHub reconnection required",
+    "FlowPoint ne fait que lire vos dépôts (GitHub impose le droit « repo » pour les dépôts privés) · Déconnexion à tout moment": "FlowPoint only reads your repositories (GitHub requires the \"repo\" permission for private repositories) · Disconnect at any time",
     "Synchronisation terminée — ": "Sync complete — ",
     " établissement": " location",
     " avis": " reviews",
@@ -75004,7 +75007,11 @@ window.FP_GITHUB_API = (() => {
       ...opts,
       headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
     }));
-    if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.error || `HTTP ${res.status}`); }
+    if (!res.ok) {
+      const e = await res.json().catch(() => ({}));
+      if (e.code === 'github_reauth_required') { window._ghState = { ...(window._ghState || {}), needsReconnect: true }; }
+      throw new Error(e.message || e.error || `HTTP ${res.status}`);
+    }
     return res.json();
   }
 
@@ -75066,7 +75073,7 @@ function renderGitHubIntegration() {
   function loadGitHubStatus() {
     if (!window.FP_GITHUB_API) return;
     window.FP_GITHUB_API.getStatus().then(s => {
-      window._ghState = { ...window._ghState, connected: s.connected, login: s.login, name: s.name, status: s };
+      window._ghState = { ...window._ghState, connected: s.connected, needsReconnect: !!s.needsReconnect, login: s.login, name: s.name, status: s };
       render();
     }).catch(() => {});
   }
@@ -75076,11 +75083,12 @@ function renderGitHubIntegration() {
     setTimeout(loadGitHubStatus, 0);
   }
 
-  const connected = ghState.connected;
+  const connected = ghState.connected && !ghState.needsReconnect;
   const login = ghState.login || '';
 
   if (!connected) {
-    return `
+    const _ghReauthBanner = ghState.needsReconnect ? `<div class="fp-card" style="max-width:480px;margin:0 auto 16px;padding:14px 16px;border:1px solid rgba(245,158,11,0.4);background:rgba(245,158,11,0.08)"><div style="font-size:13px;font-weight:700;color:var(--fp-text);margin-bottom:4px">Reconnexion GitHub requise</div><div style="font-size:12px;color:var(--fp-text-muted)">Votre connexion GitHub a expiré ou a été révoquée. Cliquez sur « Se connecter avec GitHub » pour la rétablir : vos analyses sont conservées.</div></div>` : '';
+    return `${_ghReauthBanner}
       <div class="fp-section-header" data-fp-anchor="github-connect"><div class="fp-section-title">GitHub Integration</div><div class="fp-section-desc">Connectez vos dépôts pour l\'analyse de code, le monitoring des déploiements et le scoring de santé.</div></div>
       <div class="fp-card" style="text-align:center;padding:48px 32px;max-width:480px;margin:0 auto">
         <svg width="56" height="56" viewBox="0 0 24 24" fill="currentColor" style="color:var(--fp-text-muted);margin-bottom:20px"><path d="M12 2C6.477 2 2 6.477 2 12c0 4.42 2.865 8.17 6.839 9.49.5.092.682-.217.682-.482 0-.237-.008-.866-.013-1.7-2.782.603-3.369-1.342-3.369-1.342-.454-1.155-1.11-1.462-1.11-1.462-.908-.62.069-.608.069-.608 1.003.07 1.531 1.03 1.531 1.03.892 1.529 2.341 1.087 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.11-4.555-4.943 0-1.091.39-1.984 1.029-2.683-.103-.253-.446-1.27.098-2.647 0 0 .84-.269 2.75 1.025A9.578 9.578 0 0 1 12 6.836c.85.004 1.705.114 2.504.336 1.909-1.294 2.747-1.025 2.747-1.025.546 1.377.203 2.394.1 2.647.64.699 1.028 1.592 1.028 2.683 0 3.842-2.339 4.687-4.566 4.935.359.309.678.919.678 1.852 0 1.336-.012 2.415-.012 2.743 0 .267.18.578.688.48C19.138 20.167 22 16.418 22 12c0-5.523-4.477-10-10-10z"/></svg>
@@ -75102,7 +75110,7 @@ function renderGitHubIntegration() {
           <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" style="margin-right:8px;vertical-align:-3px"><path d="M12 2C6.477 2 2 6.477 2 12c0 4.42 2.865 8.17 6.839 9.49.5.092.682-.217.682-.482 0-.237-.008-.866-.013-1.7-2.782.603-3.369-1.342-3.369-1.342-.454-1.155-1.11-1.462-1.11-1.462-.908-.62.069-.608.069-.608 1.003.07 1.531 1.03 1.531 1.03.892 1.529 2.341 1.087 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.11-4.555-4.943 0-1.091.39-1.984 1.029-2.683-.103-.253-.446-1.27.098-2.647 0 0 .84-.269 2.75 1.025A9.578 9.578 0 0 1 12 6.836c.85.004 1.705.114 2.504.336 1.909-1.294 2.747-1.025 2.747-1.025.546 1.377.203 2.394.1 2.647.64.699 1.028 1.592 1.028 2.683 0 3.842-2.339 4.687-4.566 4.935.359.309.678.919.678 1.852 0 1.336-.012 2.415-.012 2.743 0 .267.18.578.688.48C19.138 20.167 22 16.418 22 12c0-5.523-4.477-10-10-10z"/></svg>
           Se connecter avec GitHub
         </button>
-        <div style="margin-top:12px;font-size:11px;color:var(--fp-text-faint)">Seul l\'accès lecture est requis · Déconnexion à tout moment</div>
+        <div style="margin-top:12px;font-size:11px;color:var(--fp-text-faint)">FlowPoint ne fait que lire vos dépôts (GitHub impose le droit « repo » pour les dépôts privés) · Déconnexion à tout moment</div>
       </div>`;
   }
 

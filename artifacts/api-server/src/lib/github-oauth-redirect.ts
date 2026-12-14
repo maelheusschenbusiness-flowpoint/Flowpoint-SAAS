@@ -35,3 +35,10 @@ function resolve(
 export function getGithubAuthRedirectUri(env: NodeJS.ProcessEnv = process.env): string {
   return resolve(env["GITHUB_AUTH_REDIRECT_URI"], GITHUB_AUTH_CALLBACK_PATH, env);
 }
+
+export const GITHUB_INTEGRATION_CALLBACK_PATH = "/api/github/callback";
+
+/** Intégration dépôts (utilisateur déjà connecté) : toujours absolue. */
+export function getGithubIntegrationRedirectUri(env: NodeJS.ProcessEnv = process.env): string {
+  return resolve(env["GITHUB_REDIRECT_URI"], GITHUB_INTEGRATION_CALLBACK_PATH, env);
+}
