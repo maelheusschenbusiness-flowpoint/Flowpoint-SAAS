@@ -24,11 +24,6 @@ let roleUsable = false;
 
 beforeAll(async () => {
   process.env["GITHUB_TOKEN_ENCRYPTION_KEY"] = KEY;
-  // Table des connexions : créée par la migration en CI ; garde-fou minimal ailleurs.
-  await pool.query(`CREATE TABLE IF NOT EXISTS github_connections (
-    id BIGSERIAL PRIMARY KEY, org_id TEXT NOT NULL UNIQUE DEFAULT 'default', github_user_id BIGINT NOT NULL DEFAULT 0,
-    login TEXT, name TEXT, email TEXT, avatar_url TEXT, access_token TEXT, scope TEXT,
-    connected_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ)`);
   for (const stmt of GITHUB_INTEGRATION_STATEMENTS) await pool.query(stmt);
   const c = await pool.connect();
   try { await c.query("SET ROLE app_user"); await c.query("RESET ROLE"); roleUsable = true; }

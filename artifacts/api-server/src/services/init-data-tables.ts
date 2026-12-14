@@ -3001,6 +3001,13 @@ export async function initDataTables(): Promise<void> {
     `);
     await applyTenantRls("conversion_opportunity_settings");
 
+    // ── Intégration GitHub : jetons chiffrés + states OAuth (RLS) ───────────────────────────
+    // HORS du bloc `missing-production-tables-v3` : ce bloc est enregistré dans schema_migrations
+    // et n'est jamais rejoué sur une base déjà migrée (constaté sur Supabase TEST : tables et
+    // colonnes absentes). Idempotent, exécuté à chaque démarrage. Source unique partagée avec
+    // les tests PostgreSQL : github-integration-schema.ts.
+    for (const stmt of GITHUB_INTEGRATION_STATEMENTS) await run(client, stmt);
+
     // ── Add-ons du lot 2 : tables additives et idempotentes (hors bloc v3, comme le lot 1) ──
     // [lot2:agencyPortfolioPriorities]
     await run(client, `
@@ -3101,8 +3108,6 @@ export async function initDataTables(): Promise<void> {
       `);
       await run(client, `CREATE INDEX IF NOT EXISTS github_connections_org_idx ON github_connections(org_id)`);
       await applyTenantRls("github_connections");
-      // Jetons chiffrés + states OAuth (RLS) : source unique, partagée avec les tests PostgreSQL.
-      for (const stmt of GITHUB_INTEGRATION_STATEMENTS) await run(client, stmt);
 
       // ── permission_logs ─────────────────────────────────────────────────────
       await run(client, `
