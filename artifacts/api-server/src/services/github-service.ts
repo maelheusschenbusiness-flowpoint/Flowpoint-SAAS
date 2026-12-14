@@ -181,10 +181,19 @@ export async function getAnalysis(orgId: string, repoFullName: string): Promise<
 }
 
 /**
- * Enregistre (ou remplace) la connexion d'une organisation, de façon atomique :
- * `SELECT … FOR UPDATE` puis upsert dans la même transaction. Deux reconnexions
- * simultanées sont sérialisées ; la dernière gagne et chacune reçoit le jeton
- * qu'elle remplace (à révoquer côté GitHub) — jamais le jeton qui vient d'être écrit.
+ * Verrou de transaction PAR ORGANISATION (advisory lock). `SELECT … FOR UPDATE` ne verrouille
+ * rien quand la ligne n'existe pas encore : sans ce verrou, deux premières connexions
+ * simultanées ne seraient pas sérialisées. Pris par saveConnection ET disconnectGitHub,
+ * il garantit un ordre total des opérations d'une même organisation.
+ */
+async function lockOrgConnection(client: { query: (sql: string, p?: unknown[]) => Promise<unknown> }, orgId: string): Promise<void> {
+  await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`github_connection:${orgId}`]);
+}
+
+/**
+ * Enregistre (ou remplace) la connexion d'une organisation, de façon atomique et sérialisée par
+ * organisation (verrou advisory, y compris sans connexion préexistante). Chaque appel reçoit le
+ * jeton qu'il remplace (à révoquer côté GitHub) — jamais le jeton qui vient d'être écrit.
  */
 export async function saveConnection(
   orgId: string,
@@ -195,6 +204,7 @@ export async function saveConnection(
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
+    await lockOrgConnection(client, orgId);
     const prev = await client.query(`SELECT access_token FROM github_connections WHERE org_id=$1 FOR UPDATE`, [orgId]);
     await client.query(
       `INSERT INTO github_connections
@@ -263,7 +273,7 @@ export async function getConnection(orgId: string): Promise<GitHubConnection | n
       tokenStatus,
       storedToken:  stored,
     };
-  } catch { return null; } finally { client.release(); }
+  } finally { client.release(); }
 }
 
 /**
@@ -326,8 +336,32 @@ export async function revokeGitHubToken(token: string): Promise<RevokeResult> {
   }
 }
 
-export async function disconnectGitHub(orgId: string): Promise<void> {
+export type DisconnectResult = "deleted" | "absent" | "changed";
+
+/**
+ * Suppression CONDITIONNELLE : ne supprime que la connexion portant exactement le jeton vu par
+ * l'appelant (`expectedStoredToken`). Si une reconnexion a enregistré un nouveau jeton entre-temps,
+ * rien n'est supprimé (« changed »). Sérialisée avec saveConnection par le même verrou par organisation.
+ * Toute erreur de base est propagée (jamais masquée).
+ */
+export async function disconnectGitHub(orgId: string, expectedStoredToken: string): Promise<DisconnectResult> {
   const client = await pool.connect();
-  try { await client.query(`DELETE FROM github_connections WHERE org_id=$1`, [orgId]); }
-  finally { client.release(); }
+  try {
+    await client.query("BEGIN");
+    await lockOrgConnection(client, orgId);
+    const del = await client.query(
+      `DELETE FROM github_connections WHERE org_id=$1 AND access_token IS NOT DISTINCT FROM $2`,
+      [orgId, expectedStoredToken]
+    );
+    let result: DisconnectResult = "deleted";
+    if ((del.rowCount ?? 0) === 0) {
+      const still = await client.query(`SELECT 1 FROM github_connections WHERE org_id=$1`, [orgId]);
+      result = still.rows.length > 0 ? "changed" : "absent";
+    }
+    await client.query("COMMIT");
+    return result;
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw err;
+  } finally { client.release(); }
 }

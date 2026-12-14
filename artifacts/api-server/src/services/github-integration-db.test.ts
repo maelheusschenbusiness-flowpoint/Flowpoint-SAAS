@@ -14,7 +14,7 @@ import type { PoolClient } from "pg";
 import { pool } from "@workspace/db";
 import { GITHUB_INTEGRATION_STATEMENTS } from "./github-integration-schema.js";
 import { createGithubOAuthState, consumeGithubOAuthState, hashState } from "./github-oauth-state.js";
-import { saveConnection, getConnection, markReauthRequired } from "./github-service.js";
+import { saveConnection, getConnection, markReauthRequired, disconnectGitHub } from "./github-service.js";
 import { isEncryptedGithubToken } from "../lib/github-token-crypto.js";
 
 const ORG_A = "gh-db-org-a";
@@ -158,5 +158,60 @@ describe("connexions GitHub sur base réelle", () => {
     const cur = (await getConnection(ORG_A))!;
     expect(await markReauthRequired(ORG_A, cur.storedToken)).toBe(true);
     expect((await getConnection(ORG_A))!.tokenStatus).toBe("reauth_required");
+  });
+
+  it("PREMIÈRE connexion simultanée (aucune ligne) : sérialisée par organisation, aucun jeton perdu", async () => {
+    for (let round = 0; round < 5; round++) {
+      await clean();
+      const tokens = Array.from({ length: 10 }, (_, i) => `gho_FIRST_${round}_${i}`);
+      const results = await Promise.all(tokens.map((t) => saveConnection(ORG_A, { githubUserId: 7, login: "octo", avatarUrl: "", accessToken: t })));
+      expect((await pool.query(`SELECT count(*)::int AS n FROM github_connections WHERE org_id=$1`, [ORG_A])).rows[0].n).toBe(1);
+      const final = (await getConnection(ORG_A))!.accessToken;
+      const replaced = results.map((r) => r.previousToken).filter(Boolean).sort();
+      // Chaque jeton sauf le gagnant est remplacé exactement une fois : aucun jeton « orphelin » non révoqué.
+      expect(replaced).toEqual(tokens.filter((t) => t !== final).sort());
+      expect(results.filter((r) => r.previousToken === null)).toHaveLength(1); // un seul « premier »
+    }
+  });
+  it("organisations différentes : pas de blocage mutuel (verrou par organisation)", async () => {
+    const [a, b] = await Promise.all([
+      saveConnection(ORG_A, { githubUserId: 1, login: "a", avatarUrl: "", accessToken: "gho_A1" }),
+      saveConnection(ORG_B, { githubUserId: 2, login: "b", avatarUrl: "", accessToken: "gho_B1" }),
+    ]);
+    expect(a.previousToken).toBeNull();
+    expect(b.previousToken).toBeNull();
+  });
+});
+
+describe("déconnexion conditionnelle", () => {
+  it("supprime la connexion vue ; absente = « absent »", async () => {
+    await saveConnection(ORG_A, { githubUserId: 7, login: "octo", avatarUrl: "", accessToken: "gho_D1" });
+    const c = (await getConnection(ORG_A))!;
+    expect(await disconnectGitHub(ORG_A, c.storedToken)).toBe("deleted");
+    expect(await disconnectGitHub(ORG_A, c.storedToken)).toBe("absent");
+  });
+  it("une reconnexion intermédiaire n'est PAS supprimée (« changed »)", async () => {
+    await saveConnection(ORG_A, { githubUserId: 7, login: "octo", avatarUrl: "", accessToken: "gho_OLD" });
+    const seen = (await getConnection(ORG_A))!;
+    await saveConnection(ORG_A, { githubUserId: 7, login: "octo", avatarUrl: "", accessToken: "gho_NEW" });
+    expect(await disconnectGitHub(ORG_A, seen.storedToken)).toBe("changed");
+    expect((await getConnection(ORG_A))!.accessToken).toBe("gho_NEW");
+  });
+  it("déconnexion concurrente avec reconnexion : le nouveau jeton survit toujours", async () => {
+    for (let i = 0; i < 25; i++) {
+      await clean();
+      await saveConnection(ORG_A, { githubUserId: 7, login: "octo", avatarUrl: "", accessToken: `gho_OLD_${i}` });
+      const seen = (await getConnection(ORG_A))!;
+      const [d] = await Promise.all([
+        disconnectGitHub(ORG_A, seen.storedToken),
+        saveConnection(ORG_A, { githubUserId: 7, login: "octo", avatarUrl: "", accessToken: `gho_NEW_${i}` }),
+      ]);
+      expect(["deleted", "changed"]).toContain(d); // selon l'ordre ; jamais d'erreur
+      const row = await getConnection(ORG_A);
+      expect(row?.accessToken).toBe(`gho_NEW_${i}`); // le jeton enregistré par la reconnexion n'est jamais perdu
+    }
+  });
+  it("une erreur de base n'est pas masquée", async () => {
+    await expect(disconnectGitHub(ORG_A, "x".repeat(10) + "\u0000")).rejects.toThrow();
   });
 });

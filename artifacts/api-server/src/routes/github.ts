@@ -360,17 +360,30 @@ router.post("/github/disconnect", async (req: Request, res: Response) => {
     res.status(403).json({ error: "Forbidden: requires owner or admin role", code: "WRITE_ROLE_REQUIRED" });
     return;
   }
-  const conn = await getConnection(orgId).catch(() => null);
-  let revoke: RevokeResult | null = null;
-  if (conn?.accessToken) revoke = await revokeGitHubToken(conn.accessToken);
-  // La déconnexion locale a toujours lieu (volonté de l'utilisateur) ; l'issue de la révocation est rapportée.
-  await disconnectGitHub(orgId).catch(() => {});
-  logger.info({ orgId, revoke: revoke?.reason ?? "no_token" }, "[GitHub] Disconnected");
-  res.json({
-    ok: true,
-    revoked: revoke ? revoke.revoked : true,
-    ...(revoke && !revoke.revoked ? { warning: "Connexion supprimée, mais GitHub n'a pas confirmé la révocation du jeton. Vous pouvez le révoquer dans GitHub › Settings › Applications." } : {}),
-  });
+  try {
+    // Une erreur de lecture n'est PAS « non connecté » : elle remonte en 500.
+    const conn = await getConnection(orgId);
+    if (!conn) { res.json({ ok: true, revoked: true, alreadyDisconnected: true }); return; }
+
+    // 1) Suppression locale conditionnelle au jeton vu (verrou par organisation).
+    const outcome = await disconnectGitHub(orgId, conn.storedToken);
+    if (outcome === "changed") {
+      // Une reconnexion a remplacé le jeton entre-temps : on ne supprime ni ne révoque le nouveau.
+      res.status(409).json({ error: "GitHub connection changed meanwhile; nothing was removed", code: "github_connection_changed" });
+      return;
+    }
+    // 2) Révocation du seul jeton qui vient d'être retiré (uniquement si nous l'avons supprimé).
+    const revoke: RevokeResult | null = outcome === "deleted" && conn.accessToken ? await revokeGitHubToken(conn.accessToken) : null;
+    logger.info({ orgId, outcome, revoke: revoke?.reason ?? "no_token" }, "[GitHub] Disconnected");
+    res.json({
+      ok: true,
+      revoked: revoke ? revoke.revoked : true,
+      ...(revoke && !revoke.revoked ? { warning: "Connexion supprimée, mais GitHub n'a pas confirmé la révocation du jeton. Vous pouvez le révoquer dans GitHub › Settings › Applications." } : {}),
+    });
+  } catch (err) {
+    logger.error({ errName: err instanceof Error ? err.name : "unknown", orgId }, "[GitHub] Disconnect failed");
+    res.status(500).json({ error: "Could not disconnect GitHub", code: "github_disconnect_failed" });
+  }
 });
 
 export default router;

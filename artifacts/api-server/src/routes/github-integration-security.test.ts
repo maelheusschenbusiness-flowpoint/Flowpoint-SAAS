@@ -16,6 +16,8 @@ const db = vi.hoisted(() => ({
 
 function query(sql: string, p: unknown[] = []): { rows: Row[] } {
   if (/^\s*(BEGIN|COMMIT|ROLLBACK)/i.test(sql)) return { rows: [] };
+  if (/pg_advisory_xact_lock/.test(sql)) return { rows: [] };
+  if (/SELECT 1 FROM github_connections/.test(sql)) return { rows: db.conns.has(String(p[0])) ? [{ "?column?": 1 }] : [] };
   if (/SELECT access_token FROM github_connections/.test(sql)) {
     const r = db.conns.get(String(p[0])); return { rows: r ? [{ access_token: r["access_token"] }] : [] };
   }
@@ -46,7 +48,11 @@ function query(sql: string, p: unknown[] = []): { rows: Row[] } {
     if (r && r["access_token"] === p[1]) { r["token_status"] = "reauth_required"; return { rows: [], rowCount: 1 } as never; }
     return { rows: [], rowCount: 0 } as never;
   }
-  if (/DELETE FROM github_connections/.test(sql)) { db.conns.delete(String(p[0])); return { rows: [] }; }
+  if (/DELETE FROM github_connections/.test(sql)) {
+    const r = db.conns.get(String(p[0]));
+    if (r && r["access_token"] === p[1]) { db.conns.delete(String(p[0])); return { rows: [], rowCount: 1 } as never; }
+    return { rows: [], rowCount: 0 } as never;
+  }
   return { rows: [] };
 }
 
@@ -359,5 +365,44 @@ describe("permissions des membres et révocation", () => {
     const { markReauthRequired } = await import("../services/github-service.js");
     expect(await markReauthRequired("org-a", old.storedToken)).toBe(false);
     expect(db.conns.get("org-a")!["token_status"]).toBe("active");
+  });
+  it("échec de suppression locale : 500, jamais un « ok » trompeur", async () => {
+    const orig = db.conns.get("org-a")!;
+    const saved = { ...orig };
+    // Simule une erreur de base sur la suppression en retirant la ligne puis en cassant le DELETE.
+    const { pool } = await import("@workspace/db");
+    const spy = vi.spyOn(pool, "connect").mockImplementation((async () => ({
+      query: async (sql: string, p?: unknown[]) => {
+        if (/DELETE FROM github_connections/.test(sql)) throw new Error("db down");
+        return query(sql, p);
+      },
+      release: () => undefined,
+    })) as never);
+    mockFetch(() => json({}, 204));
+    const r = await request(app("org-a")).post("/api/github/disconnect");
+    spy.mockRestore();
+    expect(r.status).toBe(500);
+    expect(r.body.ok).toBeUndefined();
+    expect(db.conns.get("org-a")!["access_token"]).toBe(saved["access_token"]);
+  });
+  it("reconnexion intermédiaire : 409, rien supprimé ni révoqué", async () => {
+    const seen = (await getConnection("org-a"))!;
+    const { pool } = await import("@workspace/db");
+    let first = true;
+    const spy = vi.spyOn(pool, "connect").mockImplementation((async () => ({
+      query: async (sql: string, p?: unknown[]) => {
+        if (/pg_advisory_xact_lock/.test(sql) && first) { first = false; db.conns.get("org-a")!["access_token"] = "v1:aa:bb:cc"; }
+        return query(sql, p);
+      },
+      release: () => undefined,
+    })) as never);
+    const f = vi.fn(); vi.stubGlobal("fetch", f);
+    const r = await request(app("org-a")).post("/api/github/disconnect");
+    spy.mockRestore();
+    expect(seen.storedToken).not.toBe("v1:aa:bb:cc");
+    expect(r.status).toBe(409);
+    expect(r.body.code).toBe("github_connection_changed");
+    expect(db.conns.has("org-a")).toBe(true);
+    expect(f).not.toHaveBeenCalled();
   });
 });
