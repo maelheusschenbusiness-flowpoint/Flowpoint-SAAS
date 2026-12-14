@@ -4,6 +4,20 @@
  * Idempotent : peut être rejoué à chaque démarrage.
  */
 export const GITHUB_INTEGRATION_STATEMENTS: readonly string[] = [
+  // Table des connexions (identique au bloc historique ; sans effet si elle existe déjà).
+  `CREATE TABLE IF NOT EXISTS github_connections (
+     id             BIGSERIAL   PRIMARY KEY,
+     org_id         TEXT        NOT NULL UNIQUE DEFAULT 'default',
+     github_user_id BIGINT      NOT NULL DEFAULT 0,
+     login          TEXT,
+     name           TEXT,
+     email          TEXT,
+     avatar_url     TEXT,
+     access_token   TEXT,
+     scope          TEXT,
+     connected_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+     updated_at     TIMESTAMPTZ
+   )`,
   // Jetons chiffrés (AES-256-GCM) + statut de reconnexion (jeton invalide / révoqué).
   `ALTER TABLE github_connections ADD COLUMN IF NOT EXISTS token_status TEXT NOT NULL DEFAULT 'active'`,
   `ALTER TABLE github_connections ADD COLUMN IF NOT EXISTS token_checked_at TIMESTAMPTZ`,
