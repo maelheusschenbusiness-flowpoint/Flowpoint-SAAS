@@ -1,4 +1,5 @@
 import { ensureGscOAuthSchema } from "./init-gsc-oauth-schema.js";
+import { GITHUB_INTEGRATION_STATEMENTS } from "./github-integration-schema.js";
 import { createHash } from "node:crypto";
 import { pool } from "@workspace/db";
 import { ensureCheckoutPostTokensSchema } from "./init-checkout-post-tokens.js";
@@ -3100,20 +3101,8 @@ export async function initDataTables(): Promise<void> {
       `);
       await run(client, `CREATE INDEX IF NOT EXISTS github_connections_org_idx ON github_connections(org_id)`);
       await applyTenantRls("github_connections");
-      // Jetons chiffrés (AES-256-GCM) + statut de reconnexion (jeton invalide / révoqué).
-      await run(client, `ALTER TABLE github_connections ADD COLUMN IF NOT EXISTS token_status TEXT NOT NULL DEFAULT 'active'`);
-      await run(client, `ALTER TABLE github_connections ADD COLUMN IF NOT EXISTS token_checked_at TIMESTAMPTZ`);
-      // States OAuth de l'intégration (hash SHA-256, usage unique, 10 min, lié org + utilisateur).
-      await run(client, `
-        CREATE TABLE IF NOT EXISTS github_oauth_states (
-          state_hash TEXT PRIMARY KEY,
-          org_id     TEXT NOT NULL,
-          user_id    TEXT,
-          expires_at TIMESTAMPTZ NOT NULL,
-          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        )
-      `);
-      await run(client, `CREATE INDEX IF NOT EXISTS github_oauth_states_expires_idx ON github_oauth_states(expires_at)`);
+      // Jetons chiffrés + states OAuth (RLS) : source unique, partagée avec les tests PostgreSQL.
+      for (const stmt of GITHUB_INTEGRATION_STATEMENTS) await run(client, stmt);
 
       // ── permission_logs ─────────────────────────────────────────────────────
       await run(client, `

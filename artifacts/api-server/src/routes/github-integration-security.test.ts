@@ -15,6 +15,10 @@ const db = vi.hoisted(() => ({
 }));
 
 function query(sql: string, p: unknown[] = []): { rows: Row[] } {
+  if (/^\s*(BEGIN|COMMIT|ROLLBACK)/i.test(sql)) return { rows: [] };
+  if (/SELECT access_token FROM github_connections/.test(sql)) {
+    const r = db.conns.get(String(p[0])); return { rows: r ? [{ access_token: r["access_token"] }] : [] };
+  }
   if (/INSERT INTO github_oauth_states/.test(sql)) {
     db.states.set(String(p[0]), { org_id: String(p[1]), user_id: (p[2] as string | null) ?? null, expires: db.now() + 10 * 60_000 });
     return { rows: [] };
@@ -38,12 +42,9 @@ function query(sql: string, p: unknown[] = []): { rows: Row[] } {
     return { rows: r ? [r] : [] };
   }
   if (/SET token_status='reauth_required'/.test(sql)) {
-    const r = db.conns.get(String(p[0])); if (r) r["token_status"] = "reauth_required";
-    return { rows: [] };
-  }
-  if (/UPDATE github_connections SET access_token=\$2/.test(sql)) {
-    const r = db.conns.get(String(p[0])); if (r && r["access_token"] === p[2]) r["access_token"] = p[1];
-    return { rows: [] };
+    const r = db.conns.get(String(p[0]));
+    if (r && r["access_token"] === p[1]) { r["token_status"] = "reauth_required"; return { rows: [], rowCount: 1 } as never; }
+    return { rows: [], rowCount: 0 } as never;
   }
   if (/DELETE FROM github_connections/.test(sql)) { db.conns.delete(String(p[0])); return { rows: [] }; }
   return { rows: [] };
@@ -51,6 +52,7 @@ function query(sql: string, p: unknown[] = []): { rows: Row[] } {
 
 vi.mock("@workspace/db", () => ({
   db: {},
+  withOrgDb: async (_org: string, fn: (c: unknown) => unknown) => fn({ query: async (sql: string, p?: unknown[]) => query(sql, p) }),
   pool: {
     query: async (sql: string, p?: unknown[]) => query(sql, p),
     connect: async () => ({ query: async (sql: string, p?: unknown[]) => query(sql, p), release: () => undefined }),
@@ -69,10 +71,10 @@ import { getConnection, saveConnection, getGitHubAuthUrl } from "../services/git
 const KEY = "ab".repeat(32);
 const TOKEN = "gho_SECRET_TOKEN_VALUE_1234567890";
 
-function app(orgId: string | null, userId: string | null = "user-1") {
+function app(orgId: string | null, userId: string | null = "user-1", role = "owner") {
   const a = express();
   a.use((req, _res, next) => {
-    if (orgId) { (req as any).orgContext = { orgId }; (req as any).userId = userId; }
+    if (orgId) { (req as any).orgContext = { orgId, role }; (req as any).userId = userId; }
     next();
   });
   a.use("/api", githubRouter);
@@ -83,7 +85,7 @@ function mockFetch(handler: (url: string, init?: RequestInit) => Response | Prom
   vi.stubGlobal("fetch", vi.fn(async (url: string | URL, init?: RequestInit) => handler(String(url), init)));
 }
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
-  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
+  new Response(status === 204 ? null : JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
 
 beforeEach(() => {
   db.states.clear(); db.conns.clear();
@@ -127,10 +129,12 @@ describe("chiffrement des jetons (AES-256-GCM)", () => {
     await expect(saveConnection("org-a", { githubUserId: 1, login: "a", avatarUrl: "", accessToken: TOKEN })).rejects.toThrow();
     expect(db.conns.size).toBe(0);
   });
-  it("ancien jeton en clair : lu, puis rechiffré", async () => {
+  it("valeur non chiffrée en base : JAMAIS utilisée, reconnexion demandée", async () => {
     db.conns.set("org-a", { org_id: "org-a", github_user_id: 1, login: "a", avatar_url: "", access_token: TOKEN, scope: "", connected_at: new Date(), token_status: "active" });
-    expect((await getConnection("org-a"))!.accessToken).toBe(TOKEN);
-    expect(isEncryptedGithubToken(String(db.conns.get("org-a")!["access_token"]))).toBe(true);
+    const c = await getConnection("org-a");
+    expect(c!.accessToken).toBe("");
+    expect(c!.tokenStatus).toBe("reauth_required");
+    expect(db.conns.get("org-a")!["access_token"]).toBe(TOKEN); // non modifié, non migré
   });
   it("jeton illisible (clé changée) : reconnexion demandée, pas de crash", async () => {
     await saveConnection("org-a", { githubUserId: 1, login: "a", avatarUrl: "", accessToken: TOKEN });
@@ -290,5 +294,70 @@ describe("jetons invalides vs erreurs temporaires", () => {
     mockFetch(() => json({ message: "Bad credentials" }, 401));
     const r = await request(app("org-a")).get("/api/github/repos");
     expect(JSON.stringify(r.body)).not.toContain(TOKEN);
+  });
+});
+
+describe("permissions des membres et révocation", () => {
+  beforeEach(async () => { await saveConnection("org-a", { githubUserId: 1, login: "a", avatarUrl: "", accessToken: TOKEN }); });
+
+  it("viewer et member ne peuvent ni démarrer, ni terminer le flux, ni déconnecter", async () => {
+    mockFetch(() => json({}, 204));
+    for (const role of ["viewer", "member"]) {
+      expect((await request(app("org-a", "u", role)).get("/api/github/auth")).status).toBe(403);
+      const cb = await request(app("org-a", "u", role)).get("/api/github/callback?code=x&state=y");
+      expect(cb.headers["location"]).toContain("github_error=forbidden");
+      expect((await request(app("org-a", "u", role)).post("/api/github/disconnect")).status).toBe(403);
+    }
+    expect(db.conns.has("org-a")).toBe(true);
+    expect(db.conns.get("org-a")!["token_status"]).toBe("active");
+  });
+  it("un viewer peut toujours LIRE (statut)", async () => {
+    expect((await request(app("org-a", "u", "viewer")).get("/api/github/status")).body.connected).toBe(true);
+  });
+  it("admin peut déconnecter ; la révocation cible /token et jamais /grant", async () => {
+    const calls: Array<{ url: string; method?: string }> = [];
+    mockFetch((url, init) => { calls.push({ url, method: init?.method }); return json({}, 204); });
+    const r = await request(app("org-a", "u", "admin")).post("/api/github/disconnect");
+    expect(r.status).toBe(200);
+    expect(r.body.revoked).toBe(true);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].method).toBe("DELETE");
+    expect(calls[0].url).toMatch(/\/applications\/Ov23test\/token$/);
+    expect(calls.some(c => c.url.includes("/grant"))).toBe(false);
+    expect(db.conns.has("org-a")).toBe(false);
+  });
+  it("échec de révocation : déconnexion locale conservée et avertissement", async () => {
+    for (const make of [() => json({}, 502), () => { throw new Error("ECONNRESET"); }]) {
+      await saveConnection("org-a", { githubUserId: 1, login: "a", avatarUrl: "", accessToken: TOKEN });
+      mockFetch(make as never);
+      const r = await request(app("org-a")).post("/api/github/disconnect");
+      expect(r.status).toBe(200);
+      expect(r.body.revoked).toBe(false);
+      expect(r.body.warning).toBeTruthy();
+      expect(db.conns.has("org-a")).toBe(false);
+    }
+  });
+  it("jeton déjà invalide chez GitHub (404/422) = révoqué", async () => {
+    mockFetch(() => json({}, 422));
+    expect((await request(app("org-a")).post("/api/github/disconnect")).body.revoked).toBe(true);
+  });
+  it("reconnexion : l'ancien jeton (et lui seul) est révoqué", async () => {
+    const revoked: string[] = [];
+    mockFetch((url, init) => {
+      if (url.includes("/token") && init?.method === "DELETE") { revoked.push(JSON.parse(String(init.body)).access_token); return json({}, 204); }
+      if (url.includes("access_token")) return json({ access_token: "gho_NEW" });
+      return json({ id: 1, login: "a", name: "a", avatar_url: "" }, 200, { "x-oauth-scopes": "repo" });
+    });
+    const state = new URL((await request(app("org-a")).get("/api/github/auth")).body.url).searchParams.get("state")!;
+    await request(app("org-a")).get(`/api/github/callback?code=abc&state=${state}`);
+    expect(revoked).toEqual([TOKEN]);
+    expect((await getConnection("org-a"))!.accessToken).toBe("gho_NEW");
+  });
+  it("un 401 tardif d'un ancien jeton ne marque pas la nouvelle connexion", async () => {
+    const old = (await getConnection("org-a"))!;
+    await saveConnection("org-a", { githubUserId: 1, login: "a", avatarUrl: "", accessToken: "gho_FRESH" });
+    const { markReauthRequired } = await import("../services/github-service.js");
+    expect(await markReauthRequired("org-a", old.storedToken)).toBe(false);
+    expect(db.conns.get("org-a")!["token_status"]).toBe("active");
   });
 });

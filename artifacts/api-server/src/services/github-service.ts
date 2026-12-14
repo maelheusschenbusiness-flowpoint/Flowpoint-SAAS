@@ -21,6 +21,8 @@ export interface GitHubConnection {
   connectedAt:  string;
   /** 'active' | 'reauth_required' (jeton invalide, révoqué ou illisible). */
   tokenStatus:  "active" | "reauth_required";
+  /** Valeur stockée (chiffrée) — sert à ne marquer « reconnexion » que CE jeton-là (anti-course). */
+  storedToken:  string;
 }
 export interface RepoInfo { id: number; name: string; fullName: string; private: boolean; description: string | null; url: string; language: string | null; stars: number; forks: number; openIssues: number; pushedAt: string; }
 
@@ -178,14 +180,22 @@ export async function getAnalysis(orgId: string, repoFullName: string): Promise<
   } catch { return null; } finally { client.release(); }
 }
 
+/**
+ * Enregistre (ou remplace) la connexion d'une organisation, de façon atomique :
+ * `SELECT … FOR UPDATE` puis upsert dans la même transaction. Deux reconnexions
+ * simultanées sont sérialisées ; la dernière gagne et chacune reçoit le jeton
+ * qu'elle remplace (à révoquer côté GitHub) — jamais le jeton qui vient d'être écrit.
+ */
 export async function saveConnection(
   orgId: string,
   data: Pick<GitHubConnection, "githubUserId" | "login" | "avatarUrl" | "accessToken"> & Partial<Pick<GitHubConnection, "name" | "email" | "scope">>
-): Promise<void> {
+): Promise<{ previousToken: string | null }> {
   // Échec fermé : jamais de jeton en clair en base.
   const encrypted = encryptGithubToken(data.accessToken);
   const client = await pool.connect();
   try {
+    await client.query("BEGIN");
+    const prev = await client.query(`SELECT access_token FROM github_connections WHERE org_id=$1 FOR UPDATE`, [orgId]);
     await client.query(
       `INSERT INTO github_connections
          (org_id, github_user_id, login, name, email, avatar_url, access_token, scope, connected_at, token_status, token_checked_at)
@@ -197,6 +207,19 @@ export async function saveConnection(
       [orgId, data.githubUserId, data.login, data.name ?? null, data.email ?? null,
        data.avatarUrl, encrypted, data.scope ?? ""]
     );
+    await client.query("COMMIT");
+    let previousToken: string | null = null;
+    const old = prev.rows[0]?.access_token as string | undefined;
+    if (old && isEncryptedGithubToken(old)) {
+      try {
+        const t = decryptGithubToken(old);
+        if (t !== data.accessToken) previousToken = t;
+      } catch { /* ancien jeton illisible : rien à révoquer */ }
+    }
+    return { previousToken };
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw err;
   } finally { client.release(); }
 }
 
@@ -223,14 +246,9 @@ export async function getConnection(orgId: string): Promise<GitHubConnection | n
         tokenStatus = "reauth_required";
       }
     } else {
-      // Ancien jeton en clair : accepté en lecture puis chiffré immédiatement si une clé existe.
-      accessToken = stored;
-      if (githubEncryptionConfigured()) {
-        try {
-          await client.query(`UPDATE github_connections SET access_token=$2 WHERE org_id=$1 AND access_token=$3`,
-            [orgId, encryptGithubToken(stored), stored]);
-        } catch { /* best effort */ }
-      }
+      // Valeur non chiffrée en base : JAMAIS utilisée (aucun repli en clair). Reconnexion requise.
+      logger.error({ orgId }, "[GitHub] Jeton non chiffré en base ignoré : reconnexion requise");
+      tokenStatus = "reauth_required";
     }
     return {
       orgId:        r.org_id,
@@ -243,16 +261,25 @@ export async function getConnection(orgId: string): Promise<GitHubConnection | n
       scope:        r.scope ?? "",
       connectedAt:  r.connected_at,
       tokenStatus,
+      storedToken:  stored,
     };
   } catch { return null; } finally { client.release(); }
 }
 
-/** Marque la connexion « à reconnecter » SANS la supprimer (aucune perte de données). */
-export async function markReauthRequired(orgId: string): Promise<void> {
+/**
+ * Marque la connexion « à reconnecter » SANS la supprimer. Conditionnel au jeton qui a
+ * échoué : si l'organisation s'est reconnectée entre-temps, le nouveau jeton n'est pas touché.
+ */
+export async function markReauthRequired(orgId: string, failedStoredToken: string): Promise<boolean> {
   const client = await pool.connect();
   try {
-    await client.query(`UPDATE github_connections SET token_status='reauth_required', token_checked_at=NOW() WHERE org_id=$1`, [orgId]);
-  } catch { /* best effort */ } finally { client.release(); }
+    const r = await client.query(
+      `UPDATE github_connections SET token_status='reauth_required', token_checked_at=NOW()
+       WHERE org_id=$1 AND access_token=$2`,
+      [orgId, failedStoredToken]
+    );
+    return (r.rowCount ?? 0) > 0;
+  } catch { return false; } finally { client.release(); }
 }
 
 /** Lit les scopes réellement accordés (en-tête X-OAuth-Scopes) pour les enregistrer. */
@@ -266,21 +293,37 @@ export async function getGrantedScopes(token: string): Promise<string> {
   } catch { return ""; }
 }
 
-/** Révoque le jeton côté GitHub (best effort) lors d'une déconnexion. */
-export async function revokeGitHubToken(token: string): Promise<void> {
+export type RevokeResult = { revoked: boolean; reason: "revoked" | "already_invalid" | "not_configured" | "github_error" | "network_error" };
+
+/**
+ * Révoque UNIQUEMENT ce jeton (`DELETE /applications/{client_id}/token`), pas l'autorisation
+ * globale de l'OAuth App (`/grant`) qui déconnecterait aussi les autres organisations/
+ * utilisateurs partageant l'application. Ne lève jamais : le résultat décrit l'issue.
+ */
+export async function revokeGitHubToken(token: string): Promise<RevokeResult> {
   const id = process.env["GITHUB_CLIENT_ID"]; const secret = process.env["GITHUB_CLIENT_SECRET"];
-  if (!id || !secret || !token) return;
+  if (!id || !secret || !token) return { revoked: false, reason: "not_configured" };
   try {
-    await fetch(`${GH_BASE}/applications/${encodeURIComponent(id)}/grant`, {
+    const res = await fetch(`${GH_BASE}/applications/${encodeURIComponent(id)}/token`, {
       method: "DELETE",
       headers: {
         Authorization: `Basic ${Buffer.from(`${id}:${secret}`).toString("base64")}`,
         Accept: "application/vnd.github+json",
+        "Content-Type": "application/json",
+        "X-GitHub-Api-Version": "2022-11-28",
       },
       body: JSON.stringify({ access_token: token }),
       signal: AbortSignal.timeout(10_000),
     });
-  } catch { /* best effort */ }
+    if (res.status === 204) return { revoked: true, reason: "revoked" };
+    // 404/422 : jeton déjà invalide ou inconnu de GitHub — l'objectif (jeton inutilisable) est atteint.
+    if (res.status === 404 || res.status === 422) return { revoked: true, reason: "already_invalid" };
+    logger.warn({ status: res.status }, "[GitHub] Révocation du jeton refusée par GitHub");
+    return { revoked: false, reason: "github_error" };
+  } catch {
+    logger.warn("[GitHub] Révocation du jeton impossible (réseau)");
+    return { revoked: false, reason: "network_error" };
+  }
 }
 
 export async function disconnectGitHub(orgId: string): Promise<void> {

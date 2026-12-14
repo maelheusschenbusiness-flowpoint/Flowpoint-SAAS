@@ -8,7 +8,7 @@ import {
   getUserRepos, getRepoCommits, getRepoDeployments, getRepoReleases,
   getRepoBranches, getRepoContributors, getWorkflowRuns,
   analyzeRepo, getAnalysis, saveConnection, getConnection, disconnectGitHub,
-  GitHubApiError, markReauthRequired, getGrantedScopes, revokeGitHubToken, getIntegrationScope,
+  GitHubApiError, markReauthRequired, type RevokeResult, getGrantedScopes, revokeGitHubToken, getIntegrationScope,
   type GitHubConnection,
 } from "../services/github-service.js";
 import { createGithubOAuthState, consumeGithubOAuthState } from "../services/github-oauth-state.js";
@@ -25,6 +25,13 @@ function validRepoParams(req: Request, res: Response): boolean {
     return false;
   }
   return true;
+}
+
+/** Connecter / remplacer / révoquer la connexion GitHub de l'organisation : owner ou admin uniquement. */
+const GITHUB_MANAGE_ROLES = new Set(["owner", "admin", "service"]);
+function canManageGithub(req: Request): boolean {
+  const role = req.orgContext?.role;
+  return !!role && GITHUB_MANAGE_ROLES.has(role);
 }
 
 const RECONNECT_BODY = {
@@ -46,10 +53,10 @@ async function loadUsableConnection(orgId: string, res: Response): Promise<GitHu
  * Traduit une erreur GitHub : 401 → reconnexion (connexion conservée, marquée) ;
  * erreur temporaire → 503 sans toucher à la connexion ; 404 → dépôt introuvable/inaccessible.
  */
-async function sendGithubError(res: Response, orgId: string, err: unknown, fallback: string): Promise<void> {
+async function sendGithubError(res: Response, orgId: string, err: unknown, fallback: string, storedToken?: string): Promise<void> {
   if (err instanceof GitHubApiError) {
     if (err.isAuthFailure) {
-      await markReauthRequired(orgId);
+      if (storedToken) await markReauthRequired(orgId, storedToken);
       logger.warn({ orgId }, "[GitHub] Jeton rejeté par GitHub : reconnexion requise");
       res.status(401).json(RECONNECT_BODY);
       return;
@@ -85,6 +92,10 @@ router.get("/github/status", async (req: Request, res: Response) => {
 router.get("/github/auth", async (req: Request, res: Response) => {
   const orgId = requireOrgId(req, res);
   if (!orgId) return;
+  if (!canManageGithub(req)) {
+    res.status(403).json({ ok: false, error: "Forbidden: requires owner or admin role", code: "WRITE_ROLE_REQUIRED" });
+    return;
+  }
   if (!isGitHubConfigured()) {
     res.status(503).json({ ok: false, error: "GitHub integration is not configured" });
     return;
@@ -107,6 +118,13 @@ router.get("/github/callback", async (req: Request, res: Response) => {
   const publicUrl = process.env["PUBLIC_URL"] || "";
   const back = (q: string) => res.redirect(`${publicUrl}/dashboard.html#integrations?${q}`);
 
+  // Un membre sans droit de gestion ne peut ni connecter ni remplacer la connexion de l'organisation.
+  if (!canManageGithub(req)) {
+    logger.warn({ orgId, role: req.orgContext?.role }, "[GitHub] Callback refusé : rôle insuffisant");
+    back("github_error=forbidden");
+    return;
+  }
+
   // 1) state d'abord : obligatoire, aléatoire, à usage unique, lié à l'org + à l'utilisateur.
   const st = await consumeGithubOAuthState(state, orgId, req.userId ?? null).catch(() => ({ ok: false as const, reason: "unknown_or_expired" as const }));
   if (!st.ok) {
@@ -121,7 +139,7 @@ router.get("/github/callback", async (req: Request, res: Response) => {
     const accessToken = await exchangeCodeForToken(code);
     const user = await getGitHubUser(accessToken);
     const scope = await getGrantedScopes(accessToken);
-    await saveConnection(orgId, {
+    const { previousToken } = await saveConnection(orgId, {
       githubUserId: user.id,
       login:        user.login,
       name:         user.name,
@@ -130,6 +148,11 @@ router.get("/github/callback", async (req: Request, res: Response) => {
       accessToken,
       scope,
     });
+    // Le jeton remplacé est révoqué (lui seul) ; un échec de révocation n'annule pas la reconnexion.
+    if (previousToken) {
+      const rv = await revokeGitHubToken(previousToken);
+      if (!rv.revoked) logger.warn({ orgId, reason: rv.reason }, "[GitHub] Ancien jeton non révoqué après reconnexion");
+    }
     logger.info({ login: user.login, orgId, scope }, "[GitHub] OAuth connection saved");
     back(`github_connected=1&login=${encodeURIComponent(user.login)}`);
   } catch (err) {
@@ -149,7 +172,7 @@ router.get("/github/repos", async (req: Request, res: Response) => {
     const repos = await getUserRepos(conn.accessToken);
     res.json({ repos: repos.slice(0, 50) });
   } catch (err) {
-    await sendGithubError(res, orgId, err, "Failed to fetch repositories");
+    await sendGithubError(res, orgId, err, "Failed to fetch repositories", conn.storedToken);
   }
 });
 
@@ -197,7 +220,7 @@ router.get("/github/commits/:owner/:repo", async (req: Request, res: Response) =
       }),
     });
   } catch (err) {
-    await sendGithubError(res, orgId, err, "Failed to fetch commits");
+    await sendGithubError(res, orgId, err, "Failed to fetch commits", conn.storedToken);
   }
 });
 
@@ -223,7 +246,7 @@ router.get("/github/deployments/:owner/:repo", async (req: Request, res: Respons
       workflowRuns: runs.slice(0, 15),
     });
   } catch (err) {
-    await sendGithubError(res, orgId, err, "Failed to fetch deployments");
+    await sendGithubError(res, orgId, err, "Failed to fetch deployments", conn.storedToken);
   }
 });
 
@@ -241,7 +264,7 @@ router.post("/github/analysis/:owner/:repo", async (req: Request, res: Response)
     const analysis = await analyzeRepo(conn.accessToken, owner, repo);
     res.json({ ok: true, analysis });
   } catch (err) {
-    await sendGithubError(res, orgId, err, "Repo analysis failed");
+    await sendGithubError(res, orgId, err, "Repo analysis failed", conn.storedToken);
   }
 });
 
@@ -282,7 +305,7 @@ router.get("/github/issues/:owner/:repo", async (req: Request, res: Response) =>
       })) : [],
     });
   } catch (err) {
-    await sendGithubError(res, orgId, err, "Failed to fetch issues");
+    await sendGithubError(res, orgId, err, "Failed to fetch issues", conn.storedToken);
   }
 });
 
@@ -307,7 +330,7 @@ router.get("/github/health/:owner/:repo", async (req: Request, res: Response) =>
     const analysis = await analyzeRepo(conn.accessToken, owner, repo);
     res.json({ health: analysis.health, fromCache: false, analyzedAt: analysis.analyzedAt });
   } catch (err) {
-    await sendGithubError(res, orgId, err, "Failed to compute repository health");
+    await sendGithubError(res, orgId, err, "Failed to compute repository health", conn.storedToken);
   }
 });
 
@@ -325,19 +348,29 @@ router.get("/github/contributors/:owner/:repo", async (req: Request, res: Respon
     const branches = await getRepoBranches(conn.accessToken, owner, repo).catch(() => []);
     res.json({ contributors: contributors.slice(0, 30), branches: branches.slice(0, 30) });
   } catch (err) {
-    await sendGithubError(res, orgId, err, "Failed to fetch contributors");
+    await sendGithubError(res, orgId, err, "Failed to fetch contributors", conn.storedToken);
   }
 });
 
-// POST /github/disconnect — disconnect GitHub
+// POST /github/disconnect — owner/admin (garde d'écriture) ; révoque uniquement ce jeton chez GitHub
 router.post("/github/disconnect", async (req: Request, res: Response) => {
   const orgId = requireOrgId(req, res);
   if (!orgId) return;
+  if (!canManageGithub(req)) {
+    res.status(403).json({ error: "Forbidden: requires owner or admin role", code: "WRITE_ROLE_REQUIRED" });
+    return;
+  }
   const conn = await getConnection(orgId).catch(() => null);
-  if (conn?.accessToken) await revokeGitHubToken(conn.accessToken);
+  let revoke: RevokeResult | null = null;
+  if (conn?.accessToken) revoke = await revokeGitHubToken(conn.accessToken);
+  // La déconnexion locale a toujours lieu (volonté de l'utilisateur) ; l'issue de la révocation est rapportée.
   await disconnectGitHub(orgId).catch(() => {});
-  logger.info({ orgId }, "[GitHub] Disconnected");
-  res.json({ ok: true });
+  logger.info({ orgId, revoke: revoke?.reason ?? "no_token" }, "[GitHub] Disconnected");
+  res.json({
+    ok: true,
+    revoked: revoke ? revoke.revoked : true,
+    ...(revoke && !revoke.revoked ? { warning: "Connexion supprimée, mais GitHub n'a pas confirmé la révocation du jeton. Vous pouvez le révoquer dans GitHub › Settings › Applications." } : {}),
+  });
 });
 
 export default router;

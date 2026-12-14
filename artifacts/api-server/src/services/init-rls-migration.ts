@@ -89,7 +89,7 @@ const NEEDS_ORG_ID: readonly string[] = [
   "cron_history", "custom_domains", "dataforseo_quota",
   "ga4_properties",
   "gbp_posts", "gbp_post_queue", "gbp_media_assets",
-  "github_connections", "github_analyses",
+  "github_connections", "github_analyses", "github_oauth_states",
   "google_accounts", "google_locations", "google_oauth_states", "google_reviews",
   "gsc_sites", "gsc_keyword_data", "gsc_page_data", "gsc_sync_logs",
   "keywords",
