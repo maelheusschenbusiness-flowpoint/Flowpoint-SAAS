@@ -1,4 +1,5 @@
 import { ensureGscOAuthSchema } from "./init-gsc-oauth-schema.js";
+import { GITHUB_INTEGRATION_STATEMENTS } from "./github-integration-schema.js";
 import { createHash } from "node:crypto";
 import { pool } from "@workspace/db";
 import { ensureCheckoutPostTokensSchema } from "./init-checkout-post-tokens.js";
@@ -3100,6 +3101,8 @@ export async function initDataTables(): Promise<void> {
       `);
       await run(client, `CREATE INDEX IF NOT EXISTS github_connections_org_idx ON github_connections(org_id)`);
       await applyTenantRls("github_connections");
+      // Jetons chiffrés + states OAuth (RLS) : source unique, partagée avec les tests PostgreSQL.
+      for (const stmt of GITHUB_INTEGRATION_STATEMENTS) await run(client, stmt);
 
       // ── permission_logs ─────────────────────────────────────────────────────
       await run(client, `

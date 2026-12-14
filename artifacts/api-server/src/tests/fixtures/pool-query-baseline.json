@@ -314,8 +314,8 @@
       "noOrg": 6
     },
     "services/github-service.ts": {
-      "total": 4,
-      "noOrg": 4
+      "total": 5,
+      "noOrg": 5
     },
     "services/google-service.ts": {
       "total": 6,
