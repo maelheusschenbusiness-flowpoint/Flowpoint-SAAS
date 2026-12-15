@@ -35,6 +35,19 @@ function isPublicAddress(address: string): boolean {
     !normalized.startsWith("ff") && !normalized.startsWith("::ffff:");
 }
 
+export const IPV6_LITERAL_WEBHOOK_ERROR =
+  "Les adresses IPv6 littérales ne sont pas prises en charge pour les webhooks";
+
+/**
+ * IPv6 littérale, avec ou sans crochets (url.hostname les conserve) et avec un
+ * éventuel identifiant de zone (« fe80::1%eth0 »), que isIP() ne reconnaît pas.
+ */
+function isIpv6Literal(hostname: string): boolean {
+  const bare = hostname.startsWith("[") && hostname.endsWith("]") ? hostname.slice(1, -1) : hostname;
+  const zone = bare.indexOf("%");
+  return isIP(zone === -1 ? bare : bare.slice(0, zone)) === 6;
+}
+
 export async function validatePublicHttpsWebhook(
   raw: unknown,
   resolve: (hostname: string) => Promise<string[]> = async hostname =>
@@ -47,6 +60,9 @@ export async function validatePublicHttpsWebhook(
     return { ok: false, error: "Une URL HTTPS publique est requise" };
   }
   const hostname = url.hostname.toLowerCase().replace(/\.$/, "");
+  // Décision produit : destination webhook en IPv6 littérale non prise en charge.
+  // Refus explicite AVANT toute résolution DNS et toute tentative de connexion.
+  if (isIpv6Literal(hostname)) return { ok: false, error: IPV6_LITERAL_WEBHOOK_ERROR };
   if (!hostname || hostname === "localhost" || hostname.endsWith(".localhost") ||
       hostname.endsWith(".local") || hostname.endsWith(".internal")) {
     return { ok: false, error: "Les hôtes locaux ou privés sont interdits" };
