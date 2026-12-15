@@ -62,8 +62,8 @@
       "noOrg": 3
     },
     "routes/ai.ts": {
-      "total": 48,
-      "noOrg": 7
+      "total": 47,
+      "noOrg": 6
     },
     "routes/audit.ts": {
       "total": 2,
@@ -138,8 +138,8 @@
       "noOrg": 1
     },
     "routes/monitors.ts": {
-      "total": 8,
-      "noOrg": 6
+      "total": 10,
+      "noOrg": 7
     },
     "routes/org-data-export.ts": {
       "total": 1,
@@ -370,7 +370,7 @@
       "noOrg": 3
     },
     "services/keyword-engine.ts": {
-      "total": 6,
+      "total": 7,
       "noOrg": 6
     },
     "services/local-maps-service.ts": {
@@ -386,8 +386,8 @@
       "noOrg": 2
     },
     "services/monitor-cron.ts": {
-      "total": 4,
-      "noOrg": 4
+      "total": 14,
+      "noOrg": 5
     },
     "services/org-data.ts": {
       "total": 3,

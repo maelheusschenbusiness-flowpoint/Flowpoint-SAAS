@@ -188,11 +188,11 @@ async function applySnapshot(
         }
         await delClient.query("COMMIT");
       } catch (err) {
-        await delClient.query("ROLLBACK");
-        delClient.release();
+        await delClient.query("ROLLBACK").catch(() => {});
         throw err;
+      } finally {
+        delClient.release();
       }
-      delClient.release();
       return;
     }
 
@@ -236,7 +236,7 @@ async function applySnapshot(
             if (pwv && rows === 0) {
               // Event was modified after the batch write — abort entire undo
               await batchClient.query("ROLLBACK");
-              batchClient.release();
+              // liberation assuree par le finally ci-dessous
               return { stale: true };
             }
           } else {
@@ -264,7 +264,7 @@ async function applySnapshot(
             }
             if (pwv && rows === 0) {
               await batchClient.query("ROLLBACK");
-              batchClient.release();
+              // liberation assuree par le finally ci-dessous
               return { stale: true };
             }
           }
@@ -272,11 +272,11 @@ async function applySnapshot(
 
         await batchClient.query("COMMIT");
       } catch (err) {
-        await batchClient.query("ROLLBACK");
-        batchClient.release();
+        await batchClient.query("ROLLBACK").catch(() => {});
         throw err;
+      } finally {
+        batchClient.release();
       }
-      batchClient.release();
       return;
     }
 
@@ -315,11 +315,11 @@ async function applySnapshot(
         }
         await reinsertClient.query("COMMIT");
       } catch (err) {
-        await reinsertClient.query("ROLLBACK");
-        reinsertClient.release();
+        await reinsertClient.query("ROLLBACK").catch(() => {});
         throw err;
+      } finally {
+        reinsertClient.release();
       }
-      reinsertClient.release();
       return;
     }
 
@@ -376,17 +376,17 @@ async function applySnapshot(
           }
           if (pwv && rowsAffected === 0) {
             await updUndoClient.query("ROLLBACK");
-            updUndoClient.release();
+            // liberation assuree par le finally ci-dessous
             return { stale: true };
           }
         }
         await updUndoClient.query("COMMIT");
       } catch (err) {
-        await updUndoClient.query("ROLLBACK");
-        updUndoClient.release();
+        await updUndoClient.query("ROLLBACK").catch(() => {});
         throw err;
+      } finally {
+        updUndoClient.release();
       }
-      updUndoClient.release();
       return;
     }
 
@@ -408,11 +408,11 @@ async function applySnapshot(
       }
       await stratDelClient.query("COMMIT");
     } catch (err) {
-      await stratDelClient.query("ROLLBACK");
-      stratDelClient.release();
+      await stratDelClient.query("ROLLBACK").catch(() => {});
       throw err;
+    } finally {
+      stratDelClient.release();
     }
-    stratDelClient.release();
     return;
   }
 
@@ -427,11 +427,11 @@ async function applySnapshot(
       }
       await incDelClient.query("COMMIT");
     } catch (err) {
-      await incDelClient.query("ROLLBACK");
-      incDelClient.release();
+      await incDelClient.query("ROLLBACK").catch(() => {});
       throw err;
+    } finally {
+      incDelClient.release();
     }
-    incDelClient.release();
     return;
   }
 
@@ -450,11 +450,11 @@ async function applySnapshot(
       }
       await delClient.query("COMMIT");
     } catch (err) {
-      await delClient.query("ROLLBACK");
-      delClient.release();
+      await delClient.query("ROLLBACK").catch(() => {});
       throw err;
+    } finally {
+      delClient.release();
     }
-    delClient.release();
     return;
   }
 

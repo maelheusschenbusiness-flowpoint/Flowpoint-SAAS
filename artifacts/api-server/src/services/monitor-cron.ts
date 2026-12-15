@@ -2,15 +2,15 @@ import { pool } from "@workspace/db";
 import { logger } from "../lib/logger.js";
 import { mailer } from "./mailer.js";
 import { store } from "./store.js";
+import { startGuardedJob, type GuardedJob } from "../lib/guarded-interval.js";
 
 // ── SEO Alert evaluation ──────────────────────────────────────────────────────
 
 export async function evaluateAlertRulesForAudit(url: string, score: number, orgId: string): Promise<void> {
   if (!orgId) return; // Never evaluate without org scope — prevents cross-tenant leakage
   try {
-    const client = await pool.connect();
-    try {
-      const rules = await client.query(
+    {
+      const rules = await pool.query(
         `SELECT ar.*, o.owner_email AS org_email
          FROM alert_rules ar
          LEFT JOIN organizations o ON ar.org_id::text = o.id::text
@@ -65,14 +65,14 @@ export async function evaluateAlertRulesForAudit(url: string, score: number, org
             logger.warn({ err: aeErr }, "[monitor-cron] alert_event write failed (non-fatal)");
           }
           try {
-            const existingNotification = await client.query(
+            const existingNotification = await pool.query(
               `SELECT id FROM notifications
                WHERE org_id=$1 AND title=$2 AND message=$3 AND created_at >= NOW() - INTERVAL '1 hour'
                LIMIT 1`,
               [orgId, `Alerte SEO : ${String(rule.name)}`, `${url} — score ${score}/100 (seuil: ${rule.threshold})`],
             );
             if (existingNotification.rows[0]) continue;
-            await client.query(
+            await pool.query(
               `INSERT INTO notifications (id, org_id, type, title, message, link, read, created_at)
                VALUES ($1,$2,'warning',$3,$4,$5,false,NOW())`,
               [
@@ -104,8 +104,6 @@ export async function evaluateAlertRulesForAudit(url: string, score: number, org
           }
         }
       }
-    } finally {
-      client.release();
     }
   } catch (err) {
     logger.debug({ err }, "[monitor-cron] evaluateAlertRulesForAudit error (non-fatal)");
@@ -122,15 +120,16 @@ export async function evaluateAlertRulesForAudit(url: string, score: number, org
 //   • email IS NOT NULL                         → can receive email
 // An atomic UPDATE claim prevents two app instances from sending the same email.
 
-export async function checkTrialEndingReminders(): Promise<void> {
+export async function checkTrialEndingReminders(signal?: AbortSignal): Promise<void> {
   logger.info("[trial-cron] Running trial-ending reminder check");
-  const client = await pool.connect();
+  // Pas de connexion reservee : l'envoi d'e-mail (appel externe) se fait SANS
+  // client retenu. Chaque requete emprunte puis rend une connexion du pool.
   try {
     // Claim exactly J-3 candidates in one statement. The claim happens BEFORE
     // delivery: a concurrent process cannot duplicate an important reminder.
     // If delivery fails, the claim is cleared below so the next scheduled run
     // can retry.
-    const { rows } = await client.query<{
+    const { rows } = await pool.query<{
       org_id: string;
       email: string;
       first_name: string | null;
@@ -163,6 +162,12 @@ export async function checkTrialEndingReminders(): Promise<void> {
     logger.info({ count: rows.length }, "[trial-cron] Trial-ending candidates found");
 
     for (const row of rows) {
+      // Annulation cooperative : les lignes non traitees gardent leur
+      // reclamation levee pour la prochaine execution.
+      if (signal?.aborted) {
+        await pool.query(`UPDATE organizations SET trial_ending_notified_at = NULL WHERE id = $1`, [row.org_id]).catch(() => {});
+        continue;
+      }
        const daysLeft = 3;
 
       try {
@@ -180,7 +185,7 @@ export async function checkTrialEndingReminders(): Promise<void> {
             "[trial-cron] Trial-ending email sent OK"
           );
         } else {
-          await client.query(
+          await pool.query(
             `UPDATE organizations SET trial_ending_notified_at = NULL WHERE id = $1`,
             [row.org_id],
           );
@@ -190,7 +195,7 @@ export async function checkTrialEndingReminders(): Promise<void> {
           );
         }
       } catch (sendErr) {
-        await client.query(
+        await pool.query(
           `UPDATE organizations SET trial_ending_notified_at = NULL WHERE id = $1`,
           [row.org_id],
         ).catch(() => {});
@@ -202,8 +207,6 @@ export async function checkTrialEndingReminders(): Promise<void> {
     }
   } catch (err) {
     logger.warn({ err }, "[trial-cron] checkTrialEndingReminders query error (non-fatal) — skipping");
-  } finally {
-    client.release();
   }
 }
 
@@ -211,10 +214,10 @@ export async function checkTrialEndingReminders(): Promise<void> {
 // merely because Stripe has already acknowledged a webhook. Each email has a
 // durable claim on organizations; failed sends release that claim for this
 // bounded retry pass.
-export async function retryLifecycleEmails(): Promise<void> {
-  const client = await pool.connect();
+export async function retryLifecycleEmails(signal?: AbortSignal): Promise<void> {
+  // Pas de connexion reservee pendant les envois d'e-mail (appels externes).
   try {
-    const { rows } = await client.query<{
+    const { rows } = await pool.query<{
       id: string; owner_email: string; owner_first_name: string | null; plan: string; trial_ends_at: Date | string | null;
       welcome_email_sent_at: Date | null; trial_started_email_sent_at: Date | null;
     }>(`
@@ -228,9 +231,10 @@ export async function retryLifecycleEmails(): Promise<void> {
       ORDER BY updated_at ASC LIMIT 50
     `);
     for (const row of rows) {
+      if (signal?.aborted) break; // reprise a la prochaine execution (reclamations non prises)
       const name = row.owner_first_name || row.owner_email.split("@")[0] || "Utilisateur";
       if (!row.welcome_email_sent_at) {
-        const claim = await client.query(
+        const claim = await pool.query(
           `UPDATE organizations SET welcome_email_claimed_at = NOW()
            WHERE id = $1 AND welcome_email_eligible_at IS NOT NULL
              AND welcome_email_sent_at IS NULL
@@ -240,7 +244,7 @@ export async function retryLifecycleEmails(): Promise<void> {
         );
         if (claim.rowCount) {
           const result = await mailer.sendWelcome({ to: row.owner_email, orgId: row.id, name });
-          await client.query(
+          await pool.query(
             result.ok
               ? `UPDATE organizations SET welcome_email_sent_at = NOW(), welcome_email_claimed_at = NULL WHERE id = $1`
               : `UPDATE organizations SET welcome_email_claimed_at = NULL WHERE id = $1`,
@@ -249,7 +253,7 @@ export async function retryLifecycleEmails(): Promise<void> {
         }
       }
       if (!row.trial_started_email_sent_at && row.trial_ends_at) {
-        const claim = await client.query(
+        const claim = await pool.query(
           `UPDATE organizations SET trial_started_email_claimed_at = NOW()
            WHERE id = $1 AND trial_started_email_eligible_at IS NOT NULL
              AND trial_started_email_sent_at IS NULL
@@ -261,7 +265,7 @@ export async function retryLifecycleEmails(): Promise<void> {
           const result = await mailer.sendTrialStarted({
             to: row.owner_email, orgId: row.id, name, plan: row.plan || "standard", trialEndsAt: new Date(row.trial_ends_at).toISOString(),
           });
-          await client.query(
+          await pool.query(
             result.ok
               ? `UPDATE organizations SET trial_started_email_sent_at = NOW(), trial_started_email_claimed_at = NULL WHERE id = $1`
               : `UPDATE organizations SET trial_started_email_claimed_at = NULL WHERE id = $1`,
@@ -272,8 +276,6 @@ export async function retryLifecycleEmails(): Promise<void> {
     }
   } catch (err) {
     logger.warn({ err }, "[lifecycle-email-cron] Retry pass failed");
-  } finally {
-    client.release();
   }
 }
 
@@ -292,81 +294,86 @@ export async function retryLifecycleEmails(): Promise<void> {
 // already notified is suppressed by ON CONFLICT DO NOTHING.
 
 export async function checkCalendarReminders(): Promise<void> {
-  const client = await pool.connect();
   try {
-    // Build an event datetime from the TEXT `date` (ISO date) and TEXT `start_time` (HH:MM or HH:MM:SS).
-    // When start_time is empty/null we default to 09:00 for the reminder window check.
-    const { rows } = await client.query<{
+    // Requete ciblee : seuls les evenements dont la fenetre de rappel est
+    // OUVERTE (rappel declenche, evenement passe depuis au plus 1 h) sortent de
+    // la base. Avant, TOUS les evenements avec rappel de TOUTES les organisations
+    // etaient lus a chaque minute puis filtres en JavaScript.
+    //
+    //  - `date` et `start_time` sont du TEXTE : chaque conversion est precedee
+    //    d'un CASE qui valide le format, pour qu'une ligne mal formee donne NULL
+    //    (donc exclue) au lieu de faire echouer toute la requete.
+    //  - Pre-filtre sur `date` (comparaison de chaines ISO) : borne basse = hier
+    //    UTC ; borne haute = jour de l'evenement ramene par son propre rappel.
+    //  - `event_ts` est un TIMESTAMP sans fuseau (heure murale). Son epoch cote
+    //    JavaScript, utilise dans l'identifiant de notification, est inchange :
+    //    les rappels deja envoyes ne sont donc pas renvoyes apres deploiement.
+    const { rows } = await pool.query<{
       id: string;
       title: string;
       org_id: string;
       reminder: number;
       event_ts: Date;
     }>(`
-      SELECT
-        id,
-        title,
-        org_id,
-        reminder,
-        (
-          (date::DATE)
-          + COALESCE(
-              NULLIF(start_time, '')::TIME,
-              '09:00:00'::TIME
-            )
-          - (reminder * INTERVAL '1 minute')
-        ) AS event_ts
-      FROM calendar_events
-      WHERE reminder > 0
-        AND date IS NOT NULL
-        AND date != ''
+      SELECT id, title, org_id, reminder, event_ts
+      FROM (
+        SELECT
+          id, title, org_id, reminder,
+          CASE
+            WHEN date ~ '^\\d{4}-\\d{2}-\\d{2}$'
+             AND COALESCE(NULLIF(start_time, ''), '09:00:00') ~ '^\\d{1,2}:\\d{2}(:\\d{2})?$'
+            THEN (date::DATE)
+                 + COALESCE(NULLIF(start_time, ''), '09:00:00')::TIME
+                 - (reminder * INTERVAL '1 minute')
+          END AS event_ts
+        FROM calendar_events
+        WHERE reminder > 0
+          AND date >= to_char((NOW() AT TIME ZONE 'UTC')::date - 1, 'YYYY-MM-DD')
+          AND date <= to_char((NOW() AT TIME ZONE 'UTC') + (reminder * INTERVAL '1 minute'), 'YYYY-MM-DD')
+      ) c
+      WHERE event_ts IS NOT NULL
+        AND event_ts <= (NOW() AT TIME ZONE 'UTC')
+        AND event_ts >= (NOW() AT TIME ZONE 'UTC') - INTERVAL '1 hour'
     `);
 
-    const due = rows.filter(r => {
-      const ts = new Date(r.event_ts).getTime();
-      const now = Date.now();
-      // Window: reminder fired (ts <= now) but event was at most 1h in the past
-      return ts <= now && ts >= now - 60 * 60 * 1000;
-    });
+    if (rows.length === 0) return;
 
-    if (due.length === 0) return;
+    logger.info({ count: rows.length }, "[calendar-cron] Calendar reminders due");
 
-    logger.info({ count: due.length }, "[calendar-cron] Calendar reminders due");
-
-    for (const row of due) {
-      // Encode the reminder-fire instant at minute precision so that rescheduling
-      // the event (changing date, start_time, or reminder offset) produces a new
-      // ID and allows the notification to fire again.
+    // Un seul aller-retour pour tous les rappels. L'identifiant encode
+    // l'evenement ET la minute du declenchement ; ON CONFLICT DO NOTHING le rend
+    // idempotent, y compris si deux instances executent ce tick en meme temps.
+    const ids: string[] = [];
+    const orgs: string[] = [];
+    const titles: string[] = [];
+    const messages: string[] = [];
+    for (const row of rows) {
       const reminderMinuteEpoch = Math.floor(new Date(row.event_ts).getTime() / 60_000);
-      const notifId = `cal_${row.id}_${reminderMinuteEpoch}`;
-      // Idempotent insert — skip if this exact reminder instant was already sent
-      await client.query(
-        `INSERT INTO notifications (id, org_id, type, title, message, link, read, created_at)
-         VALUES ($1, $2, 'calendar_reminder', $3, $4, '/calendar', false, NOW())
-         ON CONFLICT (id) DO NOTHING`,
-        [
-          notifId,
-          row.org_id,
-          `Rappel : ${row.title}`,
-          `Votre événement « ${row.title} » commence dans ${row.reminder} minute${row.reminder > 1 ? 's' : ''}.`,
-        ]
-      );
+      ids.push(`cal_${row.id}_${reminderMinuteEpoch}`);
+      orgs.push(row.org_id);
+      titles.push(`Rappel : ${row.title}`);
+      messages.push(`Votre événement « ${row.title} » commence dans ${row.reminder} minute${row.reminder > 1 ? 's' : ''}.`);
     }
+    await pool.query(
+      `INSERT INTO notifications (id, org_id, type, title, message, link, read, created_at)
+       SELECT n.id, n.org_id, 'calendar_reminder', n.title, n.message, '/calendar', false, NOW()
+       FROM unnest($1::text[], $2::text[], $3::text[], $4::text[]) AS n(id, org_id, title, message)
+       ON CONFLICT (id) DO NOTHING`,
+      [ids, orgs, titles, messages],
+    );
   } catch (err) {
     logger.warn({ err }, "[calendar-cron] checkCalendarReminders error (non-fatal)");
-  } finally {
-    client.release();
   }
 }
 
 const TRIAL_CRON_INTERVAL_MS = 6 * 60 * 60 * 1000; // every 6 h, exact J-3 claim
 const MONITOR_HEALTH_INTERVAL_MS = 60 * 1000; // check every 1 min which monitors are due
 
-async function runMonitorHealthTick(): Promise<void> {
+async function runMonitorHealthTick(signal?: AbortSignal): Promise<void> {
   const { markCronRun } = await import("../workers/cron-scheduler.js");
   try {
     const { checkAllMonitorsDue } = await import("../routes/monitors.js");
-    const { checked, errors } = await checkAllMonitorsDue();
+    const { checked, errors } = await checkAllMonitorsDue(signal);
     if (checked > 0) {
       logger.info({ checked, errors }, "[monitor-cron] Background monitor health tick");
     }
@@ -377,32 +384,43 @@ async function runMonitorHealthTick(): Promise<void> {
   }
 }
 
+/**
+ * Calendrier des taches de fond. Les quatre taches a la minute sont decalees
+ * dans la minute (5 s, 20 s, 35 s, 50 s) au lieu de partir ensemble : au plus
+ * une rafale de connexions a la fois par instance. Les taches a 6 h sont lancees
+ * apres, a 65 s et 80 s. La cadence de chaque tache est inchangee.
+ */
+export const MONITOR_CRON_SCHEDULE = [
+  { name: "monitor-health",      intervalMs: MONITOR_HEALTH_INTERVAL_MS, initialDelayMs:  5_000 },
+  { name: "calendar-reminders",  intervalMs: MONITOR_HEALTH_INTERVAL_MS, initialDelayMs: 20_000 },
+  { name: "scheduled-audits",    intervalMs: MONITOR_HEALTH_INTERVAL_MS, initialDelayMs: 35_000 },
+  { name: "scheduled-workflows", intervalMs: MONITOR_HEALTH_INTERVAL_MS, initialDelayMs: 50_000 },
+  { name: "trial-ending",        intervalMs: TRIAL_CRON_INTERVAL_MS,     initialDelayMs: 65_000 },
+  { name: "lifecycle-emails",    intervalMs: TRIAL_CRON_INTERVAL_MS,     initialDelayMs: 80_000 },
+] as const;
+
+let startedJobs: GuardedJob[] = [];
+
+export function stopMonitorCron(): void {
+  for (const job of startedJobs) job.stop();
+  startedJobs = [];
+}
+
 export function startMonitorCron(): void {
+  if (startedJobs.length > 0) return; // idempotent : jamais deux jeux de timers
   logger.info("[monitor-cron] Monitor cron started");
 
-  // Trial-ending check: run immediately, then every 6 h
-  void checkTrialEndingReminders();
-  setInterval(() => void checkTrialEndingReminders(), TRIAL_CRON_INTERVAL_MS);
-  void retryLifecycleEmails();
-  setInterval(() => void retryLifecycleEmails(), TRIAL_CRON_INTERVAL_MS);
-
-  // Monitor health: run immediately, then every minute (each monitor is only
-  // actually re-checked once its own `frequency` window has elapsed).
-  void runMonitorHealthTick();
-  setInterval(() => void runMonitorHealthTick(), MONITOR_HEALTH_INTERVAL_MS);
-
-  // Calendar reminders: check every minute for events whose reminder window has opened.
-  void checkCalendarReminders();
-  setInterval(() => void checkCalendarReminders(), MONITOR_HEALTH_INTERVAL_MS);
-
-  // Scheduled audits: launch due audit_schedules rows every minute (#437).
-  void runScheduledAuditsTickSafe();
-  setInterval(() => void runScheduledAuditsTickSafe(), MONITOR_HEALTH_INTERVAL_MS);
-
-  // Scheduled AI workflows are dynamically reconciled and atomically claimed
-  // through workflow_runs, so multiple Render instances can share this poller.
-  void runScheduledWorkflowsTickSafe();
-  setInterval(() => void runScheduledWorkflowsTickSafe(), MONITOR_HEALTH_INTERVAL_MS);
+  const bodies: Record<(typeof MONITOR_CRON_SCHEDULE)[number]["name"], (signal: AbortSignal) => Promise<unknown>> = {
+    "monitor-health":      runMonitorHealthTick,
+    "calendar-reminders":  () => checkCalendarReminders(),
+    "scheduled-audits":    () => runScheduledAuditsTickSafe(),
+    "scheduled-workflows": () => runScheduledWorkflowsTickSafe(),
+    "trial-ending":        checkTrialEndingReminders,
+    "lifecycle-emails":    retryLifecycleEmails,
+  };
+  startedJobs = MONITOR_CRON_SCHEDULE.map((cfg) =>
+    startGuardedJob({ ...cfg, run: bodies[cfg.name] }),
+  );
 }
 
 async function runScheduledAuditsTickSafe(): Promise<void> {

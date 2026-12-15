@@ -125,6 +125,13 @@ async function saveCheckResult(
   let capturedUptimePct: number | null = null;
 
   await withOrgDb(orgId, async (client) => {
+    // 0. Etat precedent LU EN BASE sous verrou de ligne. Deux executions du meme
+    //    controle (reprise apres arret de processus, instance concurrente) ne
+    //    peuvent ainsi pas toutes deux declarer la meme transition : la seconde
+    //    voit l'etat deja change -> ni 2e incident ni 2e alerte.
+    const current = await client.query(`SELECT status FROM monitors WHERE id = $1 FOR UPDATE`, [monitorId]);
+    if (current.rows[0]?.status) previousStatus = String(current.rows[0].status);
+
     // 1. Insert check record
     await client.query(
       `INSERT INTO monitor_checks (id, monitor_id, org_id, checked_at, ok, latency, status_code, error)
@@ -892,47 +899,84 @@ router.post("/monitors/:id/ping",  canWrite, handleCheck);
 // Runs a real HTTP check for every monitor across all orgs, respecting each
 // monitor's own `frequency` (in minutes) so we don't over-check.
 
-export async function checkAllMonitorsDue(): Promise<{ checked: number; errors: number }> {
+/**
+ * Fenetre de reprise apres reservation. Le moniteur est reserve en reculant
+ * `last_check` pour qu'il redevienne echu `MONITOR_CLAIM_RETRY_MS` plus tard :
+ *  - sonde en echec exceptionnel, ecriture impossible ou ARRET DU PROCESSUS
+ *    juste apres la reservation -> nouvelle tentative dans ce delai borne
+ *    (et non apres toute la frequence du moniteur) ;
+ *  - une instance concurrente voit le moniteur non echu pendant ce delai ;
+ *  - le delai (3 min) couvre largement une sonde (8 s) + l'ecriture ; si deux
+ *    executions se chevauchaient malgre tout, l'etat est relu en base sous
+ *    verrou (saveCheckResult) : une seule transition, une seule alerte.
+ */
+export const MONITOR_CLAIM_RETRY_MS = 3 * 60_000;
+
+/** Minutes de frequence, calculees comme la requete SQL (chiffres, defaut 5, min 1). */
+export function monitorFrequencyMinutes(frequency: unknown): number {
+  const digits = String(frequency ?? "").replace(/[^0-9]/g, "");
+  const n = digits ? parseInt(digits, 10) : 5;
+  return Math.max(Number.isFinite(n) ? n : 5, 1);
+}
+
+/** Valeur de `last_check` posee a la reservation. */
+export function monitorClaimTimestamp(frequency: unknown, now = Date.now()): string {
+  const freqMs = monitorFrequencyMinutes(frequency) * 60_000;
+  const retryMs = Math.min(MONITOR_CLAIM_RETRY_MS, freqMs);
+  return new Date(now - freqMs + retryMs).toISOString();
+}
+
+export async function checkAllMonitorsDue(signal?: AbortSignal): Promise<{ checked: number; errors: number }> {
   let checked = 0;
   let errors = 0;
-  const client = await pool.connect();
-  try {
-    // Legacy/demo rows sometimes have a non-timestamp string in last_check
-    // (e.g. a display placeholder like "2 min") — normalize those first so
-    // the due-check query below never crashes on a bad cast.
-    await client.query(
-      `UPDATE monitors
-       SET last_check = (NOW() - INTERVAL '1 hour')::text
-       WHERE last_check IS NULL
-          OR last_check = ''
-          OR last_check !~ '^\\d{4}-\\d{2}-\\d{2}'`
-    );
-    // BUG-W2-MON-001: only check monitors that are not paused
-    const { rows } = await client.query(
-      `SELECT id, org_id, url, status, frequency, last_check
-       FROM monitors
-       WHERE enabled = TRUE
-         AND last_check::timestamptz < NOW() - (GREATEST(COALESCE(NULLIF(regexp_replace(frequency, '[^0-9]', '', 'g'), '')::int, 5), 1) || ' minutes')::interval`
-    );
-    for (const monitor of rows) {
-      const _cronOrgId = monitor["org_id"] as string | undefined;
-      if (!_cronOrgId) { errors++; continue; }
-      try {
-        const result = await performCheck(monitor["url"] as string);
-        await saveCheckResult(
-          monitor["id"] as string,
-          _cronOrgId,
-          monitor["status"] as string,
-          result,
-        );
-        checked++;
-      } catch (err) {
-        errors++;
-        logger.warn({ err, monitorId: monitor["id"] }, "[monitor-cron] background check failed");
-      }
+  // AUCUNE connexion n'est conservee pendant la tache : avant, un client etait
+  // retenu pendant toute la boucle de verifications HTTP (jusqu'a plusieurs
+  // minutes), plus une 2e connexion par moniteur dans saveCheckResult.
+  // Legacy/demo rows sometimes have a non-timestamp string in last_check
+  // (e.g. a display placeholder like "2 min") — normalize those first so
+  // the due-check query below never crashes on a bad cast.
+  await pool.query(
+    `UPDATE monitors
+     SET last_check = (NOW() - INTERVAL '1 hour')::text
+     WHERE last_check IS NULL
+        OR last_check = ''
+        OR last_check !~ '^\\d{4}-\\d{2}-\\d{2}'`
+  );
+  // BUG-W2-MON-001: only check monitors that are not paused
+  const { rows } = await pool.query(
+    `SELECT id, org_id, url, status, frequency, last_check
+     FROM monitors
+     WHERE enabled = TRUE
+       AND last_check::timestamptz < NOW() - (GREATEST(COALESCE(NULLIF(regexp_replace(frequency, '[^0-9]', '', 'g'), '')::int, 5), 1) || ' minutes')::interval`
+  );
+  for (const monitor of rows) {
+    if (signal?.aborted) break; // annulation cooperative : le reste sera repris au prochain tick
+    const _cronOrgId = monitor["org_id"] as string | undefined;
+    if (!_cronOrgId) { errors++; continue; }
+    try {
+      // Reclamation atomique : pendant un deploiement sans coupure, deux
+      // instances executent ce tick. Seule celle dont l'UPDATE modifie la ligne
+      // (last_check encore a la valeur lue) verifie le moniteur ; l'autre voit
+      // 0 ligne et passe. Voir MONITOR_CLAIM_RETRY_MS pour la reprise.
+      const claim = await pool.query(
+        `UPDATE monitors SET last_check = $3
+         WHERE id = $1 AND enabled = TRUE AND last_check IS NOT DISTINCT FROM $2::text
+         RETURNING id`,
+        [monitor["id"], monitor["last_check"], monitorClaimTimestamp(monitor["frequency"])],
+      );
+      if (!claim.rowCount) continue;
+      const result = await performCheck(monitor["url"] as string);
+      await saveCheckResult(
+        monitor["id"] as string,
+        _cronOrgId,
+        monitor["status"] as string,
+        result,
+      );
+      checked++;
+    } catch (err) {
+      errors++;
+      logger.warn({ err, monitorId: monitor["id"] }, "[monitor-cron] background check failed");
     }
-  } finally {
-    client.release();
   }
   return { checked, errors };
 }

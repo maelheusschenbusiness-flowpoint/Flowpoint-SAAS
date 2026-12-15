@@ -1,5 +1,6 @@
 import { Pool } from "pg";
 import { optionsSslPostgres } from "./ssl-supabase.js";
+import { instrumentPool } from "./pool-metrics.js";
 import { drizzle } from "drizzle-orm/node-postgres";
 import {
   pgTable, text, integer, boolean, timestamp, real, bigint, jsonb,
@@ -49,6 +50,16 @@ export const pool = new Pool({
 
 /** Expose la valeur retenue, pour les tests de non-regression. */
 export const TAILLE_POOL_RETENUE = TAILLE_POOL;
+
+/**
+ * Metriques du pool (totalCount, idleCount, waitingCount, temps d'attente,
+ * erreurs de connexion). Compteurs uniquement : aucune donnee sensible.
+ */
+const poolMetrics = instrumentPool(pool, TAILLE_POOL);
+export const getPoolStats = poolMetrics.getStats;
+export const drainPoolPeaks = poolMetrics.drainPeaks;
+export { classifyConnectionError } from "./pool-metrics.js";
+export type { PoolStats } from "./pool-metrics.js";
 
 // Guard against unhandled 'error' events on idle pool clients.
 // When a connection is dropped by the server (ECONNABORTED, ECONNRESET, etc.)
