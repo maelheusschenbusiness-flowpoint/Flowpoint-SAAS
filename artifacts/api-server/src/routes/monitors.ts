@@ -105,15 +105,19 @@ async function performCheck(url: string): Promise<CheckResult> {
 // ── Save check + handle incident transitions ───────────────────────────────────
 // Uses withOrgDb so RLS is enforced: INSERT/UPDATE only affect this org's rows.
 
-async function saveCheckResult(
+export async function saveCheckResult(
   monitorId: string,
   orgId: string,
   previousStatus: string,
   result: CheckResult,
-): Promise<{ newStatus: string }> {
+  // Instant ou la sonde a DEMARRE. Sert d'horodatage du controle : une sonde
+  // ancienne terminee tardivement ne doit pas passer pour plus recente.
+  probedAt: number = Date.now() - Math.max(0, result.latencyMs || 0),
+): Promise<{ newStatus: string; stale: boolean }> {
   const checkId   = `chk${Date.now()}${Math.random().toString(36).slice(2, 7)}`;
-  const checkedAt = Date.now();
-  const newStatus = result.ok ? "up" : "down";
+  const checkedAt = probedAt;
+  let newStatus = result.ok ? "up" : "down";
+  let stale = false;
 
   let notifyAfterCommit:
     | { kind: "down"; mon: Record<string, unknown> | undefined }
@@ -131,6 +135,25 @@ async function saveCheckResult(
     //    voit l'etat deja change -> ni 2e incident ni 2e alerte.
     const current = await client.query(`SELECT status FROM monitors WHERE id = $1 FOR UPDATE`, [monitorId]);
     if (current.rows[0]?.status) previousStatus = String(current.rows[0].status);
+
+    // 0b. Sonde perimee : un controle plus recent (sonde demarree apres celle-ci)
+    //     est deja enregistre. On conserve celui-ci dans l'historique, mais il
+    //     ne doit ni ecraser l'etat courant du moniteur ni declencher de
+    //     transition d'incident / d'alerte.
+    const latest = await client.query(
+      `SELECT MAX(checked_at) AS m FROM monitor_checks WHERE monitor_id = $1`, [monitorId],
+    );
+    const latestAt = latest.rows[0]?.m == null ? null : Number(latest.rows[0].m);
+    if (latestAt !== null && latestAt > checkedAt) {
+      stale = true;
+      newStatus = String(previousStatus);
+      await client.query(
+        `INSERT INTO monitor_checks (id, monitor_id, org_id, checked_at, ok, latency, status_code, error)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        [checkId, monitorId, orgId, checkedAt, result.ok, result.latencyMs, result.statusCode || null, result.error],
+      );
+      return;
+    }
 
     // 1. Insert check record
     await client.query(
@@ -221,6 +244,11 @@ async function saveCheckResult(
       logger.error({ err, monitorId, previousStatus, newStatus }, "[monitors] incident transition failed — check result was still saved");
     }
   });
+
+  if (stale) {
+    logger.info({ monitorId, probedAt }, "[monitors] stale probe result ignored (a more recent check exists)");
+    return { newStatus, stale };
+  }
 
   // Fire-and-forget notifications AFTER the transaction has committed and
   // its client has been released — never touch the transaction's client here.
@@ -472,7 +500,7 @@ async function saveCheckResult(
     }
   })();
 
-  return { newStatus };
+  return { newStatus, stale };
 }
 
 // ── GET /monitors ─────────────────────────────────────────────────────────────
@@ -861,8 +889,9 @@ async function handleCheck(req: Request, res: Response): Promise<void> {
     const orgId          = monitor["org_id"] as string | undefined;
     if (!orgId) { res.status(500).json({ error: "Monitor data integrity error: missing org_id" }); return; }
 
+    const probedAt = Date.now();
     const result = await performCheck(monitor["url"] as string);
-    const { newStatus } = await saveCheckResult(id, orgId, previousStatus, result);
+    const { newStatus } = await saveCheckResult(id, orgId, previousStatus, result, probedAt);
 
     const updated = await req.orgDb(`SELECT * FROM monitors WHERE id = $1`, [id]);
 
@@ -965,12 +994,14 @@ export async function checkAllMonitorsDue(signal?: AbortSignal): Promise<{ check
         [monitor["id"], monitor["last_check"], monitorClaimTimestamp(monitor["frequency"])],
       );
       if (!claim.rowCount) continue;
+      const probedAt = Date.now();
       const result = await performCheck(monitor["url"] as string);
       await saveCheckResult(
         monitor["id"] as string,
         _cronOrgId,
         monitor["status"] as string,
         result,
+        probedAt,
       );
       checked++;
     } catch (err) {
