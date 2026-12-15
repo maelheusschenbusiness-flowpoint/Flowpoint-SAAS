@@ -58,6 +58,7 @@ const IPV4_BLOCKED_CIDRS: [number, number][] = [
   [0xc0000000, 0xffffff00],  // 192.0.0.0/24    — IETF protocol assignments
   [0xc00000aa, 0xfffffffe],  // 192.0.0.170/31  — NAT64/DNS64 discovery
   [0xc0000200, 0xffffff00],  // 192.0.2.0/24    — TEST-NET-1 (documentation)
+  [0xc0586300, 0xffffff00],  // 192.88.99.0/24  — relais anycast 6to4 (RFC 7526), encapsulation
   [0xc0a80000, 0xffff0000],  // 192.168.0.0/16  — RFC 1918
   [0xc6120000, 0xfffe0000],  // 198.18.0.0/15   — benchmarking (RFC 2544)
   [0xc6336400, 0xffffff00],  // 198.51.100.0/24 — TEST-NET-2
@@ -182,6 +183,34 @@ export function isPrivateIpv6Address(addr: string): boolean {
 
   // Multicast: ff00::/8
   if (b0 === 0xff) return true;
+
+  // ── Plages speciales (16/12/2026) : traduction, encapsulation, documentation, discard ─────
+  // Fail-closed, comme le classifieur strict des webhooks : aucune n'est une destination
+  // publique legitime pour un serveur sans NAT64, et plusieurs encapsulent une IPv4 interne
+  // (NAT64 64:ff9b::a9fe:a9fe -> 169.254.169.254, 6to4 2002:a9fe:a9fe::, Teredo).
+  const w0 = (b0 << 8) | b1, w1 = (bytes[2]! << 8) | bytes[3]!;
+  const prefixe = (mots: number[], bits: number) => {
+    // compare les `bits` premiers bits de l'adresse aux mots de 16 bits donnes
+    for (let i = 0; i < mots.length; i++) {
+      const reste = bits - i * 16;
+      if (reste <= 0) break;
+      const masque = reste >= 16 ? 0xffff : (0xffff << (16 - reste)) & 0xffff;
+      const mot = (bytes[i * 2]! << 8) | bytes[i * 2 + 1]!;
+      if ((mot & masque) !== (mots[i]! & masque)) return false;
+    }
+    return true;
+  };
+  if (prefixe([0x0064, 0xff9b, 0, 0, 0, 0], 96)) return true;   // 64:ff9b::/96   NAT64 (RFC 6052)
+  if (prefixe([0x0064, 0xff9b, 0x0001], 48)) return true;       // 64:ff9b:1::/48 NAT64 local (RFC 8215)
+  if (w0 === 0x2002) return true;                                // 2002::/16      6to4
+  if (prefixe([0x2001, 0x0000], 32)) return true;                // 2001::/32      Teredo
+  if (prefixe([0x2001, 0x0db8], 32)) return true;                // 2001:db8::/32  documentation
+  if (prefixe([0x3fff, 0x0000], 20)) return true;                // 3fff::/20      documentation (RFC 9637)
+  if (prefixe([0x0100, 0, 0, 0], 64)) return true;               // 100::/64       discard-only
+  if (prefixe([0x2001, 0x0002, 0x0000], 48)) return true;        // 2001:2::/48    benchmarking
+  if (prefixe([0x2001, 0x0010], 28)) return true;                // 2001:10::/28   ORCHID
+  if (prefixe([0x2001, 0x0020], 28)) return true;                // 2001:20::/28   ORCHIDv2
+  void w1;
 
   // ── IPv4-mapped: ::ffff:0:0/96 ───────────────────────────────────────────
   // Matches BOTH dotted (::ffff:127.0.0.1) AND hexadecimal (::ffff:7f00:1)

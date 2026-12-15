@@ -162,10 +162,10 @@ describe("isPrivateIpv6Address — site-local fec0::/10 (deprecated, must be blo
 });
 
 describe("isPrivateIpv6Address — public/global addresses (must NOT be blocked)", () => {
-  it("allows 2001:db8::1 (documentation prefix, but globally routable pattern)", () => {
-    // 2001:db8::/32 is actually IANA documentation-only, but we only block
-    // ranges that have SSRF relevance (private/loopback/link-local/multicast)
-    expect(isPrivateIpv6Address("2001:db8::1")).toBe(false);
+  it("blocks 2001:db8::1 (IANA documentation-only, never a legitimate destination; aligned with webhook classifier)", () => {
+    // Decision 16/12/2026: documentation, NAT64, 6to4, Teredo and discard ranges are blocked
+    // fail-closed (see url-fetcher-plages-speciales.test.ts). Public addresses stay allowed below.
+    expect(isPrivateIpv6Address("2001:db8::1")).toBe(true);
   });
   it("allows 2606:4700::6810:84e5 (Cloudflare public)", () => {
     expect(isPrivateIpv6Address("2606:4700::6810:84e5")).toBe(false);
