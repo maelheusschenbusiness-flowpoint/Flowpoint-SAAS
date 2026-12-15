@@ -895,44 +895,53 @@ router.post("/monitors/:id/ping",  canWrite, handleCheck);
 export async function checkAllMonitorsDue(): Promise<{ checked: number; errors: number }> {
   let checked = 0;
   let errors = 0;
-  const client = await pool.connect();
-  try {
-    // Legacy/demo rows sometimes have a non-timestamp string in last_check
-    // (e.g. a display placeholder like "2 min") — normalize those first so
-    // the due-check query below never crashes on a bad cast.
-    await client.query(
-      `UPDATE monitors
-       SET last_check = (NOW() - INTERVAL '1 hour')::text
-       WHERE last_check IS NULL
-          OR last_check = ''
-          OR last_check !~ '^\\d{4}-\\d{2}-\\d{2}'`
-    );
-    // BUG-W2-MON-001: only check monitors that are not paused
-    const { rows } = await client.query(
-      `SELECT id, org_id, url, status, frequency, last_check
-       FROM monitors
-       WHERE enabled = TRUE
-         AND last_check::timestamptz < NOW() - (GREATEST(COALESCE(NULLIF(regexp_replace(frequency, '[^0-9]', '', 'g'), '')::int, 5), 1) || ' minutes')::interval`
-    );
-    for (const monitor of rows) {
-      const _cronOrgId = monitor["org_id"] as string | undefined;
-      if (!_cronOrgId) { errors++; continue; }
-      try {
-        const result = await performCheck(monitor["url"] as string);
-        await saveCheckResult(
-          monitor["id"] as string,
-          _cronOrgId,
-          monitor["status"] as string,
-          result,
-        );
-        checked++;
-      } catch (err) {
-        errors++;
-        logger.warn({ err, monitorId: monitor["id"] }, "[monitor-cron] background check failed");
-      }
+  // AUCUNE connexion n'est conservee pendant la tache : avant, un client etait
+  // retenu pendant toute la boucle de verifications HTTP (jusqu'a plusieurs
+  // minutes), plus une 2e connexion par moniteur dans saveCheckResult.
+  // Legacy/demo rows sometimes have a non-timestamp string in last_check
+  // (e.g. a display placeholder like "2 min") — normalize those first so
+  // the due-check query below never crashes on a bad cast.
+  await pool.query(
+    `UPDATE monitors
+     SET last_check = (NOW() - INTERVAL '1 hour')::text
+     WHERE last_check IS NULL
+        OR last_check = ''
+        OR last_check !~ '^\\d{4}-\\d{2}-\\d{2}'`
+  );
+  // BUG-W2-MON-001: only check monitors that are not paused
+  const { rows } = await pool.query(
+    `SELECT id, org_id, url, status, frequency, last_check
+     FROM monitors
+     WHERE enabled = TRUE
+       AND last_check::timestamptz < NOW() - (GREATEST(COALESCE(NULLIF(regexp_replace(frequency, '[^0-9]', '', 'g'), '')::int, 5), 1) || ' minutes')::interval`
+  );
+  for (const monitor of rows) {
+    const _cronOrgId = monitor["org_id"] as string | undefined;
+    if (!_cronOrgId) { errors++; continue; }
+    try {
+      // Reclamation atomique : pendant un deploiement sans coupure, deux
+      // instances executent ce tick. Seule celle dont l'UPDATE modifie la ligne
+      // (last_check encore a la valeur lue) verifie le moniteur ; l'autre voit
+      // 0 ligne et passe. Evite le double controle et la double alerte.
+      const claim = await pool.query(
+        `UPDATE monitors SET last_check = $3
+         WHERE id = $1 AND enabled = TRUE AND last_check IS NOT DISTINCT FROM $2::text
+         RETURNING id`,
+        [monitor["id"], monitor["last_check"], new Date().toISOString()],
+      );
+      if (!claim.rowCount) continue;
+      const result = await performCheck(monitor["url"] as string);
+      await saveCheckResult(
+        monitor["id"] as string,
+        _cronOrgId,
+        monitor["status"] as string,
+        result,
+      );
+      checked++;
+    } catch (err) {
+      errors++;
+      logger.warn({ err, monitorId: monitor["id"] }, "[monitor-cron] background check failed");
     }
-  } finally {
-    client.release();
   }
   return { checked, errors };
 }

@@ -28,12 +28,15 @@ let persistedMetadata: Metadata = {
   originalDescription: "Réduire le temps de chargement principal.",
 };
 
-let lockTail: Promise<void> = Promise.resolve();
+// Simule la table ai_operation_leases (acquisition atomique + TTL + proprietaire).
+const leaseTable = new Map<string, { owner: string; expiresAt: number }>();
+// Nombre de connexions « sorties du pool » a l'instant t (withOrgDb en cours).
+let activeClients = 0;
+let maxActiveDuringProvider = -1;
 let settledUsageMetadata: Metadata | null = null;
 let failNextCacheUpdate = false;
 
 function makeClient() {
-  let releaseAdvisoryLock: (() => void) | null = null;
   return {
     query: vi.fn(async (sql: string, params: unknown[] = []) => {
       if (sql.includes("SELECT DISTINCT ON (title)")) {
@@ -52,13 +55,27 @@ function makeClient() {
           }],
         };
       }
-      if (sql.includes("pg_advisory_lock")) {
-        const previous = lockTail;
-        lockTail = new Promise<void>((resolve) => {
-          releaseAdvisoryLock = resolve;
-        });
-        await previous;
-        return { rows: [{ pg_advisory_lock: null }] };
+      if (sql.includes("INSERT INTO ai_operation_leases")) {
+        const [orgId, key, owner, ttlMs] = params as [string, string, string, number];
+        const id = `${orgId}:${key}`;
+        const current = leaseTable.get(id);
+        if (current && current.expiresAt > Date.now()) return { rows: [] };
+        leaseTable.set(id, { owner, expiresAt: Date.now() + Number(ttlMs) });
+        return { rows: [{ owner_token: owner }] };
+      }
+      if (sql.includes("UPDATE ai_operation_leases")) {
+        const [orgId, key, owner, ttlMs] = params as [string, string, string, number];
+        const id = `${orgId}:${key}`;
+        const current = leaseTable.get(id);
+        if (!current || current.owner !== owner) return { rows: [] };
+        leaseTable.set(id, { owner, expiresAt: Date.now() + Number(ttlMs) });
+        return { rows: [{ "?column?": 1 }] };
+      }
+      if (sql.includes("DELETE FROM ai_operation_leases")) {
+        const [orgId, key, owner] = params as [string, string, string];
+        const id = `${orgId}:${key}`;
+        if (leaseTable.get(id)?.owner === owner) leaseTable.delete(id);
+        return { rows: [] };
       }
       if (sql === "BEGIN" || sql === "COMMIT" || sql === "ROLLBACK") {
         return { rows: [] };
@@ -93,11 +110,6 @@ function makeClient() {
           translations: { ...translations, [language]: cached },
         };
         return { rowCount: 1, rows: [] };
-      }
-      if (sql.includes("pg_advisory_unlock")) {
-        releaseAdvisoryLock?.();
-        releaseAdvisoryLock = null;
-        return { rows: [{ pg_advisory_unlock: true }] };
       }
       throw new Error(`Unexpected SQL in recommendation localization test: ${sql}`);
     }),
@@ -219,12 +231,19 @@ describe("GET /ai/recommendations — paid localization", () => {
       originalTitle: "Corriger le LCP",
       originalDescription: "Réduire le temps de chargement principal.",
     };
-    lockTail = Promise.resolve();
+    leaseTable.clear();
+    activeClients = 0;
+    maxActiveDuringProvider = -1;
     settledUsageMetadata = null;
     failNextCacheUpdate = false;
     poolConnect.mockImplementation(async () => makeClient());
     spies.withOrgDb.mockImplementation(async (_orgId: string, callback: (client: ReturnType<typeof makeClient>) => Promise<unknown>) => {
-      return callback(makeClient());
+      activeClients += 1;
+      try {
+        return await callback(makeClient());
+      } finally {
+        activeClients -= 1;
+      }
     });
     spies.withOrgDbClient.mockImplementation(async (client: ReturnType<typeof makeClient>, _orgId: string, callback: (client: ReturnType<typeof makeClient>) => Promise<unknown>) => {
       return callback(client);
@@ -246,7 +265,10 @@ describe("GET /ai/recommendations — paid localization", () => {
       maxTokens: 2000,
       temperature: 0,
     });
-    spies.aiChat.mockResolvedValue({
+    spies.aiChat.mockImplementation(async () => {
+      // Pendant l'appel fournisseur : aucune connexion du pool ne doit etre retenue.
+      maxActiveDuringProvider = Math.max(maxActiveDuringProvider, activeClients);
+      return {
       text: JSON.stringify({
         translations: [{
           id: "rec-1",
@@ -266,6 +288,7 @@ describe("GET /ai/recommendations — paid localization", () => {
         totalTokens: 180,
       },
       latencyMs: 50,
+      };
     });
     spies.recordCompletedUsage.mockImplementation(async (args: { metadata?: Metadata }) => {
       settledUsageMetadata = structuredClone(args.metadata ?? {});
@@ -285,9 +308,10 @@ describe("GET /ai/recommendations — paid localization", () => {
     expect(spies.aiChat).toHaveBeenCalledTimes(1);
     expect(spies.checkAIQuota).toHaveBeenCalledTimes(2);
     expect(spies.checkDistributedAiProviderRateLimit).toHaveBeenCalledTimes(1);
-    expect(poolConnect).toHaveBeenCalledTimes(2);
-    expect(spies.withOrgDb).toHaveBeenCalledTimes(2);
-    expect(spies.withOrgDbClient).toHaveBeenCalled();
+    // Plus aucune connexion reservee par le handler, et aucune pendant l'appel IA.
+    expect(poolConnect).not.toHaveBeenCalled();
+    expect(maxActiveDuringProvider).toBe(0);
+    expect(leaseTable.size).toBe(0); // bail libere
     expect(spies.recordCompletedUsage).toHaveBeenCalledTimes(1);
     expect(spies.recordCompletedUsage).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -295,9 +319,6 @@ describe("GET /ai/recommendations — paid localization", () => {
         orgId: "org-1",
         userId: "user-1",
         requestId: expect.stringMatching(/^recommendation_translation:org-1:de:/),
-      }),
-      expect.objectContaining({
-        canonicalOrgId: "org-1",
       }),
     );
 
@@ -377,5 +398,47 @@ describe("GET /ai/recommendations — paid localization", () => {
 
     expect(spies.aiChat).not.toHaveBeenCalled();
     expect(spies.recordCompletedUsage).not.toHaveBeenCalled();
+  });
+
+  it("releases the lease when the provider fails, so the next request can retry", async () => {
+    spies.aiChat.mockRejectedValueOnce(new Error("provider unavailable"));
+    await recommendationsHandler(makeReq(), makeRes());
+    expect(leaseTable.size).toBe(0);
+    expect(spies.recordCompletedUsage).not.toHaveBeenCalled();
+  });
+
+  it("takes over an expired lease left by a dead instance, without double accounting", async () => {
+    leaseTable.set("org-1:ai:recommendation-translation:org-1:de", {
+      owner: "dead-instance",
+      expiresAt: Date.now() - 1_000,
+    });
+    const response = makeRes();
+    await recommendationsHandler(makeReq(), response);
+    expect(spies.aiChat).toHaveBeenCalledTimes(1);
+    expect(spies.recordCompletedUsage).toHaveBeenCalledTimes(1);
+    expect(leaseTable.size).toBe(0);
+  });
+
+  it("does not steal a live lease held by another instance: serves source text after the wait budget", async () => {
+    vi.useFakeTimers();
+    try {
+      leaseTable.set("org-1:ai:recommendation-translation:org-1:de", {
+        owner: "other-instance",
+        expiresAt: Date.now() + 10 * 60_000,
+      });
+      const response = makeRes();
+      const pending = recommendationsHandler(makeReq(), response);
+      await vi.advanceTimersByTimeAsync(60_000);
+      await pending;
+      expect(spies.aiChat).not.toHaveBeenCalled();
+      expect(spies.recordCompletedUsage).not.toHaveBeenCalled();
+      expect(leaseTable.get("org-1:ai:recommendation-translation:org-1:de")?.owner).toBe("other-instance");
+      const body = (response.json as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as {
+        recommendations: Array<{ title: string; language: string }>;
+      };
+      expect(body.recommendations[0]).toMatchObject({ title: "Corriger le LCP", language: "fr" });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

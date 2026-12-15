@@ -23,6 +23,7 @@ import { ensureGbpPerformanceSettingsSchema } from "./services/init-gbp-performa
 import { ensureGscOAuthSchema } from "./services/init-gsc-oauth-schema.js";
 import { ensureReplacementAddonTables } from "./services/init-replacement-addon-tables.js";
 import { startMonitorCron } from "./services/monitor-cron.js";
+import { startPoolMonitor } from "./services/pool-monitor.js";
 import { startGBPPostScheduler } from "./services/gbp-posting-service.js";
 import { runCriticalStartupStep, getErrorCode, getSafeErrorMessage } from "./lib/startup-retry.js";
 
@@ -530,6 +531,7 @@ async function main() {
 
   const server = app.listen(PORT, () => {
     logger.info(`FlowPoint API listening on port ${PORT} (${env.NODE_ENV})`);
+    startPoolMonitor();
     startMonitorCron();
     import("./services/agency-report-scheduler.js")
       .then(({ startAgencyReportScheduler }) => startAgencyReportScheduler())

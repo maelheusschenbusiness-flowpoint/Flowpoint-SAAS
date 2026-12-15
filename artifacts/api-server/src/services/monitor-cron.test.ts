@@ -9,7 +9,7 @@ const { connectMock, queryMock, releaseMock, fireAlertEventMock, broadcastMock, 
   sendSeoAlertMock: vi.fn().mockResolvedValue(undefined),
 }));
 
-vi.mock("@workspace/db", () => ({ pool: { connect: connectMock } }));
+vi.mock("@workspace/db", () => ({ pool: { connect: connectMock, query: queryMock } }));
 vi.mock("../lib/logger.js", () => ({ logger: { info: vi.fn(), warn: vi.fn(), debug: vi.fn() } }));
 vi.mock("./mailer.js", () => ({ mailer: { sendSeoAlert: sendSeoAlertMock } }));
 vi.mock("./store.js", () => ({ store: { broadcast: broadcastMock } }));
@@ -67,7 +67,9 @@ describe("SEO alert evaluation from persisted audits", () => {
     }));
     expect(queryMock).toHaveBeenCalledWith(expect.stringContaining("INSERT INTO notifications"), expect.arrayContaining(["org-a"]));
     expect(broadcastMock).toHaveBeenCalledWith(expect.objectContaining({ type: "alert:update" }), "org-a");
-    expect(releaseMock).toHaveBeenCalledOnce();
+    // Aucune connexion reservee : requetes via pool.query, rien a liberer.
+    expect(connectMock).not.toHaveBeenCalled();
+    expect(releaseMock).not.toHaveBeenCalled();
   });
 
   it("does not fire when the audit is healthy or belongs to another configured site", async () => {

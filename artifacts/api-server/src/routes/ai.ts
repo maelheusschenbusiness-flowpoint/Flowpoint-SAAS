@@ -1,6 +1,7 @@
 import { Router, type Request, type Response } from "express";
 import { createHash } from "node:crypto";
-import { pool, db, auditsTable, monitorsTable, withOrgDb, withOrgDbClient } from "@workspace/db";
+import { pool, db, auditsTable, monitorsTable, withOrgDb } from "@workspace/db";
+import { acquireAiOperationLease, type AiOperationLease } from "../services/ai-operation-lease.js";
 import { desc, eq } from "drizzle-orm";
 import { store } from "../services/store.js";
 import { logger } from "../lib/logger.js";
@@ -4248,17 +4249,13 @@ export async function recommendationsHandler(req: Request, res: Response): Promi
         providerPreflightError = err instanceof Error ? err : new Error(String(err));
       }
 
-      const client = await pool.connect();
       const lockKey = `ai:recommendation-translation:${orgId}:${requestedLanguage}`;
-      let lockHeld = false;
-      try {
-        // Session-level advisory lock gives cross-instance single-flight
-        // semantics. Waiters re-read the cache after the lock owner finishes.
-        await client.query(`SELECT pg_advisory_lock(hashtext($1)::bigint)`, [lockKey]);
-        lockHeld = true;
+      let lease: AiOperationLease | null = null;
 
-        const refreshed = await withOrgDbClient(
-          client,
+      // Relit le cache des traductions (courte transaction, aucune connexion
+      // conservee) et renvoie le nombre de lignes encore a traduire.
+      const refreshMissingFromCache = async (): Promise<number> => {
+        const refreshed = await withOrgDb(
           orgId,
           (orgClient) => orgClient.query(
             `SELECT id, metadata
@@ -4290,6 +4287,32 @@ export async function recommendationsHandler(req: Request, res: Response): Promi
           row.language = requestedLanguage;
           row._needsTranslation = false;
         }
+        return missing.filter((row) => row._needsTranslation).length;
+      };
+
+      try {
+        // Bail DISTRIBUE (ligne en base, TTL + renouvellement) : un seul executant
+        // par organisation et par langue, meme avec plusieurs instances. Aucune
+        // connexion ni transaction n'est conservee pendant l'appel au fournisseur
+        // IA ; les attentes relisent le cache et s'arretent des qu'un autre
+        // executant a termine.
+        const acquired = await acquireAiOperationLease(orgId, lockKey, {
+          onWait: async () => (await refreshMissingFromCache()) === 0,
+        });
+        if (acquired.status === "timeout") {
+          throw new Error("Recommendation translation lease wait timed out");
+        }
+        if (acquired.status === "acquired") lease = acquired.lease;
+
+        // Relecture sous bail : un autre executant a pu remplir le cache.
+        if ((await refreshMissingFromCache()) === 0) {
+          // Another request populated the cache while this one waited.
+          res.json({
+            recommendations: normalizedRows.map(({ _needsTranslation: _omitted, ...row }) => row),
+            language: requestedLanguage,
+          });
+          return;
+        }
 
         const unresolved = missing.filter((row) => row._needsTranslation);
         if (unresolved.length === 0) {
@@ -4317,7 +4340,7 @@ export async function recommendationsHandler(req: Request, res: Response): Promi
         const persistAndApply = async (
           translated: Map<string, RecommendationTranslation>,
         ): Promise<void> => {
-          await withOrgDbClient(client, orgId, async (orgClient) => {
+          await withOrgDb(orgId, async (orgClient) => {
             for (const row of unresolved) {
               const value = translated.get(row.id)!;
               const cachedValue = { ...value, sourceLanguage: row.sourceLanguage };
@@ -4356,8 +4379,7 @@ export async function recommendationsHandler(req: Request, res: Response): Promi
         // If usage was already settled but a previous cache transaction failed,
         // recover the durable provider result instead of calling the provider a
         // second time with an idempotency key that would suppress accounting.
-        const settled = await withOrgDbClient(
-          client,
+        const settled = await withOrgDb(
           orgId,
           (orgClient) => orgClient.query(
             `SELECT metadata
@@ -4393,7 +4415,6 @@ export async function recommendationsHandler(req: Request, res: Response): Promi
           const distributedLimit = await checkDistributedAiProviderRateLimit(
             orgId,
             "recommendation_translation",
-            client,
           );
           res.setHeader("X-AI-Distributed-RateLimit-Remaining", String(distributedLimit.remaining));
           if (!distributedLimit.allowed) {
@@ -4439,20 +4460,13 @@ export async function recommendationsHandler(req: Request, res: Response): Promi
               recommendationCount: unresolved.length,
               translationResults,
             },
-          }, {
-            client,
-            canonicalOrgId: orgId,
           });
           await persistAndApply(translated);
         }
       } catch (err) {
         logger.warn({ err, orgId, requestedLanguage }, "[AI] recommendation translation failed — using source text");
       } finally {
-        if (lockHeld) {
-          await client.query(`SELECT pg_advisory_unlock(hashtext($1)::bigint)`, [lockKey])
-            .catch((err) => logger.warn({ err, orgId, requestedLanguage }, "[AI] recommendation translation lock release failed"));
-        }
-        client.release();
+        if (lease) await lease.release();
       }
     }
 

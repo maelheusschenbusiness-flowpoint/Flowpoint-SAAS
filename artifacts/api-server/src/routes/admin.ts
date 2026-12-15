@@ -15,7 +15,7 @@
 import { Router, type Request, type Response } from "express";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { safeErrMsg } from "../lib/safe-error.js";
-import { pool, withOrgDb, getRlsEnforcementStatus } from "@workspace/db";
+import { pool, withOrgDb, getRlsEnforcementStatus, getPoolStats } from "@workspace/db";
 import { markCommissionPaid } from "../services/seller-financial-ledger.js";
 import { INSERT_QA_TEST_SESSION_SQL } from "../services/qa-test-session.js";
 import { createStripeClient, getStripeKey } from "../services/stripe-factory.js";
@@ -584,6 +584,9 @@ router.get("/admin/db-check", async (req: Request, res: Response): Promise<void>
         // filtres org_id manuels isolent les organisations. Aucun secret.
         enforcement: getRlsEnforcementStatus(),
       },
+      // Compteurs du pool (taille, actifs, inactifs, file d'attente, attente
+      // p95, codes d'erreur de connexion). Aucune donnee sensible.
+      pool: (() => { try { return getPoolStats(); } catch { return null; } })(),
     });
   } catch (err) {
     res.status(500).json({ ok: false, error: safeErrMsg(err) });
