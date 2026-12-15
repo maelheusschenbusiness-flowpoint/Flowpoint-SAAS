@@ -46,10 +46,41 @@ describe("postWebhookPinned (C-02)", () => {
     expect(opts.method).toBe("POST");
   });
 
-  it("DNS rebinding : une seconde resolution privee est bloquee, aucune requete emise", async () => {
+  it("DNS rebinding : une seule resolution ; la connexion va a l'IP validee, jamais a une reponse ulterieure", async () => {
+    // Avant le correctif, pinnedRequest resolvait une seconde fois : la reponse privee etait refusee ici,
+    // mais une plage que seule la premiere validation refuse (NAT64, 6to4...) passait (voir plus bas).
+    fakeRequest(200);
     let calls = 0;
     const resolve = async () => (++calls === 1 ? ["93.184.216.34"] : ["169.254.169.254"]);
     const r = await postWebhookPinned("https://rebind.example.com/x", { headers, body: "{}", resolve });
+    expect(calls).toBe(1);
+    expect(r.ok).toBe(true);
+    expect(httpsRequest).toHaveBeenCalledTimes(1);
+    expect((httpsRequest.mock.calls[0]![0] as Record<string, any>).hostname).toBe("93.184.216.34");
+  });
+
+  // Faille reproduite sur Test-Replit b29220da (13/12/2026) : une seconde resolution vers une plage refusee par
+  // validatePublicHttpsWebhook mais admise par isPrivate* (url-fetcher) obtenait une connexion. Echoue avant le correctif.
+  it.each(["64:ff9b::a9fe:a9fe", "2002:a9fe:a9fe::1", "2001:db8::1", "2001:0:4136:e378:8000:63bf:3fff:fdd2", "100::1", "192.88.99.1", "169.254.169.254"])(
+    "DNS rebinding vers %s : aucune connexion a cette adresse", async (addr) => {
+      fakeRequest(200);
+      expect((await validatePublicHttpsWebhook("https://h.example.com/x", async () => [addr])).ok).toBe(false);
+      let calls = 0;
+      await postWebhookPinned("https://rebind.example.com/x", { headers, body: "{}", resolve: async () => (++calls === 1 ? ["93.184.216.34"] : [addr]) });
+      const cibles = httpsRequest.mock.calls.map(c => (c[0] as Record<string, any>).hostname);
+      expect(cibles).not.toContain(addr);
+      expect(cibles.every(c => c === "93.184.216.34")).toBe(true);
+    });
+
+  it("plusieurs adresses validees : la connexion va a l'une d'elles", async () => {
+    fakeRequest(200);
+    const r = await postWebhookPinned("https://multi.example.com/x", { headers, body: "{}", resolve: async () => ["93.184.216.34", "2606:4700:4700::1111"] });
+    expect(r.ok).toBe(true);
+    expect(["93.184.216.34", "2606:4700:4700::1111"]).toContain((httpsRequest.mock.calls[0]![0] as Record<string, any>).hostname);
+  });
+
+  it("une seule adresse non publique parmi plusieurs : refus, aucune connexion", async () => {
+    const r = await postWebhookPinned("https://mixte.example.com/x", { headers, body: "{}", resolve: async () => ["93.184.216.34", "64:ff9b::a00:1"] });
     expect(r.ok).toBe(false);
     expect(httpsRequest).not.toHaveBeenCalled();
   });
