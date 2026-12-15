@@ -48,6 +48,10 @@ export default defineConfig({
       "src/tests/growth-facts.test.ts",
       // Conversion A — funnel fixes
       "src/lib/carry-params.test.ts",
+      // file-validation : noms Windows, troncature avec extension, « . »/« .. », MIME en majuscules,
+      // noms sans extension (« pdf » n'est pas un PDF).
+      "src/lib/file-validation.test.ts",
+      "src/lib/file-validation-corrections.test.ts",
       "src/services/funnel-events.test.ts",
       "src/services/funnel-transactionnel-db.test.ts",
       "src/tests/checkout-payment-echec-mesure.test.ts",
