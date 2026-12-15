@@ -34,8 +34,8 @@ vi.mock("./mailer.js", () => ({ mailer: new Proxy({}, { get: () => vi.fn().mockR
 import type { PoolClient } from "pg";
 import { pool, withOrgDb } from "@workspace/db";
 import { checkCalendarReminders } from "./monitor-cron.js";
-import { checkAllMonitorsDue } from "../routes/monitors.js";
-import { acquireAiOperationLease } from "./ai-operation-lease.js";
+import { checkAllMonitorsDue, monitorClaimTimestamp, MONITOR_CLAIM_RETRY_MS } from "../routes/monitors.js";
+import { acquireAiOperationLease, AiLeaseLostError } from "./ai-operation-lease.js";
 
 const ORG_A = "poolopt-org-a";
 const ORG_B = "poolopt-org-b";
@@ -313,5 +313,203 @@ describe("bail IA distribue (sans verrou de session)", () => {
     const r = await withOrgDb(ORG_A, (c) => c.query(`SELECT current_setting('app.current_org_id', true) AS org`));
     expect(r.rows[0].org).toBe(ORG_A);
     if (o.status === "acquired") await o.lease.release();
+  });
+});
+
+describe("bail IA — perte de propriete, ecritures tardives, reprise (base reelle, RLS)", () => {
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const expire = (org: string, key: string) =>
+    pool.query(`UPDATE ai_operation_leases SET expires_at = NOW() - INTERVAL '1 second' WHERE org_id=$1 AND lease_key=$2`, [org, key]);
+
+  async function guardedWrite(orgId: string, lease: Awaited<ReturnType<typeof acquireAiOperationLease>>, id: string) {
+    if (lease.status !== "acquired") throw new Error("pas de bail");
+    await withOrgDb(orgId, async (c) => {
+      await lease.lease.lockInTransaction(c);
+      await c.query(`INSERT INTO notifications (id, org_id, type, title, message) VALUES ($1,$2,'info','t','m')`, [id, orgId]);
+    });
+  }
+
+  it("proprietaire valide : l'ecriture gardee passe", async () => {
+    const l = await acquireAiOperationLease(ORG_A, "p1");
+    await guardedWrite(ORG_A, l, "lease-ok");
+    expect((await notifs(ORG_A)).map((r) => r.id)).toContain("lease-ok");
+    if (l.status === "acquired") await l.lease.release();
+  });
+
+  it("bail expire puis repris : l'ancien proprietaire n'ecrit RIEN (ecriture tardive refusee) ; le nouveau ecrit", async () => {
+    const old = await acquireAiOperationLease(ORG_A, "p2");
+    await expire(ORG_A, "p2");
+    const fresh = await acquireAiOperationLease(ORG_A, "p2", { maxWaitMs: 500, pollMs: 25 });
+    expect(fresh.status).toBe("acquired");
+    await expect(guardedWrite(ORG_A, old, "late-write")).rejects.toBeInstanceOf(AiLeaseLostError);
+    expect((await notifs(ORG_A)).map((r) => r.id)).not.toContain("late-write");
+    await guardedWrite(ORG_A, fresh, "fresh-write");
+    expect((await notifs(ORG_A)).map((r) => r.id)).toContain("fresh-write");
+    // L'ancien proprietaire qui libere ne supprime pas le bail du nouveau.
+    if (old.status === "acquired") await old.lease.release();
+    const still = await pool.query(`SELECT COUNT(*)::int AS n FROM ai_operation_leases WHERE org_id=$1 AND lease_key='p2'`, [ORG_A]);
+    expect(still.rows[0].n).toBe(1);
+    if (fresh.status === "acquired") await fresh.lease.release();
+  });
+
+  it("assertHeld refuse un bail perdu (aucun appel fournisseur a engager)", async () => {
+    const old = await acquireAiOperationLease(ORG_A, "p3");
+    if (old.status !== "acquired") throw new Error("bail attendu");
+    await expect(old.lease.assertHeld()).resolves.toBeUndefined();
+    await expire(ORG_A, "p3");
+    const fresh = await acquireAiOperationLease(ORG_A, "p3", { maxWaitMs: 500, pollMs: 25 });
+    await expect(old.lease.assertHeld()).rejects.toBeInstanceOf(AiLeaseLostError);
+    expect(old.lease.isLost()).toBe(true);
+    if (fresh.status === "acquired") await fresh.lease.release();
+    await old.lease.release();
+  });
+
+  it("le renouvellement detecte la perte (isLost) sans E/S de l'appelant", async () => {
+    const l = await acquireAiOperationLease(ORG_A, "p4", { ttlMs: 1_200 });
+    if (l.status !== "acquired") throw new Error("bail attendu");
+    expect(l.lease.isLost()).toBe(false);
+    await pool.query(`UPDATE ai_operation_leases SET owner_token='autre', expires_at = NOW() + INTERVAL '1 minute' WHERE org_id=$1 AND lease_key='p4'`, [ORG_A]);
+    await sleep(1_500);
+    expect(l.lease.isLost()).toBe(true);
+    await l.lease.release();
+    const row = await pool.query(`SELECT owner_token FROM ai_operation_leases WHERE org_id=$1 AND lease_key='p4'`, [ORG_A]);
+    expect(row.rows[0].owner_token).toBe("autre"); // jamais supprime par l'ancien proprietaire
+  });
+
+  it("le renouvellement garde le bail vivant au-dela du TTL initial", async () => {
+    const l = await acquireAiOperationLease(ORG_A, "p5", { ttlMs: 1_200 });
+    if (l.status !== "acquired") throw new Error("bail attendu");
+    await sleep(2_600);
+    expect(l.lease.isLost()).toBe(false);
+    const other = await acquireAiOperationLease(ORG_A, "p5", { maxWaitMs: 150, pollMs: 25 });
+    expect(other.status).toBe("timeout");
+    await l.lease.release();
+  }, 10_000);
+
+  it("FOR SHARE : aucune reprise ne peut s'intercaler dans la transaction d'ecriture ; l'ecriture est committee avant", async () => {
+    const old = await acquireAiOperationLease(ORG_A, "p6");
+    if (old.status !== "acquired") throw new Error("bail attendu");
+    let takeoverDone = false;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    let takeover!: Promise<unknown>;
+    const writer = withOrgDb(ORG_A, async (c) => {
+      await old.lease.lockInTransaction(c);               // bail valide : ligne verrouillee jusqu'au COMMIT
+      await c.query(`INSERT INTO notifications (id, org_id, type, title, message) VALUES ('share-write',$1,'info','t','m')`, [ORG_A]);
+      // Un repreneur (bail force expire + nouveau proprietaire) tente de s'intercaler.
+      takeover = pool.query(
+        `UPDATE ai_operation_leases SET owner_token='repreneur', expires_at = NOW() + INTERVAL '1 minute' WHERE org_id=$1 AND lease_key='p6'`,
+        [ORG_A],
+      ).then(() => { takeoverDone = true; });
+      await new Promise((r) => setTimeout(r, 400));
+      expect(takeoverDone).toBe(false);                    // bloque par le verrou de ligne pendant la transaction
+      await gate;
+    });
+    await new Promise((r) => setTimeout(r, 450));
+    expect(takeoverDone).toBe(false);
+    release();
+    await writer;
+    await takeover;
+    expect(takeoverDone).toBe(true);
+    expect((await notifs(ORG_A)).map((r) => r.id)).toContain("share-write"); // ecriture committee avant la reprise
+    await old.lease.release();
+  }, 15_000);
+
+  it("RLS : l'organisation B ne peut pas valider ni verrouiller le bail de A", async () => {
+    const a = await acquireAiOperationLease(ORG_A, "p7");
+    if (a.status !== "acquired") throw new Error("bail attendu");
+    const forged = await withOrgDb(ORG_B, (c) => c.query(
+      `SELECT 1 FROM ai_operation_leases WHERE org_id=$1 AND lease_key='p7' AND expires_at > NOW() FOR SHARE`, [ORG_A]));
+    expect(forged.rows).toHaveLength(0);
+    await a.lease.release();
+  });
+});
+
+describe("moniteurs — echec de sonde, arret apres reservation, absence de double alerte", () => {
+  async function mon(id: string, lastCheckMinutesAgo: number, freq = "5min", status = "up") {
+    await pool.query(
+      `INSERT INTO monitors (id, org_id, name, url, status, frequency, last_check, enabled)
+       VALUES ($1,$2,$1,'https://example.test/',$3,$4,$5,TRUE)`,
+      [id, ORG_A, status, freq, new Date(Date.now() - lastCheckMinutesAgo * 60_000).toISOString()],
+    );
+  }
+  const lastCheckAgeMs = async (id: string) =>
+    Date.now() - new Date((await pool.query(`SELECT last_check FROM monitors WHERE id=$1`, [id])).rows[0].last_check).getTime();
+  const rewind = (id: string, ms: number) =>
+    pool.query(`UPDATE monitors SET last_check = (last_check::timestamptz - ($2::int * INTERVAL '1 millisecond'))::text WHERE id=$1`, [id, ms]);
+
+  it("horodatage de reservation : echeance de reprise bornee a 3 min, jamais la frequence entiere", () => {
+    const now = Date.UTC(2026, 11, 15, 12, 0, 0);
+    const age = (f: string) => now - new Date(monitorClaimTimestamp(f, now)).getTime();
+    expect(age("5min")).toBe(2 * 60_000);          // echu a nouveau dans 3 min (5 - 2)
+    expect(age("60min")).toBe(57 * 60_000);        // echu a nouveau dans 3 min, pas dans 60
+    expect(age("1min")).toBe(0);                    // frequence < 3 min : echu des la frequence
+    expect(age("")).toBe(2 * 60_000);               // defaut 5 min
+    expect(MONITOR_CLAIM_RETRY_MS).toBe(180_000);
+  });
+
+  it("echec exceptionnel de la sonde : nouvelle tentative dans un delai borne, sans changement d'etat ni alerte", async () => {
+    await mon("mf-1", 60, "60min");
+    probe.fn.mockRejectedValueOnce(new Error("socket hang up"));
+    const r1 = await checkAllMonitorsDue();
+    expect(r1).toEqual({ checked: 0, errors: 1 });
+    // Immediatement apres : reserve, donc NON echu (pas de martelage, pas de 2e instance).
+    expect(await checkAllMonitorsDue()).toEqual({ checked: 0, errors: 0 });
+    expect(probe.fn).toHaveBeenCalledTimes(1);
+    // Reservation = echeance dans <= 3 min (et non 60 min).
+    const age = await lastCheckAgeMs("mf-1");
+    expect(age).toBeGreaterThan(56 * 60_000);
+    expect(age).toBeLessThan(58 * 60_000);
+    // 3 min plus tard : repris, une seule fois.
+    await rewind("mf-1", 3 * 60_000 + 5_000);
+    probe.fn.mockResolvedValue({ blocked: false, reached: true, statusCode: 200, error: null });
+    expect(await checkAllMonitorsDue()).toEqual({ checked: 1, errors: 0 });
+    expect(probe.fn).toHaveBeenCalledTimes(2);
+    const m = await pool.query(`SELECT status FROM monitors WHERE id='mf-1'`);
+    expect(m.rows[0].status).toBe("up");
+    expect((await pool.query(`SELECT COUNT(*)::int n FROM monitor_incidents WHERE monitor_id='mf-1'`)).rows[0].n).toBe(0);
+    expect((await pool.query(`SELECT COUNT(*)::int n FROM monitor_checks WHERE monitor_id='mf-1'`)).rows[0].n).toBe(1);
+  });
+
+  it("arret du processus juste apres la reservation (aucun enregistrement) : repris apres <= 3 min, une seule fois", async () => {
+    await mon("mf-2", 30, "5min");
+    // Simule l'arret : la sonde ne revient jamais et le processus disparait ;
+    // on materialise l'etat laisse en base : reservation posee, rien enregistre.
+    await pool.query(`UPDATE monitors SET last_check=$1::text WHERE id='mf-2'`, [monitorClaimTimestamp("5min")]);
+    expect(await checkAllMonitorsDue()).toEqual({ checked: 0, errors: 0 });   // pas de reprise avant l'echeance
+    expect(probe.fn).not.toHaveBeenCalled();
+    await rewind("mf-2", MONITOR_CLAIM_RETRY_MS + 1_000);                     // l'echeance de reprise passe
+    probe.fn.mockResolvedValue({ blocked: false, reached: true, statusCode: 200, error: null });
+    expect(await checkAllMonitorsDue()).toEqual({ checked: 1, errors: 0 });
+    expect(await checkAllMonitorsDue()).toEqual({ checked: 0, errors: 0 });
+    expect(probe.fn).toHaveBeenCalledTimes(1);
+  });
+
+  it("deux executions du meme controle (reprise + instance lente) : UN incident, UNE alerte", async () => {
+    await mon("mf-3", 30, "5min", "up");
+    let call = 0;
+    probe.fn.mockImplementation(async () => {
+      const mine = ++call;
+      await new Promise((r) => setTimeout(r, mine === 1 ? 400 : 10));
+      return { blocked: false, reached: true, statusCode: 503, error: null };
+    });
+    const slow = checkAllMonitorsDue();                       // A : reserve puis sonde lente
+    await new Promise((r) => setTimeout(r, 120));
+    await rewind("mf-3", MONITOR_CLAIM_RETRY_MS + 1_000);     // la fenetre de reprise passe pendant que A est en cours
+    const retry = await checkAllMonitorsDue();                // B : reprend, enregistre la panne
+    await slow;                                               // A finit APRES B
+    expect(retry.checked).toBe(1);
+    expect(probe.fn).toHaveBeenCalledTimes(2);
+    expect((await pool.query(`SELECT COUNT(*)::int n FROM monitor_incidents WHERE monitor_id='mf-3'`)).rows[0].n).toBe(1);
+    await new Promise((r) => setTimeout(r, 300));             // notifications post-commit
+    expect((await pool.query(`SELECT COUNT(*)::int n FROM notifications WHERE org_id=$1 AND type='danger'`, [ORG_A])).rows[0].n).toBe(1);
+    expect((await pool.query(`SELECT status FROM monitors WHERE id='mf-3'`)).rows[0].status).toBe("down");
+  });
+
+  it("annulation cooperative : un signal deja annule ne lance aucune sonde", async () => {
+    await mon("mf-4", 30);
+    const ctrl = new AbortController(); ctrl.abort();
+    expect(await checkAllMonitorsDue(ctrl.signal)).toEqual({ checked: 0, errors: 0 });
+    expect(probe.fn).not.toHaveBeenCalled();
   });
 });

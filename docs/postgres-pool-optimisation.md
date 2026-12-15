@@ -13,7 +13,7 @@ Aucun changement de variable Render, de réglage Supabase ni d'abonnement.
 ## Changements
 | Zone | Avant | Après |
 |---|---|---|
-| Planification | 6 `setInterval` simultanés | `startGuardedJob` : départ décalé (5/20/35/50 s ; 65/80 s pour les tâches 6 h), une seule exécution à la fois par tâche, cadences inchangées |
+| Planification | 6 `setInterval` simultanés | `startGuardedJob` : départ décalé (5/20/35/50 s ; 65/80 s pour les tâches 6 h), une seule exécution à la fois par tâche, cadences inchangées. **Jamais de chevauchement, même après `maxRunMs` (15 min)** : l'`AbortSignal` passé au corps est annulé (annulation coopérative, observée par les moniteurs, J-3 et e-mails) et la tâche ne reprend qu'après la fin de l'exécution en cours |
 | Moniteurs | client retenu pendant les sondes, double contrôle entre instances | `pool.query`, réclamation atomique (`UPDATE … WHERE last_check = valeur lue`) |
 | Rappels calendrier | lecture complète + filtre JS | requête ciblée (fenêtre ouverte), INSERT unique `unnest`, `ON CONFLICT DO NOTHING`, lignes mal formées ignorées ; **identifiants de notification identiques** |
 | E-mails J-3 / bienvenue | client retenu pendant l'envoi d'e-mail | `pool.query` |
@@ -24,6 +24,8 @@ Aucun changement de variable Render, de réglage Supabase ni d'abonnement.
 
 ## Protection contre la double exécution (deux instances)
 - Moniteurs : réclamation atomique avant la sonde. Audits planifiés, workflows, J-3, e-mails de bienvenue : réclamations atomiques déjà existantes (vérifiées). Rappels : `ON CONFLICT (id) DO NOTHING`.
+- Moniteurs : la réservation recule `last_check` pour que le moniteur redevienne échu **3 min** plus tard (`MONITOR_CLAIM_RETRY_MS`) : échec exceptionnel ou arrêt du processus juste après la réservation → nouvelle tentative sous 3 min (pas toute la fréquence) ; l'état précédent est relu en base sous `FOR UPDATE` dans `saveCheckResult`, donc deux exécutions du même contrôle produisent un seul incident et une seule alerte.
+- Bail IA : perte de propriété gérée explicitement — `lockInTransaction` (SELECT … FOR SHARE dans la courte transaction d'écriture) refuse toute écriture tardive et empêche une reprise avant le COMMIT ; `assertHeld` avant l'appel fournisseur ; `isLost()` via le renouvellement. Facturation enregistrée (idempotente) avant la persistance ; le nouvel exécutant relit l'usage déjà facturé, sans second appel fournisseur. Aucune transaction longue autour du fournisseur.
 - Verrou IA : un seul gagnant par (organisation, clé) ; bail expiré repris ; la double consommation de crédits reste impossible via la clé d'idempotence `ai_usage_logs` (organisation, clé) même si un bail expire.
 
 ## Mesures locales (PostgreSQL 16 réel, avant → après)

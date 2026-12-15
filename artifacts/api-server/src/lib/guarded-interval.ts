@@ -12,8 +12,12 @@
  *    qui tombe pendant une execution est ignore (et compte), pas mis en file ;
  *  - premier declenchement decale (`initialDelayMs`), puis cadence fixe
  *    `intervalMs` — la frequence fonctionnelle est inchangee ;
- *  - une execution qui depasse `maxRunMs` est declaree abandonnee (promesse jamais
- *    resolue) : un nouvel appel est alors autorise, avec un avertissement ;
+ *  - JAMAIS de nouvelle execution tant que la precedente n'est pas terminee,
+ *    meme au-dela de `maxRunMs` : une promesse ne pouvant pas etre tuee de
+ *    l'exterieur, relancer = chevaucher. A `maxRunMs`, le `AbortSignal` passe a
+ *    `run` est annule (annulation cooperative : les corps de tache l'observent
+ *    entre deux unites de travail) et un avertissement est journalise ; la tache
+ *    reprend des que l'execution en cours se termine ;
  *  - une exception n'arrete jamais la tache ;
  *  - les timers sont `unref` : ils ne retiennent pas l'arret du processus.
  *
@@ -28,8 +32,9 @@ export interface GuardedJobOptions {
   name: string;
   intervalMs: number;
   initialDelayMs: number;
-  run: () => Promise<unknown>;
-  /** Au-dela, une execution est consideree perdue. Defaut : 15 min. */
+  /** `signal` est annule apres `maxRunMs` : le corps doit s'arreter proprement. */
+  run: (signal: AbortSignal) => Promise<unknown>;
+  /** Duree apres laquelle l'annulation cooperative est demandee. Defaut : 15 min. */
   maxRunMs?: number;
 }
 
@@ -38,17 +43,18 @@ export interface GuardedJob {
   stop(): void;
   /** Declenchement immediat (tests). Renvoie false s'il est ignore. */
   trigger(): Promise<boolean>;
-  stats(): { runs: number; skippedOverlaps: number; failures: number; running: boolean };
+  stats(): { runs: number; skippedOverlaps: number; failures: number; aborted: number; running: boolean };
 }
 
 const SKIP_LOG_QUIET_MS = 10 * 60_000;
 
 export function startGuardedJob(opts: GuardedJobOptions): GuardedJob {
   const maxRunMs = opts.maxRunMs ?? 15 * 60_000;
-  let runningSince: number | null = null;
+  let running = false;
   let runs = 0;
   let skipped = 0;
   let failures = 0;
+  let aborted = 0;
   let lastSkipLog = 0;
   let stopped = false;
   let interval: ReturnType<typeof setInterval> | null = null;
@@ -56,30 +62,33 @@ export function startGuardedJob(opts: GuardedJobOptions): GuardedJob {
 
   const trigger = async (): Promise<boolean> => {
     if (stopped) return false;
-    const now = Date.now();
-    if (runningSince !== null) {
-      if (now - runningSince < maxRunMs) {
-        skipped += 1;
-        if (now - lastSkipLog > SKIP_LOG_QUIET_MS) {
-          lastSkipLog = now;
-          logger.warn({ job: opts.name, skippedOverlaps: skipped }, "[cron] execution precedente en cours — declenchement ignore");
-        }
-        return false;
+    if (running) {
+      skipped += 1;
+      const now = Date.now();
+      if (now - lastSkipLog > SKIP_LOG_QUIET_MS) {
+        lastSkipLog = now;
+        logger.warn({ job: opts.name, skippedOverlaps: skipped }, "[cron] execution precedente en cours — declenchement ignore");
       }
-      logger.warn({ job: opts.name, runningMs: now - runningSince }, "[cron] execution precedente abandonnee (delai depasse)");
+      return false;
     }
-    const startedAt = now;
-    runningSince = startedAt;
+    running = true;
     runs += 1;
+    const controller = new AbortController();
+    const watchdog = setTimeout(() => {
+      aborted += 1;
+      controller.abort();
+      logger.warn({ job: opts.name, maxRunMs }, "[cron] delai depasse — annulation demandee (aucune nouvelle execution avant la fin de celle-ci)");
+    }, maxRunMs);
+    watchdog.unref();
     try {
-      await opts.run();
+      await opts.run(controller.signal);
     } catch {
       // Le corps de chaque tache journalise deja ses erreurs ; on ne repete pas
       // le message (potentiellement sensible) ici.
       failures += 1;
     } finally {
-      // Ne pas liberer le verrou d'une execution plus recente (cas "abandonnee").
-      if (runningSince === startedAt) runningSince = null;
+      clearTimeout(watchdog);
+      running = false;
     }
     return true;
   };
@@ -99,6 +108,6 @@ export function startGuardedJob(opts: GuardedJobOptions): GuardedJob {
       if (interval) clearInterval(interval);
     },
     trigger,
-    stats: () => ({ runs, skippedOverlaps: skipped, failures, running: runningSince !== null }),
+    stats: () => ({ runs, skippedOverlaps: skipped, failures, aborted, running }),
   };
 }

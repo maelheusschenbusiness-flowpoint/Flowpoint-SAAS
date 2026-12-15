@@ -32,6 +32,7 @@ let persistedMetadata: Metadata = {
 const leaseTable = new Map<string, { owner: string; expiresAt: number }>();
 // Nombre de connexions « sorties du pool » a l'instant t (withOrgDb en cours).
 let activeClients = 0;
+const hooks: { onSettledLookup?: () => void } = {};
 let maxActiveDuringProvider = -1;
 let settledUsageMetadata: Metadata | null = null;
 let failNextCacheUpdate = false;
@@ -63,6 +64,11 @@ function makeClient() {
         leaseTable.set(id, { owner, expiresAt: Date.now() + Number(ttlMs) });
         return { rows: [{ owner_token: owner }] };
       }
+      if (sql.includes("SELECT 1 FROM ai_operation_leases")) {
+        const [orgId, key, owner] = params as [string, string, string];
+        const current = leaseTable.get(`${orgId}:${key}`);
+        return { rows: current && current.owner === owner && current.expiresAt > Date.now() ? [{ "?column?": 1 }] : [] };
+      }
       if (sql.includes("UPDATE ai_operation_leases")) {
         const [orgId, key, owner, ttlMs] = params as [string, string, string, number];
         const id = `${orgId}:${key}`;
@@ -89,6 +95,7 @@ function makeClient() {
         };
       }
       if (sql.includes("FROM ai_usage_logs")) {
+        hooks.onSettledLookup?.();
         return {
           rows: settledUsageMetadata
             ? [{ metadata: structuredClone(settledUsageMetadata) }]
@@ -232,6 +239,7 @@ describe("GET /ai/recommendations — paid localization", () => {
       originalDescription: "Réduire le temps de chargement principal.",
     };
     leaseTable.clear();
+    hooks.onSettledLookup = undefined;
     activeClients = 0;
     maxActiveDuringProvider = -1;
     settledUsageMetadata = null;
@@ -440,5 +448,46 @@ describe("GET /ai/recommendations — paid localization", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  const KEY = "org-1:ai:recommendation-translation:org-1:de";
+  const stealLease = () => leaseTable.set(KEY, { owner: "autre-instance", expiresAt: Date.now() + 60_000 });
+
+  it("bail perdu PENDANT l'appel fournisseur : facturation enregistree une fois, aucune ecriture tardive, reprise sans 2e appel", async () => {
+    spies.aiChat.mockImplementationOnce(async () => {
+      stealLease(); // une autre instance a repris le bail pendant l'appel fournisseur
+      return {
+        text: JSON.stringify({ translations: [{ id: "rec-1", title: "LCP beheben", description: "Die Ladezeit des Hauptinhalts reduzieren." }] }),
+        provider: "openai", model: "gpt-5-mini", _ai: { provider: "openai", model: "gpt-5-mini" },
+        usage: { promptTokens: 1, completionTokens: 1, totalTokens: 2 }, latencyMs: 5,
+      };
+    });
+    const first = makeRes();
+    await recommendationsHandler(makeReq(), first);
+    expect(spies.aiChat).toHaveBeenCalledTimes(1);
+    expect(spies.recordCompletedUsage).toHaveBeenCalledTimes(1);      // credits consommes : enregistres une fois
+    expect(persistedMetadata["translations"]).toBeUndefined();        // ecriture tardive refusee
+    expect(leaseTable.get(KEY)?.owner).toBe("autre-instance");        // le bail de l'autre n'est pas libere
+    const body = (first.json as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as { recommendations: Array<{ title: string }> };
+    expect(body.recommendations[0]).toMatchObject({ title: "LCP beheben" }); // resultat servi en memoire
+
+    // Le nouvel executant (bail repris puis expire) relit l'usage facture et persiste SANS 2e appel fournisseur.
+    leaseTable.delete(KEY);
+    const retry = makeRes();
+    await recommendationsHandler(makeReq(), retry);
+    expect(spies.aiChat).toHaveBeenCalledTimes(1);
+    expect(spies.recordCompletedUsage).toHaveBeenCalledTimes(1);
+    expect(persistedMetadata["translations"]).toBeDefined();
+  });
+
+  it("bail perdu AVANT l'appel fournisseur : aucun appel, aucune depense, aucune ecriture", async () => {
+    hooks.onSettledLookup = stealLease; // perdu entre l'acquisition et l'appel
+    const res = makeRes();
+    await recommendationsHandler(makeReq(), res);
+    expect(spies.aiChat).not.toHaveBeenCalled();
+    expect(spies.recordCompletedUsage).not.toHaveBeenCalled();
+    expect(persistedMetadata["translations"]).toBeUndefined();
+    const body = (res.json as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as { recommendations: Array<{ title: string }> };
+    expect(body.recommendations[0]).toMatchObject({ title: "Corriger le LCP" });
   });
 });

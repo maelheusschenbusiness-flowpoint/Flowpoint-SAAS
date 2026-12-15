@@ -32,8 +32,29 @@ import { randomUUID } from "node:crypto";
 import { withOrgDb } from "@workspace/db";
 import { logger } from "../lib/logger.js";
 
+/** Levee quand le bail n'appartient plus a l'appelant (expire puis repris). */
+export class AiLeaseLostError extends Error {
+  constructor() { super("AI operation lease lost"); this.name = "AiLeaseLostError"; }
+}
+
 export interface AiOperationLease {
   readonly key: string;
+  /**
+   * Vrai des qu'une perte de propriete est CONNUE : renouvellement refuse (autre
+   * proprietaire) ou aucun renouvellement reussi depuis plus d'un TTL.
+   * Indicateur local, sans E/S : il ne remplace pas `lockInTransaction`.
+   */
+  isLost(): boolean;
+  /**
+   * A appeler EN PREMIER dans la courte transaction `withOrgDb` qui persiste le
+   * resultat. Verrouille la ligne du bail (`FOR SHARE`) tant que le proprietaire
+   * est le bon et que le bail n'a pas expire : un autre executant ne peut pas le
+   * reprendre avant le COMMIT, donc aucune ecriture tardive n'est possible.
+   * Leve `AiLeaseLostError` sinon — l'appelant n'ecrit alors rien.
+   */
+  lockInTransaction(client: { query: (sql: string, params: unknown[]) => Promise<{ rows: unknown[] }> }): Promise<void>;
+  /** Verification ponctuelle (hors transaction), p. ex. avant l'appel fournisseur. */
+  assertHeld(): Promise<void>;
   /** Libere le bail. Ne leve jamais. */
   release(): Promise<void>;
 }
@@ -96,7 +117,11 @@ export async function acquireAiOperationLease(
   }
 
   let released = false;
+  let lost = false;
+  let lastRenewedAt = Date.now();
   const renewEveryMs = Math.max(1_000, Math.floor(ttlMs / 3));
+  const HELD_SQL = `SELECT 1 FROM ai_operation_leases
+                    WHERE org_id = $1 AND lease_key = $2 AND owner_token = $3 AND expires_at > NOW()`;
   const renewTimer = setInterval(() => {
     if (released) return;
     void withOrgDb(orgId, (c) => c.query(
@@ -106,8 +131,14 @@ export async function acquireAiOperationLease(
        RETURNING 1`,
       [orgId, key, owner, ttlMs],
     )).then((r) => {
-      if (r.rows.length === 0 && !released) {
-        logger.warn({ orgId }, "[ai-lease] bail perdu avant la fin de l'operation (idempotence d'usage active)");
+      if (r.rows.length === 0) {
+        if (!released && !lost) {
+          lost = true;
+          logger.warn({ orgId }, "[ai-lease] bail perdu avant la fin de l'operation (ecritures differees protegees, idempotence d'usage active)");
+        }
+        clearInterval(renewTimer);
+      } else {
+        lastRenewedAt = Date.now();
       }
     }).catch(() => { /* renouvellement tente a nouveau au prochain tick */ });
   }, renewEveryMs);
@@ -117,6 +148,16 @@ export async function acquireAiOperationLease(
     status: "acquired",
     lease: {
       key,
+      isLost: () => lost || (!released && Date.now() - lastRenewedAt > ttlMs),
+      async lockInTransaction(client) {
+        const r = await client.query(`${HELD_SQL} FOR SHARE`, [orgId, key, owner]);
+        if (r.rows.length === 0) { lost = true; throw new AiLeaseLostError(); }
+      },
+      async assertHeld() {
+        if (lost) throw new AiLeaseLostError();
+        const r = await withOrgDb(orgId, (c) => c.query(HELD_SQL, [orgId, key, owner]));
+        if (r.rows.length === 0) { lost = true; throw new AiLeaseLostError(); }
+      },
       async release() {
         if (released) return;
         released = true;

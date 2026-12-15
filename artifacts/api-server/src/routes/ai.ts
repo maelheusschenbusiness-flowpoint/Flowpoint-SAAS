@@ -1,7 +1,7 @@
 import { Router, type Request, type Response } from "express";
 import { createHash } from "node:crypto";
 import { pool, db, auditsTable, monitorsTable, withOrgDb } from "@workspace/db";
-import { acquireAiOperationLease, type AiOperationLease } from "../services/ai-operation-lease.js";
+import { acquireAiOperationLease, AiLeaseLostError, type AiOperationLease } from "../services/ai-operation-lease.js";
 import { desc, eq } from "drizzle-orm";
 import { store } from "../services/store.js";
 import { logger } from "../lib/logger.js";
@@ -4340,24 +4340,37 @@ export async function recommendationsHandler(req: Request, res: Response): Promi
         const persistAndApply = async (
           translated: Map<string, RecommendationTranslation>,
         ): Promise<void> => {
-          await withOrgDb(orgId, async (orgClient) => {
-            for (const row of unresolved) {
-              const value = translated.get(row.id)!;
-              const cachedValue = { ...value, sourceLanguage: row.sourceLanguage };
-              await orgClient.query(
-                `UPDATE ai_recommendations
-                 SET metadata = COALESCE(metadata, '{}'::jsonb) ||
-                   jsonb_build_object(
-                     'translations',
-                     COALESCE(metadata->'translations', '{}'::jsonb) ||
-                       jsonb_build_object($3::text, $4::jsonb)
-                   ),
-                   updated_at = NOW()
-                 WHERE id = $1 AND org_id = $2`,
-                [row.id, orgId, requestedLanguage, JSON.stringify(cachedValue)],
-              );
-            }
-          });
+          try {
+            await withOrgDb(orgId, async (orgClient) => {
+              // Propriete du bail verifiee DANS la transaction d'ecriture, ligne
+              // verrouillee jusqu'au COMMIT : un executant qui a perdu son bail
+              // (expire puis repris) n'ecrit rien — pas d'ecriture tardive. La
+              // facturation, elle, est deja enregistree de facon idempotente.
+              await lease?.lockInTransaction(orgClient);
+              for (const row of unresolved) {
+                const value = translated.get(row.id)!;
+                const cachedValue = { ...value, sourceLanguage: row.sourceLanguage };
+                await orgClient.query(
+                  `UPDATE ai_recommendations
+                   SET metadata = COALESCE(metadata, '{}'::jsonb) ||
+                     jsonb_build_object(
+                       'translations',
+                       COALESCE(metadata->'translations', '{}'::jsonb) ||
+                         jsonb_build_object($3::text, $4::jsonb)
+                     ),
+                     updated_at = NOW()
+                   WHERE id = $1 AND org_id = $2`,
+                  [row.id, orgId, requestedLanguage, JSON.stringify(cachedValue)],
+                );
+              }
+            });
+          } catch (persistErr) {
+            if (!(persistErr instanceof AiLeaseLostError)) throw persistErr;
+            // Bail perdu : le nouvel executant relira l'usage deja facture
+            // (`settled`) et persistera lui-meme. Cette requete sert le resultat
+            // en memoire, sans ecrire en base.
+            logger.warn({ orgId, requestedLanguage }, "[AI] recommendation translation lease lost — cache write skipped");
+          }
 
           for (const row of unresolved) {
             const value = translated.get(row.id)!;
@@ -4412,6 +4425,8 @@ export async function recommendationsHandler(req: Request, res: Response): Promi
           await persistAndApply(translated);
         } else {
           if (providerPreflightError) throw providerPreflightError;
+          // Pas d'appel fournisseur (donc pas de depense) avec un bail deja perdu.
+          await lease?.assertHeld();
           const distributedLimit = await checkDistributedAiProviderRateLimit(
             orgId,
             "recommendation_translation",

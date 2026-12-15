@@ -120,7 +120,7 @@ export async function evaluateAlertRulesForAudit(url: string, score: number, org
 //   • email IS NOT NULL                         → can receive email
 // An atomic UPDATE claim prevents two app instances from sending the same email.
 
-export async function checkTrialEndingReminders(): Promise<void> {
+export async function checkTrialEndingReminders(signal?: AbortSignal): Promise<void> {
   logger.info("[trial-cron] Running trial-ending reminder check");
   // Pas de connexion reservee : l'envoi d'e-mail (appel externe) se fait SANS
   // client retenu. Chaque requete emprunte puis rend une connexion du pool.
@@ -162,6 +162,12 @@ export async function checkTrialEndingReminders(): Promise<void> {
     logger.info({ count: rows.length }, "[trial-cron] Trial-ending candidates found");
 
     for (const row of rows) {
+      // Annulation cooperative : les lignes non traitees gardent leur
+      // reclamation levee pour la prochaine execution.
+      if (signal?.aborted) {
+        await pool.query(`UPDATE organizations SET trial_ending_notified_at = NULL WHERE id = $1`, [row.org_id]).catch(() => {});
+        continue;
+      }
        const daysLeft = 3;
 
       try {
@@ -208,7 +214,7 @@ export async function checkTrialEndingReminders(): Promise<void> {
 // merely because Stripe has already acknowledged a webhook. Each email has a
 // durable claim on organizations; failed sends release that claim for this
 // bounded retry pass.
-export async function retryLifecycleEmails(): Promise<void> {
+export async function retryLifecycleEmails(signal?: AbortSignal): Promise<void> {
   // Pas de connexion reservee pendant les envois d'e-mail (appels externes).
   try {
     const { rows } = await pool.query<{
@@ -225,6 +231,7 @@ export async function retryLifecycleEmails(): Promise<void> {
       ORDER BY updated_at ASC LIMIT 50
     `);
     for (const row of rows) {
+      if (signal?.aborted) break; // reprise a la prochaine execution (reclamations non prises)
       const name = row.owner_first_name || row.owner_email.split("@")[0] || "Utilisateur";
       if (!row.welcome_email_sent_at) {
         const claim = await pool.query(
@@ -362,11 +369,11 @@ export async function checkCalendarReminders(): Promise<void> {
 const TRIAL_CRON_INTERVAL_MS = 6 * 60 * 60 * 1000; // every 6 h, exact J-3 claim
 const MONITOR_HEALTH_INTERVAL_MS = 60 * 1000; // check every 1 min which monitors are due
 
-async function runMonitorHealthTick(): Promise<void> {
+async function runMonitorHealthTick(signal?: AbortSignal): Promise<void> {
   const { markCronRun } = await import("../workers/cron-scheduler.js");
   try {
     const { checkAllMonitorsDue } = await import("../routes/monitors.js");
-    const { checked, errors } = await checkAllMonitorsDue();
+    const { checked, errors } = await checkAllMonitorsDue(signal);
     if (checked > 0) {
       logger.info({ checked, errors }, "[monitor-cron] Background monitor health tick");
     }
@@ -403,11 +410,11 @@ export function startMonitorCron(): void {
   if (startedJobs.length > 0) return; // idempotent : jamais deux jeux de timers
   logger.info("[monitor-cron] Monitor cron started");
 
-  const bodies: Record<(typeof MONITOR_CRON_SCHEDULE)[number]["name"], () => Promise<unknown>> = {
+  const bodies: Record<(typeof MONITOR_CRON_SCHEDULE)[number]["name"], (signal: AbortSignal) => Promise<unknown>> = {
     "monitor-health":      runMonitorHealthTick,
-    "calendar-reminders":  checkCalendarReminders,
-    "scheduled-audits":    runScheduledAuditsTickSafe,
-    "scheduled-workflows": runScheduledWorkflowsTickSafe,
+    "calendar-reminders":  () => checkCalendarReminders(),
+    "scheduled-audits":    () => runScheduledAuditsTickSafe(),
+    "scheduled-workflows": () => runScheduledWorkflowsTickSafe(),
     "trial-ending":        checkTrialEndingReminders,
     "lifecycle-emails":    retryLifecycleEmails,
   };
