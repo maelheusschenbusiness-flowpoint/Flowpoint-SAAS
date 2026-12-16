@@ -290,8 +290,8 @@
       "noOrg": 3
     },
     "services/ensure-stripe-customer.ts": {
-      "total": 1,
-      "noOrg": 1
+      "total": 3,
+      "noOrg": 3
     },
     "services/enterprise-permission-engine.ts": {
       "total": 2,
@@ -406,8 +406,8 @@
       "noOrg": 3
     },
     "services/pending-signup-stripe-customer.ts": {
-      "total": 1,
-      "noOrg": 1
+      "total": 2,
+      "noOrg": 2
     },
     "services/permissions-service.ts": {
       "total": 8,

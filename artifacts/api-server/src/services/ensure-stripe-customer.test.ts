@@ -466,6 +466,9 @@ describe("ensureStripeCustomer — v4", async () => {
       // Simulate UPDATE failure — make client.query throw on UPDATE
       const { pool } = await import("@workspace/db");
       const originalConnect = (pool.connect as unknown as MockInstance).getMockImplementation();
+      // 1re connexion = lecture (courte, sans verrou) ; 2e = ecriture sous verrou : c'est elle qui echoue.
+      (pool.connect as unknown as MockInstance).mockImplementationOnce(async () =>
+        originalConnect ? originalConnect() : makeFakeClient([]));
       (pool.connect as unknown as MockInstance).mockImplementationOnce(async () => {
         const client = await (originalConnect ? originalConnect() : Promise.resolve(makeFakeClient([])));
         const originalQuery = client.query;

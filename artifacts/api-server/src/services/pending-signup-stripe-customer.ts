@@ -32,22 +32,31 @@ export async function ensurePendingSignupStripeCustomer(
   if (!preRegisterToken) throw new Error("pending_signup_token_required");
 
   const { pool } = await import("@workspace/db");
-  const client = await pool.connect();
-  let txActive = false;
 
-  try {
-    await client.query("BEGIN");
-    txActive = true;
-    const result = await client.query<PendingSignup>(
-      `SELECT email, first_name, last_name, company_name, country, address,
-              city, postal_code, stripe_customer_id
-         FROM pending_signups
-        WHERE token = $1
-        LIMIT 1
-        FOR UPDATE`,
-      [preRegisterToken],
-    );
-    const signup = result.rows[0];
+  // Aucune connexion ni verrou de ligne n'est conserve pendant les appels Stripe
+  // (jusqu'a ~10 appels reseau) : lecture breve -> Stripe sans connexion ->
+  // ancrage par un UPDATE conditionnel d'une seule instruction. La convergence
+  // vers un seul Customer repose sur (1) la cle d'idempotence Stripe
+  // deterministe, (2) la selection deterministe d'un Customer existant et
+  // (3) la condition de l'UPDATE : si un autre processus a ancre un Customer
+  // DIFFERENT entre-temps, on relit et on reprend avec celui-ci.
+  const MAX_ATTEMPTS = 3;
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    const reader = await pool.connect();
+    let signup: PendingSignup | undefined;
+    try {
+      const result = await reader.query<PendingSignup>(
+        `SELECT email, first_name, last_name, company_name, country, address,
+                city, postal_code, stripe_customer_id
+           FROM pending_signups
+          WHERE token = $1
+          LIMIT 1`,
+        [preRegisterToken],
+      );
+      signup = result.rows[0];
+    } finally {
+      reader.release();
+    }
     if (!signup) throw new Error("pending_signup_not_found");
 
     const originalCustomerId = signup.stripe_customer_id?.trim() || null;
@@ -151,14 +160,29 @@ export async function ensurePendingSignupStripeCustomer(
       await stripe.customers.update(customerId, customerUpdate);
     }
 
-    await client.query(
-      `UPDATE pending_signups
-          SET stripe_customer_id = $1
-        WHERE token = $2`,
-      [customerId, preRegisterToken],
-    );
-    await client.query("COMMIT");
-    txActive = false;
+    // Ancrage conditionnel : reussit si la ligne est vide, deja sur ce Customer,
+    // ou encore sur la valeur lue au depart. Sinon, un autre processus a ancre
+    // un autre Customer pendant nos appels Stripe -> on reprend avec le sien.
+    const writer = await pool.connect();
+    let anchoredRows = 0;
+    try {
+      const upd = await writer.query(
+        `UPDATE pending_signups
+            SET stripe_customer_id = $1
+          WHERE token = $2
+            AND (NULLIF(TRIM(stripe_customer_id), '') IS NULL
+                 OR stripe_customer_id = $1
+                 OR stripe_customer_id IS NOT DISTINCT FROM $3::text)`,
+        [customerId, preRegisterToken, originalCustomerId],
+      );
+      anchoredRows = upd.rowCount ?? 0;
+    } finally {
+      writer.release();
+    }
+    if (!anchoredRows) {
+      if (attempt === MAX_ATTEMPTS) throw new Error("pending_signup_anchor_conflict");
+      continue;
+    }
 
     const subscriptions = await stripe.subscriptions.list({
       customer: customerId,
@@ -169,10 +193,6 @@ export async function ensurePendingSignupStripeCustomer(
       customerId,
       hasSubscriptionHistory: subscriptions.data.length > 0,
     };
-  } catch (error) {
-    if (txActive) await client.query("ROLLBACK").catch(() => {});
-    throw error;
-  } finally {
-    client.release();
   }
+  throw new Error("pending_signup_anchor_conflict");
 }
