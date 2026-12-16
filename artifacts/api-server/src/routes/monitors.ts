@@ -180,9 +180,11 @@ export async function saveCheckResult(
     // 3. Update monitor row
     await client.query(
       `UPDATE monitors
+       -- last_check = DEBUT de la sonde (et non sa fin) : sinon la duree de la sonde
+       -- decale l'echeance et un moniteur a 1 min n'est controle qu'un tick sur deux.
        SET status = $1, latency = $2, uptime = $3, last_check = $4, updated_at = NOW()
        WHERE id = $5`,
-      [newStatus, result.latencyMs, uptimePct, new Date().toISOString(), monitorId],
+      [newStatus, result.latencyMs, uptimePct, new Date(checkedAt).toISOString(), monitorId],
     );
 
     // 4. Incident transitions
@@ -976,7 +978,7 @@ export async function checkAllMonitorsDue(signal?: AbortSignal): Promise<{ check
     `SELECT id, org_id, url, status, frequency, last_check
      FROM monitors
      WHERE enabled = TRUE
-       AND last_check::timestamptz < NOW() - (GREATEST(COALESCE(NULLIF(regexp_replace(frequency, '[^0-9]', '', 'g'), '')::int, 5), 1) || ' minutes')::interval`
+       AND last_check::timestamptz <= NOW() + INTERVAL '5 seconds' - (GREATEST(COALESCE(NULLIF(regexp_replace(frequency, '[^0-9]', '', 'g'), '')::int, 5), 1) || ' minutes')::interval`
   );
   for (const monitor of rows) {
     if (signal?.aborted) break; // annulation cooperative : le reste sera repris au prochain tick
