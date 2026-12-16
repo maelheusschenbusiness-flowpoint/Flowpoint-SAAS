@@ -138,7 +138,9 @@ describe("ensurePendingSignupStripeCustomer", () => {
       seller_id: "SELLER-TEST",
       seller_attribution: "ref_link",
     });
-    expect(sqlLog.filter((sql) => sql === "COMMIT")).toHaveLength(2);
+    // Aucune transaction ni verrou de ligne pendant les appels Stripe.
+    expect(sqlLog.filter((sql) => /^BEGIN|FOR UPDATE/i.test(sql))).toHaveLength(0);
+    expect(sqlLog.filter((sql) => /^UPDATE pending_signups/i.test(sql))).toHaveLength(2);
   });
 
   it("uses actual subscription history rather than Customer existence to decide trial eligibility", async () => {
@@ -166,6 +168,6 @@ describe("ensurePendingSignupStripeCustomer", () => {
       ),
     ).rejects.toThrow("pending_signup_customer_mismatch");
     expect(stripe.customers.create).not.toHaveBeenCalled();
-    expect(sqlLog).toContain("ROLLBACK");
+    expect(sqlLog.some((sql) => /^UPDATE pending_signups/i.test(sql))).toBe(false);
   });
 });
