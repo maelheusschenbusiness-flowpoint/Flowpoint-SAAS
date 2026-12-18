@@ -143,15 +143,19 @@ describe("persisted recommendation localization", () => {
     expect(buildRecommendationTranslationRequestId("org-1", "en", rows)).not.toBe(first);
   });
 
-  it("keeps provider localization behind rate, module, quota, accounting, and a DB single-flight lock", () => {
+  it("keeps provider localization behind rate, module, quota, accounting, and a distributed DB lease", () => {
     const routeSource = readFileSync(new URL("./ai.ts", import.meta.url), "utf8");
     const start = routeSource.indexOf("export async function recommendationsHandler");
     const end = routeSource.indexOf('router.get("/ai/recommendations"', start);
     const recommendationHandler = routeSource.slice(start, end);
     expect(routeSource).toContain('router.get("/ai/recommendations", aiRateLimit, recommendationsHandler)');
-    expect(recommendationHandler).toContain("pg_advisory_lock");
-    expect(recommendationHandler).toContain("const settled = await withOrgDbClient(");
-    expect(recommendationHandler).toContain("await withOrgDbClient(client, orgId, async (orgClient)");
+    // Bail distribue (ligne en base), jamais de verrou de session ni de
+    // connexion reservee pendant l'appel fournisseur.
+    expect(recommendationHandler).toContain("acquireAiOperationLease(");
+    expect(recommendationHandler).not.toContain("pg_advisory_lock");
+    expect(recommendationHandler).not.toContain("pool.connect(");
+    expect(recommendationHandler).toContain("const settled = await withOrgDb(");
+    expect(recommendationHandler).toContain("await withOrgDb(orgId, async (orgClient)");
     expect(recommendationHandler).toContain('checkModuleEnabled(aiPrefs, "aiStrategist")');
     expect(recommendationHandler).toContain('checkAIQuota({ feature: "strategist", orgId })');
     expect(recommendationHandler).toContain("checkDistributedAiProviderRateLimit(");

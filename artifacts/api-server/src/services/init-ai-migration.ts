@@ -151,6 +151,21 @@ export async function initAiMigration(): Promise<void> {
     await run("ai_rate_limit_windows RLS", `ALTER TABLE public.ai_rate_limit_windows ENABLE ROW LEVEL SECURITY`);
     await tenantPolicies("ai_rate_limit_windows");
 
+    // Baux distribues des operations IA a un seul executant (remplace le verrou
+    // de session pg_advisory_lock) — voir services/ai-operation-lease.ts.
+    await run("ai_operation_leases table", `
+      CREATE TABLE IF NOT EXISTS public.ai_operation_leases (
+        org_id      TEXT NOT NULL,
+        lease_key   TEXT NOT NULL,
+        owner_token TEXT NOT NULL,
+        acquired_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        expires_at  TIMESTAMPTZ NOT NULL,
+        PRIMARY KEY (org_id, lease_key)
+      )
+    `);
+    await run("ai_operation_leases RLS", `ALTER TABLE public.ai_operation_leases ENABLE ROW LEVEL SECURITY`);
+    await tenantPolicies("ai_operation_leases");
+
     // ── 016 : idempotency_key on ai_usage_logs ───────────────────────────────────
     await run("ai_usage_logs idempotency_key column", `
       ALTER TABLE public.ai_usage_logs ADD COLUMN IF NOT EXISTS idempotency_key TEXT
@@ -484,6 +499,7 @@ export async function initAiMigration(): Promise<void> {
       "public.ai_setup_logs",
       "public.ai_recommendations",
       "public.ai_rate_limit_windows",
+      "public.ai_operation_leases",
     ];
 
     const checkRes = await client.query<{ tbl: string; exists: boolean }>(
