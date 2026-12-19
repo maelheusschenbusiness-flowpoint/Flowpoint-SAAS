@@ -8,10 +8,16 @@ vi.mock("@workspace/db", async (importOriginal) => importOriginal<typeof import(
 vi.mock("../lib/logger.js", () => ({
   logger: { warn: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn(), fatal: vi.fn() },
 }));
-const probe = vi.hoisted(() => ({ fn: vi.fn() }));
-vi.mock("./url-fetcher.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("./url-fetcher.js")>()),
-  probeUrlPinned: probe.fn,
+const probe = vi.hoisted(() => ({ fn: vi.fn(), dnsError: null as Error | null }));
+// Production : la sonde est un fetch HEAD precede d'une verification DNS/IP privee.
+// On simule les deux (jamais de reseau reel) ; `probe.fn` represente la reponse du site.
+vi.mock("../middlewares/validateMonitorUrl.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../middlewares/validateMonitorUrl.js")>()),
+  isPrivateHost: () => false,
+  checkDnsResolution: async () => {
+    if (probe.dnsError) { const e = probe.dnsError; probe.dnsError = null; throw e; }
+    return null;
+  },
 }));
 vi.mock("./store.js", () => ({
   store: { broadcast: vi.fn(), logActivity: vi.fn().mockResolvedValue(undefined), me: { plan: "pro" } },
@@ -20,6 +26,15 @@ vi.mock("./mailer.js", () => ({ mailer: new Proxy({}, { get: () => vi.fn().mockR
 
 import { pool } from "@workspace/db";
 import { checkAllMonitorsDue } from "../routes/monitors.js";
+
+beforeAll(() => {
+  vi.stubGlobal("fetch", async () => {
+    const r = await probe.fn();
+    if (!r.reached) throw new Error(r.error ?? "unreachable");
+    return new Response(null, { status: r.statusCode });
+  });
+});
+afterAll(() => { vi.unstubAllGlobals(); });
 
 const ORG = "freq-org";
 async function clean() {

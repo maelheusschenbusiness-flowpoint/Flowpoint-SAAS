@@ -109,9 +109,9 @@ describe("compatibilite pooler Supabase en mode transaction", () => {
 describe("calendrier des taches de fond", () => {
   const perMinute = MONITOR_CRON_SCHEDULE.filter((j) => j.intervalMs === 60_000);
 
-  it("cadences conservees (4 taches a la minute, 2 a 6 h)", () => {
+  it("cadences conservees (3 taches a la minute, 2 a 6 h)", () => {
     expect(perMinute.map((j) => j.name).sort()).toEqual(
-      ["calendar-reminders", "monitor-health", "scheduled-audits", "scheduled-workflows"],
+      ["calendar-reminders", "monitor-health", "scheduled-audits"],
     );
     expect(MONITOR_CRON_SCHEDULE.filter((j) => j.intervalMs === 6 * 60 * 60 * 1000).map((j) => j.name).sort())
       .toEqual(["lifecycle-emails", "trial-ending"]);

@@ -1,39 +1,48 @@
 /**
- * Charge concurrente sur un pool RESTREINT (max 4), base reelle :
- * les six taches de fond partent ensemble (pire cas) pendant que des requetes
+ * Charge concurrente sur un pool RESTREINT, base reelle : le pool de production
+ * (max 20, inchange) est ramene a 4 connexions utilisables en en reservant 16.
+ * Les cinq taches de fond partent ensemble (pire cas) pendant que des requetes
  * web concurrentes s'executent. Verifie : aucune requete web en echec, aucune
  * fuite de connexion, plafond du pool respecte, deux instances simultanees
  * sans double traitement.
  */
 import { vi, describe, it, expect, beforeAll, afterAll } from "vitest";
 
-vi.hoisted(() => { process.env["PG_POOL_MAX"] = "4"; });
 vi.mock("@workspace/db", async (importOriginal) => importOriginal<typeof import("@workspace/db")>());
 vi.mock("../lib/logger.js", () => ({
   logger: { warn: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn(), fatal: vi.fn() },
 }));
-vi.mock("./url-fetcher.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("./url-fetcher.js")>()),
-  probeUrlPinned: vi.fn(async () => {
-    await new Promise((r) => setTimeout(r, 60));
-    return { blocked: false, reached: true, statusCode: 200, error: null };
-  }),
+vi.mock("../middlewares/validateMonitorUrl.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../middlewares/validateMonitorUrl.js")>()),
+  isPrivateHost: () => false,
+  checkDnsResolution: async () => null,
 }));
 vi.mock("./store.js", () => ({
   store: { broadcast: vi.fn(), logActivity: vi.fn().mockResolvedValue(undefined), me: { plan: "pro" } },
 }));
 vi.mock("./mailer.js", () => ({ mailer: new Proxy({}, { get: () => vi.fn().mockResolvedValue({ ok: true }) }) }));
 
-import { pool, withOrgDb, getPoolStats, TAILLE_POOL_RETENUE } from "@workspace/db";
+import type { PoolClient } from "pg";
+import { pool, withOrgDb, getPoolStats } from "@workspace/db";
 import {
   checkCalendarReminders, checkTrialEndingReminders, retryLifecycleEmails,
 } from "./monitor-cron.js";
 import { checkAllMonitorsDue } from "../routes/monitors.js";
 import { runScheduledAuditsTick } from "./audit-schedule-cron.js";
-import { runWorkflowSchedulerTick } from "./workflow-schedule-cron.js";
+
+beforeAll(() => {
+  vi.stubGlobal("fetch", async () => {
+    await new Promise((r) => setTimeout(r, 60));           // sonde lente, sans reseau reel
+    return new Response(null, { status: 200 });
+  });
+});
+afterAll(() => { vi.unstubAllGlobals(); });
 
 const ORG = "poolload-org";
 const ORGS = Array.from({ length: 8 }, (_, i) => `poolload-org-${i}`);
+const USABLE = 4;                         // connexions laissees a la charge
+let hogs: PoolClient[] = [];
+const reserved = () => hogs.length;
 
 async function clean() {
   const all = [ORG, ...ORGS];
@@ -45,6 +54,8 @@ async function clean() {
 }
 beforeAll(async () => {
   await clean();
+  const max = pool.options.max ?? 20;
+  hogs = await Promise.all(Array.from({ length: max - USABLE }, () => pool.connect() as unknown as Promise<PoolClient>));
   const d = new Date(Date.now() + 10 * 60_000);
   for (let i = 0; i < 40; i++) {
     await pool.query(
@@ -60,16 +71,16 @@ beforeAll(async () => {
     );
   }
 });
-afterAll(clean);
+afterAll(async () => { for (const h of hogs) h.release(); hogs = []; await clean(); });
 
 describe("pool restreint + taches de fond simultanees + requetes web", () => {
-  it("le pool de test est bien plafonne a 4", () => {
-    expect(TAILLE_POOL_RETENUE).toBe(4);
+  it("le pool de test est bien ramene a 4 connexions utilisables", () => {
+    expect((pool.options.max ?? 20) - reserved()).toBe(USABLE);
   });
 
   it("aucune requete web en echec, aucune fuite, plafond respecte", async () => {
     let peakTotal = 0;
-    const sampler = setInterval(() => { peakTotal = Math.max(peakTotal, pool.totalCount); }, 2);
+    const sampler = setInterval(() => { peakTotal = Math.max(peakTotal, pool.totalCount - reserved()); }, 2);
 
     const web = Array.from({ length: 60 }, (_, i) => (async () => {
       const t0 = Date.now();
@@ -79,7 +90,7 @@ describe("pool restreint + taches de fond simultanees + requetes web", () => {
 
     const crons = Promise.all([
       checkAllMonitorsDue(), checkCalendarReminders(), runScheduledAuditsTick(),
-      runWorkflowSchedulerTick(), checkTrialEndingReminders(), retryLifecycleEmails(),
+      checkTrialEndingReminders(), retryLifecycleEmails(),
     ]);
 
     const [latencies] = await Promise.all([Promise.all(web), crons]);
@@ -87,13 +98,13 @@ describe("pool restreint + taches de fond simultanees + requetes web", () => {
 
     expect(latencies).toHaveLength(60);
     expect(Math.max(...latencies)).toBeLessThan(4_000);         // sous connectionTimeoutMillis (5 s)
-    expect(peakTotal).toBeLessThanOrEqual(4);                   // jamais au-dela du plafond
+    expect(peakTotal).toBeLessThanOrEqual(USABLE);              // jamais au-dela du plafond
     // Rien ne reste « sorti » du pool une fois tout termine.
     await new Promise((r) => setTimeout(r, 50));
-    expect(pool.totalCount - pool.idleCount).toBe(0);
+    expect(pool.totalCount - pool.idleCount - reserved()).toBe(0);
     expect(pool.waitingCount).toBe(0);
     const stats = getPoolStats();
-    expect(stats.max).toBe(4);
+    expect(stats.max).toBe(pool.options.max ?? 20);
     expect(stats.connectionErrorsTotal).toBe(0);
     expect(stats.acquireTotal).toBeGreaterThan(60);
     expect(stats.waitMsMax).toBeLessThan(4_000);

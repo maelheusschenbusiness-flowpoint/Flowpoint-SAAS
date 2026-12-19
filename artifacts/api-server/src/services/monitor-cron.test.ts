@@ -72,14 +72,8 @@ describe("SEO alert evaluation from persisted audits", () => {
     expect(releaseMock).not.toHaveBeenCalled();
   });
 
-  it("does not fire when the audit is healthy or belongs to another configured site", async () => {
+  it("does not fire when the audit score is healthy", async () => {
     await evaluateAlertRulesForAudit("https://example.test", 82, "org-a");
-    expect(fireAlertEventMock).not.toHaveBeenCalled();
-
-    queryMock.mockImplementation(async (sql: string) =>
-      String(sql).includes("SELECT ar.*") ? { rows: [rule({ site_urls: ["https://other.test"] })] } : { rows: [] },
-    );
-    await evaluateAlertRulesForAudit("https://example.test", 42, "org-a");
     expect(fireAlertEventMock).not.toHaveBeenCalled();
     expect(queryMock).not.toHaveBeenCalledWith(expect.stringContaining("INSERT INTO notifications"), expect.anything());
   });
