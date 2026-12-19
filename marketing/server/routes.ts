@@ -9,7 +9,7 @@ import rateLimit from "express-rate-limit";
 import { registerPublicAuditRoutes } from "./public-audit-routes";
 import { escapeHtml } from "./html-escape";
 import { isAllowedMarketingOrigin } from "./request-origin";
-import { getContactRecipient } from "./contact-config";
+import { getContactRecipient, getContactSender } from "./contact-config";
 
 function requireSameOrigin(req: Request, res: Response, next: NextFunction) {
   if (process.env.NODE_ENV !== "production") {
@@ -75,8 +75,8 @@ export async function registerRoutes(
       const safeSubject = escapeHtml(subject);
       const safeMessage = escapeHtml(message);
 
-      await client.emails.send({
-        from: `Flowpoint Contact <${fromEmail}>`,
+      const sent = await client.emails.send({
+        from: getContactSender(fromEmail),
         to: recipient,
         replyTo: email,
         subject: `[Contact] ${String(subject).replace(/[\r\n]+/g, " ")}`,
@@ -94,6 +94,10 @@ export async function registerRoutes(
           </div>
         `,
       });
+
+      // Le SDK Resend ne leve PAS d'exception sur un rejet de l'API : il renvoie { error }.
+      // Sans ce controle, un envoi refuse (422, cle invalide...) repondait « succes ».
+      if (sent.error) throw new Error(`Resend rejected the contact email (${sent.error.name})`);
 
       res.json({ success: true });
     } catch {
