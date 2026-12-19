@@ -354,6 +354,18 @@ export default defineConfig({
       "src/services/pdf-agency-report.test.ts",
       // Advanced Webhooks : client sortant anti-SSRF / DNS rebinding / redirections.
       "src/lib/safe-outbound-fetch.test.ts",
+      // Optimisation PostgreSQL (portage #614 / #616 / #620 / #621) : cron echelonne et garde,
+      // reclamation atomique des moniteurs, sonde perimee, bail IA distribue, metriques du pool,
+      // billing sans connexion retenue pendant Stripe.
+      "src/lib/guarded-interval.test.ts",
+      "src/services/pool-monitor.test.ts",
+      "src/services/monitor-cron.test.ts",
+      "src/tests/pg-pooler-compat.test.ts",
+      "src/services/pg-pool-optimization-db.test.ts",
+      "src/services/pg-pool-concurrency-db.test.ts",
+      "src/services/monitor-stale-probe-db.test.ts",
+      "src/services/monitor-frequency-db.test.ts",
+      "src/services/billing-pool-release-db.test.ts",
     ],
     environment: "node",
     globals:     false,

@@ -1,4 +1,5 @@
 import { Pool } from "pg";
+import { instrumentPool } from "./pool-metrics.js";
 import { drizzle } from "drizzle-orm/node-postgres";
 import {
   pgTable, text, integer, boolean, timestamp, real, bigint, jsonb, primaryKey,
@@ -12,6 +13,17 @@ export const pool = new Pool({
   idleTimeoutMillis: 30_000,
   connectionTimeoutMillis: 5_000,
 });
+
+/**
+ * Metriques du pool (totalCount, idleCount, waitingCount, temps d'attente,
+ * erreurs de connexion). Compteurs uniquement : aucune donnee sensible.
+ * La taille du pool n'est PAS modifiee ici : elle reste celle de la production.
+ */
+const poolMetrics = instrumentPool(pool, pool.options.max ?? 20);
+export const getPoolStats = poolMetrics.getStats;
+export const drainPoolPeaks = poolMetrics.drainPeaks;
+export { classifyConnectionError } from "./pool-metrics.js";
+export type { PoolStats } from "./pool-metrics.js";
 
 // Guard against unhandled 'error' events on idle pool clients.
 // When a connection is dropped by the server (ECONNABORTED, ECONNRESET, etc.)

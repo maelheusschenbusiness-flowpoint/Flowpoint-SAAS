@@ -146,14 +146,24 @@ async function _runWithLock(
   // Layer 2: Postgres transaction-level advisory lock on ONE shared client.
   // All DB reads, writes, and confirm reads share this single connection so the
   // lock is never released mid-operation, regardless of the pooler mode.
-  return _withPgLock(orgId, async (client) => {
+  // La connexion n'est JAMAIS retenue pendant un appel Stripe : lectures sur une
+  // connexion breve, appels reseau sans connexion, puis ecriture dans une courte
+  // transaction sous verrou advisory (_persistLocked). L'unicite du Customer est
+  // garantie par la cle d'idempotence Stripe + la convergence sous verrou.
+  return (async () => {
     const t0 = Date.now();
-    logger.debug({ orgId }, "[ESC][DEBUG] critical section entered — lock acquired");
+    logger.debug({ orgId }, "[ESC][DEBUG] resolution started (no connection held during Stripe calls)");
+
+    let settings: Awaited<ReturnType<typeof loadOrgSettings>>;
+    let rawId: string | null;
+    let candidateId: string | null;
+    const client: PoolClient = await pool.connect() as unknown as PoolClient;
+    try {
 
     // ── Step 1: Authoritative DB read inside the lock ──────────────────────
     // Any customer created by a competing process that committed BEFORE we
     // acquired the lock will be visible here.
-    const settings = await loadOrgSettings(orgId, client);
+    settings = await loadOrgSettings(orgId, client);
     logger.debug(
       { orgId, dbCustomerId: settings?.stripeCustomerId ?? null, ms: Date.now() - t0 },
       "[ESC][DEBUG] Step 1 — DB read complete",
@@ -161,7 +171,7 @@ async function _runWithLock(
 
     // CRITICAL: normalise empty-string → null.
     // Some rows have stripe_customer_id='' (not NULL); `??` does NOT treat '' as nullish.
-    let rawId = settings?.stripeCustomerId ?? hint?.stripeCustomerId ?? null;
+    rawId = settings?.stripeCustomerId ?? hint?.stripeCustomerId ?? null;
 
     // ── Step 1B: organizations.stripe_customer_id (resubscription invariant) ─
     // org_settings[UUID] may be absent or stale if the customer was written only
@@ -275,7 +285,10 @@ async function _runWithLock(
       }
     }
 
-    const candidateId: string | null = rawId && rawId.trim() ? rawId.trim() : null;
+    candidateId = rawId && rawId.trim() ? rawId.trim() : null;
+    } finally {
+      client.release();
+    }
 
     // ── Step 2: Validate existing customer ────────────────────────────────
     if (candidateId) {
@@ -314,8 +327,7 @@ async function _runWithLock(
           // not yet have a stripe_customer_id row.  Persist now inside this transaction
           // so the next call reads it from Step 1 (no fallback, no risk of re-creation).
           // The dual-write inside _persistStrict also updates organizations.stripe_customer_id.
-          await _persistStrict(orgId, candidateId, client, t0);
-          return candidateId;
+          return await _persistLocked(orgId, candidateId, candidateId, t0);
         }
         throw new Error("[ensureStripeCustomer] Persisted Customer was deleted; explicit billing repair required");
       } catch (err: unknown) {
@@ -357,8 +369,7 @@ async function _runWithLock(
         "[ESC][DEBUG] Step 3 — orphaned customer found via metadata search — reusing",
       );
       // _persistStrict errors propagate correctly (not inside the search try-catch)
-      await _persistStrict(orgId, orphan.id, client, t0);
-      return orphan.id;
+      return await _persistLocked(orgId, orphan.id, candidateId, t0);
     }
 
     // ── QA / synthetic org guard (Phase 4) ───────────────────────────────
@@ -368,10 +379,16 @@ async function _runWithLock(
     // done inside the lock) so the advisory lock is already held — no TOCTOU.
     if (key.startsWith("sk_live_")) {
       try {
-        const qaRow = await client.query(
-          `SELECT COALESCE(is_internal_qa, false) AS is_qa FROM organizations WHERE id::text = $1 LIMIT 1`,
-          [orgId],
-        );
+        const _qaClient: PoolClient = await pool.connect() as unknown as PoolClient;
+        let qaRow: { rows: any[] };
+        try {
+          qaRow = await _qaClient.query(
+            `SELECT COALESCE(is_internal_qa, false) AS is_qa FROM organizations WHERE id::text = $1 LIMIT 1`,
+            [orgId],
+          );
+        } finally {
+          _qaClient.release();
+        }
         const _isQaOrg = qaRow.rows[0]?.is_qa === true;
         if (_isQaOrg) {
           throw new Error(
@@ -456,9 +473,8 @@ async function _runWithLock(
     // ── Step 5: Persist and confirm (on same transaction client) ─────────
     // Throws if the write cannot be confirmed — caller receives 503.
     // This prevents returning a customer ID that isn't in the DB.
-    await _persistStrict(orgId, customer.id, client, t0);
-    return customer.id;
-  });
+    return await _persistLocked(orgId, customer.id, candidateId, t0);
+  })();
 }
 
 // ── Postgres advisory lock (v4: transaction-level, single client) ─────────────
@@ -524,6 +540,40 @@ function _hashOrgId(orgId: string): number {
     h = (Math.imul(h, 31) + orgId.charCodeAt(i)) | 0;
   }
   return h;
+}
+
+/**
+ * Ecriture courte sous verrou advisory. Relit l'etat PUIS persiste dans la meme
+ * transaction. Si un autre processus a ancre un Customer DIFFERENT pendant nos
+ * appels Stripe (valeur lue au depart = `seenId`), on adopte le sien : un seul
+ * Customer par organisation, sans verrou tenu pendant le reseau.
+ */
+async function _persistLocked(
+  orgId: string,
+  customerId: string,
+  seenId: string | null,
+  t0: number,
+): Promise<string> {
+  return _withPgLock(orgId, async (client) => {
+    const orgRow = await client.query(
+      `SELECT stripe_customer_id FROM organizations WHERE id::text = $1 LIMIT 1`, [orgId]);
+    let current: string | null = orgRow.rows[0]?.stripe_customer_id?.trim() || null;
+    if (!current) {
+      const fresh = await client.query(
+        `SELECT stripe_customer_id FROM org_settings WHERE org_id = $1 LIMIT 1`, [orgId]);
+      current = fresh.rows[0]?.stripe_customer_id?.trim() || null;
+    }
+    if (current && current !== seenId && current !== customerId) {
+      logger.warn(
+        { orgId, adopted: current, discarded: customerId },
+        "[ESC] a concurrent process anchored another Customer during Stripe calls — adopting it",
+      );
+      _syncStore(current);
+      return current;
+    }
+    await _persistStrict(orgId, customerId, client, t0);
+    return customerId;
+  });
 }
 
 // ── Strict persistence (single client, inside the lock transaction) ───────────

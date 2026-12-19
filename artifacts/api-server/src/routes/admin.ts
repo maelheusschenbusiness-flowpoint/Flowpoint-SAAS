@@ -16,7 +16,7 @@ import { Router, type Request, type Response } from "express";
 import { getStripeKey as getResolvedStripeKey } from "../services/stripe-factory.js";
 import { timingSafeEqual } from "node:crypto";
 import { safeErrMsg } from "../lib/safe-error.js";
-import { pool, withOrgDb } from "@workspace/db";
+import { pool, withOrgDb, getPoolStats } from "@workspace/db";
 import { markCommissionPaid } from "../services/seller-financial-ledger.js";
 import { agregerAttribution, estSchemaUtmAbsent, validerPlageAttribution } from "../services/funnel-events.js";
 import { logger } from "../lib/logger.js";
@@ -617,6 +617,9 @@ router.get("/admin/db-check", async (req: Request, res: Response): Promise<void>
         rls_enabled_tables: tableR.rows[0].rls_tables,
         total_policies:     rlsR.rows[0].policy_count,
       },
+      // Compteurs du pool (taille, actifs, inactifs, file d'attente, attente
+      // p95, codes d'erreur de connexion). Aucune donnee sensible.
+      pool: (() => { try { return getPoolStats(); } catch { return null; } })(),
     });
   } catch (err) {
     res.status(500).json({ ok: false, error: safeErrMsg(err) });
