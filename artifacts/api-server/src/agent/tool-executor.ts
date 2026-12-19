@@ -1082,11 +1082,11 @@ async function dispatchTool(
       }
       await client.query("COMMIT");
     } catch (err) {
-      await client.query("ROLLBACK");
-      client.release();
+      await client.query("ROLLBACK").catch(() => {});
       throw err;
+    } finally {
+      client.release();
     }
-    client.release();
 
     await store.logActivity({
       type: "report",
@@ -1204,11 +1204,11 @@ async function dispatchTool(
       }
       await optClient.query("COMMIT");
     } catch (err) {
-      await optClient.query("ROLLBACK");
-      optClient.release();
+      await optClient.query("ROLLBACK").catch(() => {});
       throw err;
+    } finally {
+      optClient.release();
     }
-    optClient.release();
 
     await store.logActivity({
       type: "report",
@@ -1304,11 +1304,11 @@ async function dispatchTool(
       }
       await recClient.query("COMMIT");
     } catch (err) {
-      await recClient.query("ROLLBACK");
-      recClient.release();
+      await recClient.query("ROLLBACK").catch(() => {});
       throw err;
+    } finally {
+      recClient.release();
     }
-    recClient.release();
 
     await store.logActivity({
       type: "report",
@@ -1426,11 +1426,11 @@ async function dispatchTool(
       }
       await updClient.query("COMMIT");
     } catch (err) {
-      await updClient.query("ROLLBACK");
-      updClient.release();
+      await updClient.query("ROLLBACK").catch(() => {});
       throw err;
+    } finally {
+      updClient.release();
     }
-    updClient.release();
 
     await store.logActivity({
       type: "report",
@@ -1519,11 +1519,11 @@ async function dispatchTool(
       }
       await delRClient.query("COMMIT");
     } catch (err) {
-      await delRClient.query("ROLLBACK");
-      delRClient.release();
+      await delRClient.query("ROLLBACK").catch(() => {});
       throw err;
+    } finally {
+      delRClient.release();
     }
-    delRClient.release();
 
     await store.logActivity({
       type: "report",
@@ -2057,11 +2057,11 @@ async function dispatchTool(
       }
       await mClient.query("COMMIT");
     } catch (err) {
-      await mClient.query("ROLLBACK");
-      mClient.release();
+      await mClient.query("ROLLBACK").catch(() => {});
       throw err;
+    } finally {
+      mClient.release();
     }
-    mClient.release();
 
     const batchSnap = { batchType: "create_missions_from_audit", auditId, missions: createdMissions };
     await logActionLog({ id: logId, orgId, userId, conversationId, provider, model,
@@ -2711,11 +2711,11 @@ async function dispatchTool(
       }
       await msClient.query("COMMIT");
     } catch (err) {
-      await msClient.query("ROLLBACK");
-      msClient.release();
+      await msClient.query("ROLLBACK").catch(() => {});
       throw err;
+    } finally {
+      msClient.release();
     }
-    msClient.release();
 
     const msBatchSnap = { batchType: "create_missions_from_strategy", strategyId: msStratId ?? null, missions: msMissions };
     await logActionLog({ id: logId, orgId, userId, conversationId, provider, model,

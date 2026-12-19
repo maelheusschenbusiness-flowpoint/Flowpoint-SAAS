@@ -11,6 +11,13 @@ import { vi } from "vitest";
 // ── @workspace/db (pool / drizzle) ────────────────────────────────────────────
 vi.mock("@workspace/db", () => ({
   pool:    { connect: vi.fn(), query: vi.fn() },
+  getPoolStats: vi.fn(() => ({
+    max: 6, totalCount: 0, idleCount: 0, waitingCount: 0, activeCount: 0,
+    acquireTotal: 0, connectionErrorsTotal: 0, errorsByCode: {},
+    waitMsAvg: 0, waitMsP95: 0, waitMsMax: 0, waitSamples: 0,
+    peakWaitingCount: 0, peakActiveCount: 0,
+  })),
+  drainPoolPeaks: vi.fn(() => ({ peakWaitingCount: 0, peakActiveCount: 0 })),
   db:      {},
   eq:      vi.fn(),
   desc:    vi.fn(),

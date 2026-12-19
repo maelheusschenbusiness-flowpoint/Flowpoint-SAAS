@@ -1,3 +1,4 @@
+import type { PoolClient } from "pg";
 /**
  * keyword-engine.ts — Keyword tracking + DataForSEO SERP sync
  *
@@ -269,9 +270,11 @@ const CLUSTER_COLORS = ["#2563EB", "#8b5cf6", "#22c55e", "#f59e0b", "#ef4444", "
 export async function generateClusters(
   orgId: string
 ): Promise<Array<{ id: string; name: string; intent: string; keywords: number; avgPosition: number }>> {
-  const client = await pool.connect();
+  // Connexion obtenue SEULEMENT pour la transaction d'ecriture : elle n'est plus
+  // retenue pendant l'appel au fournisseur IA (plusieurs secondes).
+  let client: PoolClient | null = null;
   try {
-    const kwRes = await client.query<{
+    const kwRes = await pool.query<{
       id: string; keyword: string; intent: string | null;
       current_position: number | null; search_volume: number; difficulty: number;
     }>(
@@ -331,9 +334,11 @@ Utilise les mots-clés EXACTEMENT tels qu'écrits. Entre 2 et 8 clusters.`;
     const validIntents = new Set(["informational", "commercial", "transactional", "navigational"]);
 
     // Replace previous clustering atomically — a partial/invalid AI result must not erase valid clusters
-    await client.query("BEGIN");
-    await client.query(`DELETE FROM keyword_clusters WHERE org_id=$1`, [orgId]);
-    await client.query(`UPDATE tracked_keywords SET cluster_id=NULL, updated_at=NOW() WHERE org_id=$1`, [orgId]);
+    const tx: PoolClient = await pool.connect();
+    client = tx;
+    await tx.query("BEGIN");
+    await tx.query(`DELETE FROM keyword_clusters WHERE org_id=$1`, [orgId]);
+    await tx.query(`UPDATE tracked_keywords SET cluster_id=NULL, updated_at=NOW() WHERE org_id=$1`, [orgId]);
 
     const out: Array<{ id: string; name: string; intent: string; keywords: number; avgPosition: number }> = [];
     const stamp = Date.now();
@@ -354,7 +359,7 @@ Utilise les mots-clés EXACTEMENT tels qu'écrits. Entre 2 et 8 clusters.`;
       const avgDifficulty = Math.round(members.reduce((a, m) => a + Number(m.difficulty || 0), 0) / members.length);
       const color = CLUSTER_COLORS[idx % CLUSTER_COLORS.length];
 
-      await client.query(
+      await tx.query(
         `INSERT INTO keyword_clusters
            (id, org_id, name, description, intent, keywords, keyword_count,
             avg_position, avg_volume, avg_difficulty, total_volume, color, created_at, updated_at)
@@ -363,7 +368,7 @@ Utilise les mots-clés EXACTEMENT tels qu'écrits. Entre 2 et 8 clusters.`;
          JSON.stringify(members.map(m => m.keyword)), members.length,
          avgPosition || null, avgVolume, avgDifficulty, totalVolume, color]
       );
-      await client.query(
+      await tx.query(
         `UPDATE tracked_keywords SET cluster_id=$1, updated_at=NOW() WHERE org_id=$2 AND id = ANY($3::text[])`,
         [id, orgId, members.map(m => m.id)]
       );
@@ -372,16 +377,16 @@ Utilise les mots-clés EXACTEMENT tels qu'écrits. Entre 2 et 8 clusters.`;
       idx++;
     }
     if (out.length === 0) {
-      await client.query("ROLLBACK");
+      await tx.query("ROLLBACK");
       throw new Error("Le clustering IA n'a associé aucun mot-clé suivi — réessayez.");
     }
-    await client.query("COMMIT");
+    await tx.query("COMMIT");
     logger.info({ orgId, clusters: out.length }, "[keyword-engine] AI clustering persisted");
     return out;
   } catch (err) {
-    await client.query("ROLLBACK").catch(() => {});
+    await client?.query("ROLLBACK").catch(() => {});
     throw err;
-  } finally { client.release(); }
+  } finally { client?.release(); }
 }
 
 export async function generateOpportunities(

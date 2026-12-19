@@ -19,6 +19,7 @@ import { loadBehavioralCorsAllowlist } from "./routes/behavioral.js";
 import { initCrmTables } from "./services/init-crm-tables.js";
 import { initGbpPostingTables } from "./services/init-gbp-posting-tables.js";
 import { startBackgroundJobs } from "./services/background-jobs.js";
+import { startPoolMonitor } from "./services/pool-monitor.js";
 import { runCriticalStartupStep, getErrorCode, getSafeErrorMessage } from "./lib/startup-retry.js";
 
 const PORT = env.PORT;
@@ -464,6 +465,7 @@ async function main() {
   // ── All critical steps succeeded — safe to open port and start crons ────────
   const server = app.listen(PORT, () => {
     logger.info(`FlowPoint API listening on port ${PORT} (${env.NODE_ENV})`);
+    startPoolMonitor();
     startBackgroundJobs(pool);
   });
 
