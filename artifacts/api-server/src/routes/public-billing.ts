@@ -660,33 +660,27 @@ router.post("/public/checkout-session", publicCheckoutRateLimit, async (req: Req
 
     if (preRegisterToken) {
       const { pool: pgPool } = await import("@workspace/db");
-      // Use a single client held open for the entire customer-resolution section.
-      // BEGIN + FOR UPDATE serialises concurrent payment-intent / checkout-session
-      // calls that share the same pre_register_token, preventing the race condition
-      // that caused one email to produce two Stripe Customers.
-      const dbClient = await pgPool.connect();
-      let _csLockTxOpen = false;
-
-      try {
-        await dbClient.query("BEGIN");
-        _csLockTxOpen = true;
-        const r = await dbClient.query(
-          `SELECT email, first_name, last_name, company_name, country, address, city, postal_code, phone, vat, stripe_customer_id
-           FROM pending_signups WHERE token = $1 AND expires_at > NOW() AND consumed_at IS NULL LIMIT 1 FOR UPDATE`,
-          [preRegisterToken]
-        );
-        if (r.rows.length > 0) signupRow = r.rows[0];
-        if (!signupRow) {
-          await dbClient.query("ROLLBACK");
-          _csLockTxOpen = false;
+      // Aucune connexion n'est conservee pendant les appels Stripe : cette section ne
+      // cree plus de Customer (voir ONE_CUSTOMER_INVARIANT plus bas) et n'ecrit rien
+      // sur pending_signups. L'ancien BEGIN + SELECT ... FOR UPDATE retenait une
+      // connexion (plus une 2e pour la lecture « sibling ») pendant les retrieve
+      // Stripe, sans rien proteger : lecture breve, puis reseau sans connexion.
+      {
+        const dbClient = await pgPool.connect();
+        try {
+          const r = await dbClient.query(
+            `SELECT email, first_name, last_name, company_name, country, address, city, postal_code, phone, vat, stripe_customer_id
+             FROM pending_signups WHERE token = $1 AND expires_at > NOW() AND consumed_at IS NULL LIMIT 1`,
+            [preRegisterToken]
+          );
+          if (r.rows.length > 0) signupRow = r.rows[0];
+        } finally {
           dbClient.release();
+        }
+        if (!signupRow) {
           res.status(400).json({ error: "Session d'inscription expirée ou invalide. Veuillez recommencer." });
           return;
         }
-      } catch (_csLockErr) {
-        if (_csLockTxOpen) { await dbClient.query("ROLLBACK").catch(() => {}); }
-        dbClient.release();
-        throw _csLockErr;
       }
 
       signupOrgId = signupRow.email; // orgId = email in FlowPoint
@@ -725,6 +719,7 @@ router.post("/public/checkout-session", publicCheckoutRateLimit, async (req: Req
       if (!stripeCustomerId) {
         const { pool: _csCrossPool } = await import("@workspace/db");
         const _csCrossC = await _csCrossPool.connect();
+        let _csCrossId: string | null = null;
         try {
           const _csCrossR = await _csCrossC.query<{ stripe_customer_id: string }>(
             `SELECT stripe_customer_id FROM pending_signups
@@ -735,37 +730,25 @@ router.post("/public/checkout-session", publicCheckoutRateLimit, async (req: Req
              ORDER BY consumed_at DESC LIMIT 1`,
             [signupRow.email, preRegisterToken]
           );
-          if (_csCrossR.rows.length > 0) {
-            const _csCrossId = _csCrossR.rows[0]!.stripe_customer_id;
-            try {
-              const _csCrossEc = await stripe.customers.retrieve(_csCrossId);
-              if (!(_csCrossEc as { deleted?: boolean }).deleted) {
-                stripeCustomerId = _csCrossId;
-                logger.info(
-                  { customerId: stripeCustomerId, email: signupRow.email },
-                  "[PublicBilling] checkout-session: reusing canonical Customer from consumed sibling token"
-                );
-              }
-            } catch { /* deleted — no canonical customer */ }
-          }
+          _csCrossId = _csCrossR.rows[0]?.stripe_customer_id ?? null;
         } finally { _csCrossC.release(); }
+        // Connexion rendue AVANT l'appel Stripe.
+        if (_csCrossId) {
+          try {
+            const _csCrossEc = await stripe.customers.retrieve(_csCrossId);
+            if (!(_csCrossEc as { deleted?: boolean }).deleted) {
+              stripeCustomerId = _csCrossId;
+              logger.info(
+                { customerId: stripeCustomerId, email: signupRow.email },
+                "[PublicBilling] checkout-session: reusing canonical Customer from consumed sibling token"
+              );
+            }
+          } catch { /* deleted — no canonical customer */ }
+        }
       }
 
-      // No canonical Customer found: close the DB lock transaction immediately.
-      // Stripe will create the Customer when the user successfully pays.
-      // The checkout.session.completed webhook persists session.customer as
-      // the canonical stripe_customer_id — never before.
-      try {
-        await dbClient.query("COMMIT");
-        _csLockTxOpen = false;
-      } catch (_csCommitErr) {
-        await dbClient.query("ROLLBACK").catch(() => {});
-        _csLockTxOpen = false;
-        throw _csCommitErr;
-      } finally {
-        dbClient.release();
-      }
-
+      // No canonical Customer found: Stripe will create it on successful payment
+      // (checkout.session.completed persists session.customer — never before).
       if (!stripeCustomerId) {
         logger.info(
           { email: signupRow.email, preRegisterToken },
