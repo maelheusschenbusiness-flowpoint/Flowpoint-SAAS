@@ -35,6 +35,28 @@ function isPublicAddress(address: string): boolean {
     !normalized.startsWith("ff") && !normalized.startsWith("::ffff:");
 }
 
+/** Décision produit : une destination de webhook en IPv6 littérale n'est pas prise en charge. */
+const IPV6_LITTERALE_NON_SUPPORTEE =
+  "Les adresses IPv6 littérales ne sont pas prises en charge pour les webhooks";
+
+/**
+ * Contrôle de FORME uniquement : rend le motif de refus si `hostname` est une IPv6 littérale
+ * (avec ou sans crochets, avec ou sans identifiant de zone), sinon `null`.
+ *
+ * Un résultat `null` NE VAUT PAS autorisation : cette fonction ne dit rien du caractère public
+ * d'une destination et ne doit jamais, à elle seule, décider d'une requête réseau. Seule
+ * validatePublicHttpsWebhook valide une destination (résolution DNS puis isPublicAddress sur
+ * chaque adresse), et seul postWebhookPinned envoie, sur les adresses ainsi validées.
+ */
+export function literalIpv6RejectionReason(hostname: string): string | null {
+  // RFC 3986 : dans une URL, seules les IPv6 littérales s'écrivent entre crochets.
+  if (hostname.startsWith("[") && hostname.endsWith("]")) return IPV6_LITTERALE_NON_SUPPORTEE;
+  // Sans crochets : l'identifiant de zone (« %eth0 », « %25eth0 » une fois encodé) est retiré
+  // avant la reconnaissance, isIP() ne l'acceptant pas.
+  const withoutZone = hostname.split("%")[0];
+  return isIP(withoutZone) === 6 ? IPV6_LITTERALE_NON_SUPPORTEE : null;
+}
+
 export async function validatePublicHttpsWebhook(
   raw: unknown,
   resolve: (hostname: string) => Promise<string[]> = async hostname =>
@@ -47,6 +69,10 @@ export async function validatePublicHttpsWebhook(
     return { ok: false, error: "Une URL HTTPS publique est requise" };
   }
   const hostname = url.hostname.toLowerCase().replace(/\.$/, "");
+  // url.hostname garde les crochets d'une IPv6 littérale : refus explicite ici, AVANT toute
+  // résolution DNS et toute connexion (sinon isIP() rend 0 et l'hôte part au résolveur).
+  const ipv6Rejection = literalIpv6RejectionReason(hostname);
+  if (ipv6Rejection) return { ok: false, error: ipv6Rejection };
   if (!hostname || hostname === "localhost" || hostname.endsWith(".localhost") ||
       hostname.endsWith(".local") || hostname.endsWith(".internal")) {
     return { ok: false, error: "Les hôtes locaux ou privés sont interdits" };
