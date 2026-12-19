@@ -81,6 +81,15 @@ describe("literal IPv6 webhook targets", () => {
     },
   );
 
+  it("decides on the raw hostname form, without stripping any zone identifier", () => {
+    // Aucune normalisation avant la décision : une écriture zonée ou partielle est refusée telle quelle.
+    expect(literalIpv6RejectionReason("[fe80::1%25eth0]")).toBe(IPV6_NON_SUPPORTEE);
+    expect(literalIpv6RejectionReason("[2606:4700:4700::1111")).toBe(IPV6_NON_SUPPORTEE);
+    // IPv4 et noms d'hôte (ni crochet ni « : ») restent inchangés : la surface réseau est la même.
+    expect(literalIpv6RejectionReason("93.184.216.34")).toBeNull();
+    expect(literalIpv6RejectionReason("hooks.example.com")).toBeNull();
+  });
+
   it("rejects a zone-identified literal IPv6 URL without DNS call or connection", async () => {
     const resolve = vi.fn(async () => ["93.184.216.34"]);
     const result = await validatePublicHttpsWebhook(webhookUrl("fe80::1%25eth0"), resolve);
