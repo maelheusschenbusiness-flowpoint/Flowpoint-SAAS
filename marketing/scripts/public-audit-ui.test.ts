@@ -36,7 +36,9 @@ test("audit form and report switch to a single-column layout on narrow screens",
 });
 
 test("audit controls keep keyboard focus and respect reduced-motion settings", () => {
-  assert.match(styles, /\.fp-audit :is\(button, a, input, summary\):focus-visible/);
+  assert.match(styles, /\.fp-audit :is\(button, a, summary\):focus-visible/);
+  // The URL input is outlined once, by its wrapper (no duplicate focus ring).
+  assert.match(styles, /\.fp-audit__input-wrap:focus-within \{[^}]*box-shadow/);
   assert.match(styles, /@media \(prefers-reduced-motion: reduce\)/);
 });
 
