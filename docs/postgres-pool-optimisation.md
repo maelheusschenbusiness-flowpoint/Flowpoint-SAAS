@@ -41,3 +41,10 @@ Incompatibilités restantes (code de **démarrage** uniquement) : `services/init
 Autres points à vérifier avant la bascule : transactions longues `pending-signup-stripe-customer.ts` et `ensure-stripe-customer.ts` (transaction + verrou de transaction maintenus pendant un appel Stripe — conservé volontairement : protège contre les doublons de clients Stripe ; à repenser avec une réclamation durable avant toute montée en charge).
 
 Étape de bascule suggérée (hors périmètre) : deux URL (`DATABASE_URL` runtime en 6543, URL session/directe pour `migrate` et le démarrage), puis augmenter `PG_POOL_MAX` seulement si `waitingCount`/p95 le justifie.
+
+## Portage vers Flowpoint (production) — écarts volontaires
+- **Taille du pool inchangée** (`max: 20`, aucune variable `PG_POOL_MAX` en production) : le portage n'ajoute que les compteurs du pool et ne modifie aucune configuration d'infrastructure. Réduire le pool est une décision séparée, à prendre après lecture de `pool` dans `/admin/db-check`.
+- **Tâches à la minute : 3** (5 s, 20 s, 35 s) et 2 tâches à 6 h (65 s, 80 s). La tâche « workflows planifiés » n'existe pas dans Flowpoint.
+- **Démarrage** : `startPoolMonitor()` + `startBackgroundJobs()` (`DISABLE_BACKGROUND_JOBS` toujours respecté pour les tâches de fond).
+- **Seule migration** : table `ai_operation_leases` (vide, RLS + 4 politiques, créée au démarrage). Aucune table existante modifiée. Retour arrière : redéployer l'ancien commit ; la table reste, inoffensive.
+- **Billing** : `ensure-stripe-customer` ne retient plus de connexion pendant les appels Stripe (écriture courte sous verrou advisory, convergence vers un seul Customer) ; `checkout-session` ne garde plus de transaction pendant les `retrieve` Stripe. Clés d'idempotence Stripe inchangées.
