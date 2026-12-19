@@ -16,9 +16,18 @@ const FP_LID = "TestLeadFp_0000000004D";
 
 interface Options { path?: string; consent?: boolean; fpLid?: string | null; signupHidden?: boolean; withForm?: boolean; search?: string; stored?: Record<string, string> }
 
+class Lien {
+  href: string;
+  constructor(href: string) { this.href = href; }
+  closest() { return this; }
+  getAttribute() { return this.href; }
+  matches() { return false; }
+}
+
 function executer(o: Options = {}) {
   const envois: Record<string, unknown>[] = [];
   const ecouteurs: Record<string, Array<() => void>> = {};
+  const clics: Array<(e: { target: unknown }) => void> = [];
   const form = { addEventListener: (type: string, fn: () => void) => { (ecouteurs[type] ??= []).push(fn); } };
   const cookies = new Map<string, string>();
   if (o.consent !== false) cookies.set("fp_analytics_consent", "accepted");
@@ -30,7 +39,7 @@ function executer(o: Options = {}) {
     return { catch: () => undefined };
   };
   const contexte: Record<string, unknown> = {
-    URL, URLSearchParams, JSON, Set, Element: class {}, HTMLAnchorElement: class {},
+    URL, URLSearchParams, JSON, Set, Element: Lien, HTMLAnchorElement: Lien,
     crypto: { randomUUID: () => "11111111-1111-4111-8111-111111111111" },
     location: { pathname: o.path ?? "/signin.html", search: o.search ?? "", hostname: "app.flowpoint.pro", href: "https://app.flowpoint.pro/signin.html" },
     document: {
@@ -42,7 +51,7 @@ function executer(o: Options = {}) {
         const i = pair!.indexOf("=");
         cookies.set(pair!.slice(0, i).trim(), pair!.slice(i + 1));
       },
-      addEventListener: () => undefined,
+      addEventListener: (type: string, fn: (e: { target: unknown }) => void) => { if (type === "click") clics.push(fn); },
       getElementById: (id: string) => {
         if (id === "signup-screen") return { style: { display: o.signupHidden ? "none" : "" } };
         if (id === "signup-form") return o.withForm === false ? null : form;
@@ -56,7 +65,8 @@ function executer(o: Options = {}) {
   new Script(SCRIPT).runInNewContext(contexte);
   const saisir = () => (ecouteurs["input"] ?? []).forEach((fn) => fn());
   const fenetre = contexte["window"] as { fetch: (u: string, i: { body: string }) => unknown };
-  return { envois, saisir, local, fenetre };
+  const cliquer = (href: string) => { const lien = new Lien(href); clics.forEach((fn) => fn({ target: lien })); return lien.href; };
+  return { envois, saisir, local, fenetre, cliquer };
 }
 
 describe("page d'inscription : formulaire affiche, puis premiere saisie", () => {
@@ -176,5 +186,34 @@ describe("le crochet de la page d'inscription", () => {
     expect(hook).toContain('step === "signup_submitted"');
     expect(hook).toContain('step === "signup_failed"');
     expect(hook).not.toContain("= send;");
+  });
+});
+
+describe("lien vers l'application : le fp_lid suit le visiteur", () => {
+  it("avec consentement, un lien vers app.flowpoint.pro emporte le fp_lid", () => {
+    const { cliquer } = executer({ path: "/index.html", fpLid: FP_LID });
+    const href = new URL(cliquer("https://app.flowpoint.pro/signin.html"));
+    expect(href.searchParams.get("fp_lid")).toBe(FP_LID);
+  });
+
+  it("un fp_lid deja present dans le lien n'est jamais ecrase", () => {
+    const { cliquer } = executer({ path: "/index.html", fpLid: FP_LID });
+    const href = new URL(cliquer("https://app.flowpoint.pro/signin.html?fp_lid=AutreLeadFp_00000000001"));
+    expect(href.searchParams.get("fp_lid")).toBe("AutreLeadFp_00000000001");
+  });
+
+  it("un fp_lid invalide n'est pas transmis", () => {
+    const { cliquer } = executer({ path: "/index.html", fpLid: "invalide" });
+    expect(new URL(cliquer("https://app.flowpoint.pro/signin.html")).searchParams.has("fp_lid")).toBe(false);
+  });
+
+  it("sans consentement, le lien n'est pas modifie", () => {
+    const { cliquer } = executer({ path: "/index.html", consent: false, fpLid: FP_LID });
+    expect(cliquer("https://app.flowpoint.pro/signin.html")).toBe("https://app.flowpoint.pro/signin.html");
+  });
+
+  it("un lien vers un autre site n'est jamais modifie", () => {
+    const { cliquer } = executer({ path: "/index.html", fpLid: FP_LID });
+    expect(cliquer("https://exemple.org/page")).toBe("https://exemple.org/page");
   });
 });

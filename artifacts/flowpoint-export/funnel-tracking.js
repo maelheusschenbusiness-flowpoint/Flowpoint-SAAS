@@ -115,6 +115,10 @@
       for (const key of Object.keys(utm)) {
         if (!url.searchParams.has(key)) url.searchParams.set(key, utm[key]);
       }
+      // Le fp_lid du lien Smartlead suit le visiteur vers l'application (signin.html le relit),
+      // sinon l'inscription n'est plus rattachee au prospect. Jamais ecrase s'il est deja present.
+      const lid = fpLid();
+      if (lid && !url.searchParams.has("fp_lid")) url.searchParams.set("fp_lid", lid);
       anchor.href = url.toString();
     } catch {}
   }
