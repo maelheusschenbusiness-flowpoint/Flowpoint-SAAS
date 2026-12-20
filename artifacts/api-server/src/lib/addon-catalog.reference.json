@@ -978,8 +978,11 @@
       "key": "ssoEnterprise",
       "label": "SSO Enterprise",
       "type": "feature",
-      "status": "coming_soon",
-      "plansAllowed": [],
+      "status": "beta",
+      "plansAllowed": [
+        "pro",
+        "ultra"
+      ],
       "plansIncluded": [],
       "price": {
         "amountMinor": 4900,

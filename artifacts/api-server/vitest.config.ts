@@ -22,6 +22,8 @@ export default defineConfig({
       "src/routes/gbp-posts-addon-gate.test.ts",
       "src/routes/gbp-posts-org-isolation.test.ts",
       "src/routes/gbp-posts-lifecycle-postgres.test.ts",
+      // SSO Enterprise : SAML 2.0 SP complet contre un IdP local (PostgreSQL reel, signatures XML reelles)
+      "src/routes/sso-saml-postgres.test.ts",
       "src/services/gbp-posting-generation.test.ts",
       "src/services/gbp-posting-publish.test.ts",
       "src/services/gbp-publish-honesty.test.ts",

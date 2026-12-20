@@ -3158,6 +3158,26 @@ export async function initDataTables(): Promise<void> {
     await run(client, `ALTER TABLE sso_providers ADD COLUMN IF NOT EXISTS client_id    TEXT`);
     await run(client, `ALTER TABLE sso_providers ADD COLUMN IF NOT EXISTS issuer       TEXT`);
     await run(client, `ALTER TABLE sso_providers ADD COLUMN IF NOT EXISTS default_role TEXT NOT NULL DEFAULT 'member'`);
+    // SAML 2.0 SP (add-on ssoEnterprise) : configuration IdP + preuve de propriete du domaine e-mail.
+    await run(client, `ALTER TABLE sso_providers ADD COLUMN IF NOT EXISTS idp_entity_id        TEXT`);
+    await run(client, `ALTER TABLE sso_providers ADD COLUMN IF NOT EXISTS idp_sso_url          TEXT`);
+    await run(client, `ALTER TABLE sso_providers ADD COLUMN IF NOT EXISTS idp_cert             TEXT`);
+    await run(client, `ALTER TABLE sso_providers ADD COLUMN IF NOT EXISTS email_domain         TEXT`);
+    await run(client, `ALTER TABLE sso_providers ADD COLUMN IF NOT EXISTS domain_token         TEXT`);
+    await run(client, `ALTER TABLE sso_providers ADD COLUMN IF NOT EXISTS domain_verified_at    TIMESTAMPTZ`);
+    await run(client, `ALTER TABLE sso_providers ADD COLUMN IF NOT EXISTS auto_provision       BOOLEAN NOT NULL DEFAULT false`);
+    // Un seul fournisseur SAML par organisation ; un domaine verifie n'appartient qu'a une seule organisation.
+    await run(client, `CREATE UNIQUE INDEX IF NOT EXISTS sso_providers_saml_org_uidx ON sso_providers(org_id) WHERE type = 'saml'`);
+    await run(client, `CREATE UNIQUE INDEX IF NOT EXISTS sso_providers_verified_domain_uidx ON sso_providers(lower(email_domain)) WHERE domain_verified_at IS NOT NULL`);
+    // Cache anti-rejeu SAML (identifiants de requete et d'assertion), usage interne uniquement.
+    await run(client, `
+      CREATE TABLE IF NOT EXISTS sso_saml_cache (
+        key        TEXT        PRIMARY KEY,
+        value      TEXT        NOT NULL,
+        expires_at TIMESTAMPTZ NOT NULL
+      )
+    `);
+    await run(client, `CREATE INDEX IF NOT EXISTS sso_saml_cache_expiry_idx ON sso_saml_cache(expires_at)`);
     // org_auth_config: new SSO config columns
     await run(client, `ALTER TABLE org_auth_config ADD COLUMN IF NOT EXISTS sso_required      BOOLEAN NOT NULL DEFAULT false`);
     await run(client, `ALTER TABLE org_auth_config ADD COLUMN IF NOT EXISTS allow_magic_link  BOOLEAN NOT NULL DEFAULT true`);

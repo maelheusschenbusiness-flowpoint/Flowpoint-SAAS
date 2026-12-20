@@ -155,6 +155,7 @@
     "Intégration CRM": "CRM integration",
     "Domaine personnalisé pour le portail": "Custom portal domain",
     "SSO SAML et OIDC": "SAML and OIDC SSO",
+    "SSO SAML 2.0 (Okta, Microsoft Entra ID, OneLogin…)": "SAML 2.0 SSO (Okta, Microsoft Entra ID, OneLogin…)",
     "Roadmap et missions IA personnalisées à partir du profil renseigné": "Custom AI roadmap and tasks based on your profile",
     "Agency Lab complet": "Full Agency Lab",
     "⚡ Packs de crédits IA": "⚡ AI credit packs",
@@ -552,6 +553,7 @@
     "Synchronisez vos données SEO dans HubSpot, Salesforce ou Pipedrive. Enrichissez vos fiches contacts et déclenchez des actions commerciales sur signal SEO.": "Sync your SEO data into HubSpot, Salesforce or Pipedrive. Enrich your contact records and trigger sales actions on SEO signals.",
     "Hébergez votre portail FlowPoint sur votre propre domaine (analyse.votreagence.com). Renforce la crédibilité client avec une image 100% professionnelle.": "Host your FlowPoint portal on your own domain (analysis.youragency.com). Strengthens client credibility with a 100% professional image.",
     "SAML 2.0 / OIDC pour toute votre organisation. Connectez FlowPoint à Okta, Azure AD ou Google Workspace et gérez les accès depuis un point central.": "SAML 2.0 / OIDC for your whole organization. Connect FlowPoint to Okta, Azure AD or Google Workspace and manage access from one central place.",
+    "SAML 2.0 pour toute votre organisation. Connectez FlowPoint à Okta, Microsoft Entra ID, OneLogin ou Google Workspace : vos collaborateurs se connectent avec leur identité d'entreprise, sur votre domaine e-mail vérifié.": "SAML 2.0 for your whole organization. Connect FlowPoint to Okta, Microsoft Entra ID, OneLogin or Google Workspace: your people sign in with their company identity, on your verified email domain.",
     "Ce plan est déjà votre plan actuel": "This plan is already your current plan",
     "Cet add-on est déjà actif sur votre compte": "This add-on is already active on your account",
     // ── Panier (checkout.html) : récapitulatif, devis et erreurs, rendus après connexion ──

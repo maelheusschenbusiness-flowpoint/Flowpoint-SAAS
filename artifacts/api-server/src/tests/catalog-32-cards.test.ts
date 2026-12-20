@@ -144,7 +144,7 @@ const TABLE: Record<string, { price: number; status: "available" | "beta" | "com
   zapierIntegration: { price: 19, status: "available", buy: [Pr, U], incl: [] },
   crmIntegration: { price: 29, status: "available", buy: [S, Pr, U], incl: [] },
   customDomain: { price: 9, status: "coming_soon", buy: [], incl: [U] },
-  ssoEnterprise: { price: 49, status: "coming_soon", buy: [], incl: [] },
+  ssoEnterprise: { price: 49, status: "beta", buy: [Pr, U], incl: [] },
 };
 const eur = (n: number) => (Number.isInteger(n) ? String(n) : String(n).replace(".", ",")) + "€";
 const strip = (s: string) => s.replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
