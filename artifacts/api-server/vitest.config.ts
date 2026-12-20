@@ -174,6 +174,8 @@ export default defineConfig({
       "src/lib/addon-conversion-opportunity-engine-gate.test.ts",
       // Lot 2 add-ons : garde prix
       "src/lib/addon-price-gate-lot2.test.ts",
+      // Les 5 add-ons garde prix restants : variable posee -> devis -> activation -> garde reelle -> etat explicite (PostgreSQL).
+      "src/tests/price-gated-five-activation-db.test.ts",
       // [lot2:agencyPortfolioPriorities]
       "src/routes/agency-portfolio-priorities.test.ts",
       "src/routes/agency-portfolio-priorities.db.test.ts",
