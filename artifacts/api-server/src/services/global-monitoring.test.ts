@@ -28,12 +28,12 @@ function monitor(id: string, regions: string[], status = "operational", uptime?:
 }
 
 describe("global monitoring regional coverage summary", () => {
-  it("Global Monitoring est en vente (bêta 2.0) ; Agency Reporting Packs reste indisponible (décision propriétaire)", () => {
+  it("Global Monitoring et Agency Reporting Packs sont en vente (bêta 2.0)", () => {
     expect(COMING_SOON_ADDONS.has("globalMonitoring")).toBe(false);
     expect(getAddonAvailability("globalMonitoring")).toBe("available");
-    expect(COMING_SOON_ADDONS.has("agencyPacks")).toBe(true);
-    expect(getAddonAvailability("agencyPacks")).toBe("coming_soon");
-    expect(getAddonStatus("agencyPacks")).toBe("coming_soon");
+    expect(COMING_SOON_ADDONS.has("agencyPacks")).toBe(false);
+    expect(getAddonAvailability("agencyPacks")).toBe("available");
+    expect(getAddonStatus("agencyPacks")).toBe("available");
   });
 
   it("groups actual configured regions and retains monitor-level status", () => {

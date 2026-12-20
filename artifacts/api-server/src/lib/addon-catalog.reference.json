@@ -1200,40 +1200,40 @@
       "priceGateOpen": {
         "standard": {
           "included": 0,
-          "soon": 7,
-          "enable": 16,
-          "planUnavailable": 9
+          "soon": 2,
+          "enable": 17,
+          "planUnavailable": 13
         },
         "pro": {
           "included": 1,
-          "soon": 7,
-          "enable": 24,
+          "soon": 2,
+          "enable": 29,
           "planUnavailable": 0
         },
         "ultra": {
           "included": 4,
-          "soon": 7,
-          "enable": 21,
+          "soon": 2,
+          "enable": 26,
           "planUnavailable": 0
         }
       },
       "priceGateClosed": {
         "standard": {
           "included": 0,
-          "soon": 7,
-          "enable": 8,
-          "planUnavailable": 8
+          "soon": 2,
+          "enable": 9,
+          "planUnavailable": 12
         },
         "pro": {
           "included": 1,
-          "soon": 7,
-          "enable": 15,
+          "soon": 2,
+          "enable": 20,
           "planUnavailable": 0
         },
         "ultra": {
           "included": 4,
-          "soon": 7,
-          "enable": 12,
+          "soon": 2,
+          "enable": 17,
           "planUnavailable": 0
         }
       }

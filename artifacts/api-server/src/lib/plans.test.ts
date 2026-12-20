@@ -178,14 +178,15 @@ describe("canonical add-on availability", () => {
   });
 
   it("reports product lifecycle independently of entitlement", () => {
-    expect(getAddonAvailability("agencyPacks")).toBe("coming_soon");
+    expect(getAddonAvailability("customDomain")).toBe("coming_soon");
+    expect(getAddonAvailability("agencyPacks")).toBe("available");
     expect(getAddonAvailability("globalMonitoring")).toBe("available");
     expect(getAddonAvailability("marketIntelligence")).toBe("beta");
     expect(getAddonAvailability("monitorsPack10")).toBe("available");
   });
 
   it("uses coming-soon, included, active, beta, available precedence", () => {
-    expect(getAddonStatus("agencyPacks", { included: true, active: true })).toBe("coming_soon");
+    expect(getAddonStatus("customDomain", { included: true, active: true })).toBe("coming_soon");
     expect(getAddonStatus("whiteLabel", { included: true, active: true })).toBe("included");
     expect(getAddonStatus("monitorsPack10", { active: 2 })).toBe("active");
     expect(getAddonStatus("marketIntelligence")).toBe("beta");

@@ -203,8 +203,8 @@ describe("billing quote — addon lifecycle guards (P0)", () => {
     }
   });
 
-  it("blocks crmIntegration, ssoEnterprise explicitly", () => {
-    for (const key of ["crmIntegration", "ssoEnterprise"]) {
+  it("blocks aiGbpPosting, customDomain explicitly", () => {
+    for (const key of ["aiGbpPosting", "customDomain"]) {
       expect(
         () => createBillingQuote({ plan: "ultra", addons: { [key]: true } }),
       ).toThrow("ADDON_COMING_SOON");
@@ -255,7 +255,7 @@ describe("billing quote — addon lifecycle guards (P0)", () => {
 
   it("never charges a coming_soon addon even if rawQuantity is truthy (guard fires first)", () => {
     expect(
-      () => createBillingQuote({ plan: "ultra", addons: { agencyPacks: 3 } }),
+      () => createBillingQuote({ plan: "ultra", addons: { customDomain: 3 } }),
     ).toThrow("ADDON_COMING_SOON");
   });
 });
