@@ -50,6 +50,14 @@
       "source": "commit f5ac6cda (2026-10-24, huit add-ons remplacés) ; droits existants conservés"
     },
     {
+      "op": "status",
+      "keys": [
+        "crmIntegration"
+      ],
+      "to": "available",
+      "source": "addon-crm : HubSpot (OAuth, contacts en lecture seule, webhooks signés, jetons chiffrés), résiliation de l'add-on = déconnexion, 503 explicite sans connexion ; achetable Standard/Pro/Ultra (plafond 1/3/10). Préalable d'exploitation : variables HUBSPOT_* et CRM_TOKEN_ENCRYPTION_KEY sur Render."
+    },
+    {
       "op": "remove",
       "key": "aiWorkspaceLaunch",
       "source": "arbitrage du propriétaire 24/11/2026 : retiré définitivement de l'offre commerciale (REMOVED_ADDONS ; clé conservée pour les lignes historiques, aucun produit/prix Stripe supprimé)"
@@ -911,8 +919,12 @@
       "key": "crmIntegration",
       "label": "Intégration CRM",
       "type": "feature",
-      "status": "coming_soon",
-      "plansAllowed": [],
+      "status": "available",
+      "plansAllowed": [
+        "standard",
+        "pro",
+        "ultra"
+      ],
       "plansIncluded": [],
       "price": {
         "amountMinor": 2900,
@@ -921,7 +933,7 @@
       },
       "quantity": false,
       "inBranch": true,
-      "source": ".agents/memory/addon-v1-testing-boundary.md (liste définitive des 16 modules à améliorer, fournie par le propriétaire) ; message propriétaire 2026-11-12 14:07 ; docs/beta2-addon-matrix.md #7 ; V1 (40 clés) : commit 4757c0a3 (2026-08-13) ; .agents/memory/billing-addon-included-matrix.md (« FlowPoint V1 has 40 existing add-on keys », matrice confirmée par le propriétaire)",
+      "source": ".agents/memory/addon-v1-testing-boundary.md (liste définitive des 16 modules à améliorer, fournie par le propriétaire) ; message propriétaire 2026-11-12 14:07 ; docs/beta2-addon-matrix.md #7 ; V1 (40 clés) : commit 4757c0a3 (2026-08-13) ; .agents/memory/billing-addon-included-matrix.md (« FlowPoint V1 has 40 existing add-on keys », matrice confirmée par le propriétaire) ; REMISE EN VENTE (PR addon-crm, validation du propriétaire requise) : HubSpot contacts lecture seule, résiliation = déconnexion, achat Standard/Pro/Ultra (plafond 1/3/10)",
       "showAsCard": true,
       "section": "Integrations & Enterprise"
     },
@@ -1168,40 +1180,40 @@
       "priceGateOpen": {
         "standard": {
           "included": 0,
-          "soon": 9,
-          "enable": 14,
+          "soon": 8,
+          "enable": 15,
           "planUnavailable": 9
         },
         "pro": {
           "included": 1,
-          "soon": 9,
-          "enable": 22,
+          "soon": 8,
+          "enable": 23,
           "planUnavailable": 0
         },
         "ultra": {
           "included": 4,
-          "soon": 9,
-          "enable": 19,
+          "soon": 8,
+          "enable": 20,
           "planUnavailable": 0
         }
       },
       "priceGateClosed": {
         "standard": {
           "included": 0,
-          "soon": 9,
-          "enable": 6,
+          "soon": 8,
+          "enable": 7,
           "planUnavailable": 8
         },
         "pro": {
           "included": 1,
-          "soon": 9,
-          "enable": 13,
+          "soon": 8,
+          "enable": 14,
           "planUnavailable": 0
         },
         "ultra": {
           "included": 4,
-          "soon": 9,
-          "enable": 10,
+          "soon": 8,
+          "enable": 11,
           "planUnavailable": 0
         }
       }

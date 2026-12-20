@@ -203,8 +203,8 @@ describe("billing quote — addon lifecycle guards (P0)", () => {
     }
   });
 
-  it("blocks slaMonitoring, crmIntegration, ssoEnterprise explicitly", () => {
-    for (const key of ["slaMonitoring", "crmIntegration", "ssoEnterprise"]) {
+  it("blocks slaMonitoring, ssoEnterprise explicitly", () => {
+    for (const key of ["slaMonitoring", "ssoEnterprise"]) {
       expect(
         () => createBillingQuote({ plan: "ultra", addons: { [key]: true } }),
       ).toThrow("ADDON_COMING_SOON");

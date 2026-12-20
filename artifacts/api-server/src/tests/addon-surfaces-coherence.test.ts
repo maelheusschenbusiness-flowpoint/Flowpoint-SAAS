@@ -121,7 +121,7 @@ describe("(d) /api/plans/catalog : invariants", () => {
     for (const k of ["enterprisePermissions", "advancedWebhooks", "whiteLabel", "advancedSeoLab", "backlinkIntelligence"]) {
       expect(open.addons.find((a) => a.key === k)?.includedOnly, k).toBe(true);
     }
-    for (const k of ["globalMonitoring", "slaMonitoring", "agencyPacks", "crmIntegration", "aiGbpPosting", "aiContentStrategist", "aiExecutiveReport", "ssoEnterprise", "customDomain"]) {
+    for (const k of ["globalMonitoring", "slaMonitoring", "agencyPacks", "aiGbpPosting", "aiContentStrategist", "aiExecutiveReport", "ssoEnterprise", "customDomain"]) {
       expect(open.addons.find((a) => a.key === k)?.comingSoon, k).toBe(true);
     }
   });

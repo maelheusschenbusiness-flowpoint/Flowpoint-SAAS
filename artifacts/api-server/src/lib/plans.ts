@@ -556,11 +556,11 @@ export const COMING_SOON_ADDONS = new Set<string>([
   "aiWorkflows",
 
   // ── Routes exist but not commercially released ─────────────────────────────
-  // HubSpot (OAuth, synchronisation manuelle des contacts, webhooks signes) est
-  // implemente et teste contre une fausse API, mais JAMAIS certifie contre un vrai
-  // HubSpot ; les autres CRM repondent 501. Reste non achetable tant que la
-  // certification fournisseur (docs/CRM-INTEGRATIONS.md) n'est pas faite.
-  "crmIntegration",
+  // crmIntegration : REMIS EN VENTE (HubSpot : OAuth, contacts en lecture seule, webhooks signes ;
+  // les autres CRM restent annonces « bientot » dans l'interface et repondent 501).
+  // Prerequis d'exploitation avant fusion : HUBSPOT_CLIENT_ID / HUBSPOT_CLIENT_SECRET /
+  // CRM_TOKEN_ENCRYPTION_KEY / FRONTEND_URL sur Render (sinon /crm/providers => configured:false et
+  // connexion 503 explicite). Voir docs/CRM-INTEGRATIONS.md.
 
   // ssoEnterprise: sso.ts line 82 TODO, SAML_ROADMAP_PROVIDERS → 501.
   // Only Google Workspace OIDC works today (plan feature, not this addon).
@@ -797,6 +797,8 @@ const _STANDARD_PURCHASABLE = new Set<string>([
   "pdfPack200", "exportsPack1000",
   "aiCreditsPack50k", "aiCreditsPack200k", "aiCreditsPack500k",
   "retention90d",
+  // crmIntegration : achetable sur tous les plans (plafond de connexions 1 / 3 / 10, CORE_QUOTAS.crmIntegrations).
+  "crmIntegration",
   // NOTE: "prioritySupport" removed — feature not implemented
 ]);
 
@@ -817,7 +819,7 @@ const _CAPACITY_ALL_PLANS = new Set<string>(
 const _PRO_EXCLUSIVE = new Set<string>([
   // NOTE: COMING_SOON_ADDONS must never appear here — they are not purchasable.
   // Removed: globalMonitoring, slaMonitoring, aiContentStrategist, abTestingAI,
-  //          crmIntegration, aiExecutiveReport, aiWorkflows, localDominationMaps,
+  //          aiExecutiveReport, aiWorkflows, localDominationMaps,
   //          zapierIntegration (all COMING_SOON)
   "keywordDomination",
   // localDominationMaps / zapierIntegration : remis en vente (Pro/Ultra), hors COMING_SOON.
