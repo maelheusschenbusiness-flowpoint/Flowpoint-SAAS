@@ -551,8 +551,6 @@ export const COMING_SOON_ADDONS = new Set<string>([
   // health fallback). Included in Pro & Ultra plans.
   "aiContentStrategist",
   "abTestingAI",
-  "agencyPacks",
-  "aiExecutiveReport",
   "aiWorkflows",
 
   // ── Routes exist but not commercially released ─────────────────────────────
@@ -817,9 +815,12 @@ const _CAPACITY_ALL_PLANS = new Set<string>(
 const _PRO_EXCLUSIVE = new Set<string>([
   // NOTE: COMING_SOON_ADDONS must never appear here — they are not purchasable.
   // Removed: globalMonitoring, slaMonitoring, aiContentStrategist, abTestingAI,
-  //          crmIntegration, aiExecutiveReport, aiWorkflows, localDominationMaps,
+  //          crmIntegration, aiWorkflows, localDominationMaps,
   //          zapierIntegration (all COMING_SOON)
   "keywordDomination",
+  // Reporting (24 € / 49 €) : livres en bêta 2.0, achetables Pro/Ultra (+ plan agency), comme la
+  // matrice des add-ons IA/agence ; jamais Standard (quota de rapports et crédits IA).
+  "agencyPacks", "aiExecutiveReport",
   // localDominationMaps / zapierIntegration : remis en vente (Pro/Ultra), hors COMING_SOON.
   "localDominationMaps",
   "zapierIntegration",
@@ -828,7 +829,7 @@ const _PRO_EXCLUSIVE = new Set<string>([
   // enterprisePermissions / advancedWebhooks : inclus Pro/Ultra (PLAN_INCLUDED_ADDONS), non vendables.
 ]);
 
-// NOTE: agencyPacks, ssoEnterprise sont COMING_SOON — non achetables. aiWorkspaceLaunch est REMOVED.
+// NOTE: ssoEnterprise est COMING_SOON — non achetable. aiWorkspaceLaunch est REMOVED.
 // retention365d n'est plus « Ultra exclusif » : inclus Ultra, achetable Standard et Pro (cf. ci-dessus).
 
 export const PLAN_ALLOWED_ADDONS: Record<string, ReadonlySet<string>> = {

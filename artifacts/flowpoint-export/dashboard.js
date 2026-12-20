@@ -8096,6 +8096,22 @@ function renderReports() {
     const _hasAiExecutive = !!(STATE.me && STATE.me.addons && STATE.me.addons.aiExecutiveReport);
     window.FP_EXECUTIVE_REPORT_API = window.FP_EXECUTIVE_REPORT_API || {
       generating: false,
+      last: null,
+      sending: false,
+      async sendEmail() {
+        if (this.sending || !this.last) return;
+        const input = document.getElementById('fp-ai-exec-email');
+        const to = String(input?.value || '').trim();
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) { showToast('error', fpT('Saisissez une adresse e-mail valide.')); return; }
+        this.sending = true;
+        try {
+          const r = await apiFetch('/api/reports/ai-executive-summary/' + encodeURIComponent(this.last.reportId) + '/email', { method: 'POST', body: JSON.stringify({ to }) });
+          if (!r || r.ok !== true) throw new Error(r?.error || fpT('L’e-mail n’a pas pu être envoyé.'));
+          showToast('success', fpT('Synthèse envoyée à {to}.', { to }));
+        } catch (error) {
+          showToast('error', error instanceof Error ? error.message : fpT('L’e-mail n’a pas pu être envoyé.'));
+        } finally { this.sending = false; }
+      },
       async generate() {
         if (this.generating) return;
         const subjectInput = document.getElementById('fp-ai-exec-subject');
@@ -8110,6 +8126,7 @@ function renderReports() {
           const result = await apiFetch('/api/reports/ai-executive-summary', { method: 'POST', body: JSON.stringify({ subject }) });
           if (!result || result.ok === false || !result.reportId) throw new Error(result?.error || fpT('La synthèse n’a pas pu être générée.'));
           if (subjectInput) subjectInput.value = '';
+          this.last = { reportId: result.reportId, name: result.name || '' };
           let reportsRefreshed = false;
           try {
             const reports = await apiFetch('/api/reports', { force: true });
@@ -8149,8 +8166,9 @@ function renderReports() {
         ${_hasAiExecutive ? `<div style="flex:1 1 280px;min-width:220px;max-width:460px"><label for="fp-ai-exec-subject" style="display:block;font-size:11px;font-weight:600;color:var(--fp-text-muted);margin-bottom:5px">${fpT('Sujet du rapport (facultatif)')}</label><input id="fp-ai-exec-subject" type="text" maxlength="120" autocomplete="off" aria-label="Sujet du rapport (facultatif)" placeholder="${fpT('Ex. : acquisition organique')}" style="width:100%;padding:8px 10px;border:1px solid var(--fp-border);border-radius:8px;background:var(--fp-inner-card);color:var(--fp-text);font:inherit;font-size:12px"></div>` : ''}
         ${_hasAiExecutive
           ? `<button id="fp-ai-exec-generate" class="fp-btn fp-btn-primary fp-btn-sm" onclick="window.FP_EXECUTIVE_REPORT_API.generate()">${fpT('Générer la synthèse')}</button>`
-          : `<button class="fp-btn fp-btn-ghost fp-btn-sm" disabled title="${fpT('Add-on non disponible à l’achat')}">${fpT('Bientôt disponible')}</button>`}
+          : `<button class="fp-btn fp-btn-primary fp-btn-sm" onclick="navigate('billing');setTimeout(function(){navigateSub('addons')},80)">${fpT('Activer l’add-on')}</button>`}
       </div>
+      ${_hasAiExecutive && window.FP_EXECUTIVE_REPORT_API.last ? `<div class="fp-card fp-mb-16" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span style="font-size:12px;color:var(--fp-text-muted)">${fpT('Dernière synthèse :')} ${escHtml(window.FP_EXECUTIVE_REPORT_API.last.name || '')}</span><input id="fp-ai-exec-email" type="email" maxlength="254" autocomplete="email" aria-label="${fpT('E-mail du destinataire')}" placeholder="${fpT('E-mail du destinataire')}" style="min-width:220px;padding:8px 10px;border:1px solid var(--fp-border);border-radius:8px;background:var(--fp-inner-card);color:var(--fp-text);font:inherit;font-size:12px"><button class="fp-btn fp-btn-ghost fp-btn-sm" onclick="window.FP_EXECUTIVE_REPORT_API.sendEmail()">${fpT('Envoyer par e-mail')}</button></div>` : ''}
       ${isPro
         ? aiBlock(_execAvg !== null
             ? fpT("Votre score SEO moyen est <strong>{score}/100</strong>. Consultez les rapports de chaque site pour les priorités d'optimisation.", { score: _execAvg })
@@ -10243,8 +10261,8 @@ function renderBilling() {
       { key:'behavioralAI', openFn:'fpOpenBehavioralAI', cat:'Conversion', name:'Behavioral AI', icon:'🧠', color:'#f97316', active:!!(me.addons?.behavioralAI), tag:'Ultra',           roi:'Analyse du comportement réel des visiteurs', desc:'Collecte par snippet (après consentement du visiteur) : pages vues, clics, rage clicks, scroll, formulaires. Parcours, friction et segments appareils sont calculés sur les événements reçus.', features:['Snippet de collecte à installer sur votre site','Collecte uniquement après consentement du visiteur','Parcours, abandons de formulaire et friction observés','Segments par appareil','Recommandations IA fondées sur les événements (si l’IA est configurée)'] },
       { key:'revenueLeak', openFn:'fpOpenRevenueLeak', cat:'Conversion', name:'Revenue Leak AI', icon:'💸', color:'#f97316', active:!!(me.addons?.revenueLeak), tag:'ROI',             roi:'Repère les frictions de conversion observées',    desc:'Repère les pages où des abandons et frictions sont observés dans vos événements. Le revenu GA4 est affiché s’il est connecté ; aucune perte en euros n’est estimée sans donnée reliée.', features:['Opportunités classées par événements observés','Confiance indiquée pour chaque signal','Revenu GA4 affiché séparément quand disponible','Marquage « résolu » par opportunité','Aucune perte financière inventée'] },
       // ── Reporting ──
-      { key:'agencyPacks', cat:'Reporting', name:'Agency Reporting Packs', icon:'📦', color:'#eab308', active:!!(me.addons?.agencyPacks), tag:'Agence',          roi:'12 templates pro inclus',    desc:'Bibliothèque de 12 templates agence premium. Rapports Executive, KPI, et Local SEO.', features:['12 templates premium (Executive, Local, SEO…)','Personnalisation par client','Envoi automatique PDF mensuel','Rapports multi-sites consolidés','Tableau de bord client dédié'] },
-      { key:'aiExecutiveReport', openFn:'fpOpenAiExecutiveReport', cat:'Reporting', name:'AI Executive Reporting', icon:'📊', color:'#eab308', active:!!(me.addons?.aiExecutiveReport), tag:'IA Auto',         roi:'Synthèse exécutive à la demande',    desc:'Génère à la demande une synthèse IA fondée sur les audits, monitors et données GA4/Search Console réellement connectés, puis la sauvegarde dans Rapports (consultation et PDF). Sans email, Slack ni planning automatique.', features:['Synthèse IA à partir des seules données mesurées','Sujet libre (angle du rapport), 120 caractères maximum','Sauvegarde persistante dans Rapports + PDF','Mesures non disponibles affichées comme telles','Quota de rapports et de crédits IA appliqué'] },
+      { key:'agencyPacks', cat:'Reporting', name:'Agency Reporting Packs', icon:'📦', color:'#eab308', active:!!(me.addons?.agencyPacks), tag:'Agence',          roi:'12 templates pro inclus',    desc:'Packs de 3 rapports par client à partir d’un audit terminé, rapport multi-sites consolidé, portail client en lecture seule et envoi planifié par e-mail. Uniquement à partir de vos audits mesurés.', features:['Pack client de 3 rapports (Executive, SEO, Local) + PDF','Rapport multi-sites consolidé','Portail client en lecture seule (révocable)','Envoi planifié par e-mail (ou « Envoyer maintenant »)','Quota de rapports appliqué'] },
+      { key:'aiExecutiveReport', openFn:'fpOpenAiExecutiveReport', cat:'Reporting', name:'AI Executive Reporting', icon:'📊', color:'#eab308', active:!!(me.addons?.aiExecutiveReport), tag:'IA Auto',         roi:'Synthèse exécutive à la demande',    desc:'Génère à la demande une synthèse IA fondée sur les audits, monitors et données GA4/Search Console réellement connectés, puis la sauvegarde dans Rapports (consultation et PDF). Envoi par e-mail à la demande (sans Slack ni planning automatique).', features:['Synthèse IA à partir des seules données mesurées','Sujet libre (angle du rapport), 120 caractères maximum','Sauvegarde persistante dans Rapports + PDF + envoi par e-mail','Mesures non disponibles affichées comme telles','Quota de rapports et de crédits IA appliqué'] },
       { key:'agencyPortfolioPriorities', gated:true, openFn:'fpOpenAgencyPortfolioPriorities', cat:'Reporting', name:'Agency Portfolio Priorities', icon:'🗂️', color:'#eab308', active:!!(me.addons?.agencyPortfolioPriorities), tag:'Agence', roi:'Priorisation mesurée des sites clients', desc:'Classez les sites clients selon les audits SEO et les clics organiques GSC réellement mesurés.', features:['Scores et problèmes critiques issus des audits','Clics GSC mesurés sur 30 jours','Pondération de priorité configurable par domaine','Aucune donnée de trafic inventée'] },
       // ── AI Intelligence ──
       { key:'aiForecasting', openFn:'fpOpenAiForecasting', cat:'AI Intelligence', name:'AI Forecasting Engine', icon:'🔮', color:'#8b5cf6', active:!!(me.addons?.aiForecasting), tag:'Prédictif',       roi:'Projection de trafic à partir de Search Console', desc:'Projection statistique du trafic (clics Search Console) sur 90 jours en trois scénarios. Conversions et revenu projetés uniquement avec au moins 14 jours GA4 mesurés.', features:['Trafic projeté à 30 et 90 jours','Scénarios prudent, réaliste et ambitieux','Conversion et revenu uniquement si GA4 est mesuré','Indice de confiance affiché','Nécessite Search Console connecté (14 jours minimum)'] },
@@ -20126,6 +20144,24 @@ function bindGlobalEvents() {
     "Incidents": "Incidents",
     "La cible doit être un pourcentage entre 90 et 99,999.": "The target must be a percentage between 90 and 99.999.",
     "La conformité SLA est momentanément indisponible.": "SLA compliance is temporarily unavailable.",
+    "Saisissez une adresse e-mail valide.": "Enter a valid e-mail address.",
+    "L’e-mail n’a pas pu être envoyé.": "The e-mail could not be sent.",
+    "Synthèse envoyée à {to}.": "Summary sent to {to}.",
+    "Activer l’add-on": "Activate the add-on",
+    "Dernière synthèse :": "Latest summary:",
+    "E-mail du destinataire": "Recipient e-mail",
+    "Envoyer par e-mail": "Send by e-mail",
+    "Envoyer maintenant": "Send now",
+    "Envoi impossible pour le moment.": "Sending is not possible right now.",
+    "Rapport envoyé au client.": "Report sent to the client.",
+    "Packs de 3 rapports par client à partir d’un audit terminé, rapport multi-sites consolidé, portail client en lecture seule et envoi planifié par e-mail. Uniquement à partir de vos audits mesurés.": "3-report client packs from a completed audit, consolidated multi-site report, read-only client portal and scheduled e-mail delivery. Based only on your measured audits.",
+    "Génère à la demande une synthèse IA fondée sur les audits, monitors et données GA4/Search Console réellement connectés, puis la sauvegarde dans Rapports (consultation et PDF). Envoi par e-mail à la demande (sans Slack ni planning automatique).": "Generates an on-demand AI summary based on the audits, monitors and GA4/Search Console data actually connected, then saves it in Reports (viewing and PDF). E-mail delivery on demand (no Slack or automatic schedule).",
+    "Pack client de 3 rapports (Executive, SEO, Local) + PDF": "3-report client pack (Executive, SEO, Local) + PDF",
+    "Rapport multi-sites consolidé": "Consolidated multi-site report",
+    "Portail client en lecture seule (révocable)": "Read-only client portal (revocable)",
+    "Envoi planifié par e-mail (ou « Envoyer maintenant »)": "Scheduled e-mail delivery (or “Send now”)",
+    "Quota de rapports appliqué": "Report quota applied",
+    "Sauvegarde persistante dans Rapports + PDF + envoi par e-mail": "Persistent save in Reports + PDF + e-mail delivery",
     "Lancez d’abord un audit pour générer les rapports.": "Run an audit first to generate the reports.",
     "Le pack complet n’a pas pu être créé": "The full pack could not be created",
     "Le quota de rapports est atteint : le pack complet nécessite trois rapports disponibles.": "The report quota is reached: the complete pack needs three available reports.",
@@ -23103,6 +23139,24 @@ function bindGlobalEvents() {
     "La cible doit être un pourcentage entre 90 et 99,999.": "El objetivo debe ser un porcentaje entre 90 y 99,999.",
     "La conformité SLA est momentanément indisponible.": "El cumplimiento del SLA no está disponible momentáneamente.",
     "La livraison planifiée est désactivée par la configuration du serveur.": "La entrega programada está desactivada por la configuración del servidor.",
+    "Saisissez une adresse e-mail valide.": "Introduce una dirección de correo válida.",
+    "L’e-mail n’a pas pu être envoyé.": "No se pudo enviar el correo.",
+    "Synthèse envoyée à {to}.": "Resumen enviado a {to}.",
+    "Activer l’add-on": "Activar el add-on",
+    "Dernière synthèse :": "Último resumen:",
+    "E-mail du destinataire": "Correo del destinatario",
+    "Envoyer par e-mail": "Enviar por correo",
+    "Envoyer maintenant": "Enviar ahora",
+    "Envoi impossible pour le moment.": "No es posible enviar por ahora.",
+    "Rapport envoyé au client.": "Informe enviado al cliente.",
+    "Packs de 3 rapports par client à partir d’un audit terminé, rapport multi-sites consolidé, portail client en lecture seule et envoi planifié par e-mail. Uniquement à partir de vos audits mesurés.": "Packs de 3 informes por cliente a partir de una auditoría terminada, informe multisitio consolidado, portal de cliente de solo lectura y envío programado por correo. Solo a partir de sus auditorías medidas.",
+    "Génère à la demande une synthèse IA fondée sur les audits, monitors et données GA4/Search Console réellement connectés, puis la sauvegarde dans Rapports (consultation et PDF). Envoi par e-mail à la demande (sans Slack ni planning automatique).": "Genera bajo demanda un resumen de IA basado en las auditorías, monitores y datos de GA4/Search Console realmente conectados y lo guarda en Informes (consulta y PDF). Envío por correo bajo demanda (sin Slack ni programación automática).",
+    "Pack client de 3 rapports (Executive, SEO, Local) + PDF": "Pack de cliente de 3 informes (Ejecutivo, SEO, Local) + PDF",
+    "Rapport multi-sites consolidé": "Informe multisitio consolidado",
+    "Portail client en lecture seule (révocable)": "Portal de cliente de solo lectura (revocable)",
+    "Envoi planifié par e-mail (ou « Envoyer maintenant »)": "Envío programado por correo (o «Enviar ahora»)",
+    "Quota de rapports appliqué": "Cuota de informes aplicada",
+    "Sauvegarde persistante dans Rapports + PDF + envoi par e-mail": "Guardado persistente en Informes + PDF + envío por correo",
     "Lancez d’abord un audit pour générer les rapports.": "Lanza primero una auditoría para generar los informes.",
     "Le pack complet n’a pas pu être créé": "No se pudo crear el pack completo",
     "Le quota de rapports est atteint : le pack complet nécessite trois rapports disponibles.": "Se alcanzó la cuota de informes: el pack completo necesita tres informes disponibles.",
@@ -73320,6 +73374,7 @@ function renderAgencyPacksPanel() {
       </div>`).join('')}
       ${(panelState.schedules || []).map(schedule => `<div style="display:flex;gap:10px;align-items:center;margin-top:8px">
         <span>${escHtml(schedule.client_name)} · ${escHtml(schedule.recipient_email)} · ${escHtml(schedule.cron_expression)} (${escHtml(schedule.timezone)}) · ${escHtml(schedule.last_status || fpT('Jamais exécuté'))}</span>
+        <button class="fp-btn fp-btn-ghost fp-btn-sm" onclick="window.FP_V1_ADDON_PANELS.sendAgencyScheduleNow('${escHtml(schedule.id)}')">${fpT('Envoyer maintenant')}</button>
         <button class="fp-btn fp-btn-ghost fp-btn-sm" onclick="window.FP_V1_ADDON_PANELS.toggleAgencySchedule('${escHtml(schedule.id)}',${!schedule.enabled})">${schedule.enabled ? fpT('Suspendre') : fpT('Reprendre')}</button>
       </div>`).join('')}
     </div>
@@ -73646,6 +73701,23 @@ window.FP_V1_ADDON_PANELS = {
       window._fpAgencyPacksState.portals = await apiFetch('/api/reports/agency-packs/portals', { force: true });
       render();
     } catch (error) { showToast('error', error?.message || fpT('Impossible de révoquer le portail')); }
+  },
+  async sendAgencyScheduleNow(id) {
+    try {
+      const r = await apiFetch(`/api/reports/agency-packs/schedules/${encodeURIComponent(id)}/send-now`, { method: 'POST' });
+      if (!r || r.delivered !== true) throw new Error(r?.error || fpT('Envoi impossible pour le moment.'));
+      showToast('success', fpT('Rapport envoyé au client.'));
+      const scheduleResult = await apiFetch('/api/reports/agency-packs/schedules', { force: true });
+      window._fpAgencyPacksState.schedules = Array.isArray(scheduleResult?.schedules) ? scheduleResult.schedules : [];
+      render();
+    } catch (error) {
+      showToast('error', error?.message || fpT('Envoi impossible pour le moment.'));
+      try {
+        const scheduleResult = await apiFetch('/api/reports/agency-packs/schedules', { force: true });
+        window._fpAgencyPacksState.schedules = Array.isArray(scheduleResult?.schedules) ? scheduleResult.schedules : [];
+        render();
+      } catch (_e) { /* liste inchangée */ }
+    }
   },
   async toggleAgencySchedule(id, enabled) {
     try {

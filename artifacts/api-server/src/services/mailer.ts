@@ -577,6 +577,30 @@ async function sendReportGenerated(opts: {
   });
 }
 
+const escapeMailHtml = (v: string): string => v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+async function sendExecutiveSummary(opts: {
+  to: string;
+  reportName: string;
+  headline: string;
+  summary: string;
+  priorities: string[];
+  reportUrl?: string;
+}): Promise<MailResult> {
+  const items = opts.priorities.map(p => `<li style="margin:0 0 6px;">${escapeMailHtml(p)}</li>`).join("");
+  return send({
+    to: opts.to,
+    subject: `📋 ${opts.reportName}`,
+    tag: "executive_summary",
+    html: layout({
+      eyebrow: "Synthèse exécutive IA",
+      title: escapeMailHtml(opts.headline),
+      body: `<p style="margin:0 0 16px;">${escapeMailHtml(opts.summary)}</p>${items ? `<p style="margin:0 0 8px;"><strong>Priorités</strong></p><ul style="margin:0;padding-left:20px;">${items}</ul>` : ""}`,
+      cta: { label: "Ouvrir le rapport →", url: opts.reportUrl || APP_LINKS.reports },
+    }),
+  });
+}
+
 // ── 9. Team Invitation ────────────────────────────────────────────────────────
 
 async function sendTeamInvitation(opts: {
@@ -923,6 +947,7 @@ export const mailer = {
   sendMonitorDown,
   sendMonitorUp,
   sendReportGenerated,
+  sendExecutiveSummary,
   sendTeamInvitation,
   sendInvitationAccepted,
   sendNewMissions,

@@ -28,8 +28,10 @@ function monitor(id: string, regions: string[], status = "operational", uptime?:
 }
 
 describe("global monitoring regional coverage summary", () => {
-  it("keeps Global Monitoring and Agency Reporting Packs unavailable (owner decision)", () => {
-    const selected = ["globalMonitoring", "agencyPacks"];
+  it("keeps Global Monitoring unavailable (owner decision) ; Agency Reporting Packs est livré", () => {
+    expect(COMING_SOON_ADDONS.has("agencyPacks")).toBe(false);
+    expect(getAddonAvailability("agencyPacks")).toBe("available");
+    const selected = ["globalMonitoring"];
     for (const key of selected) {
       expect(COMING_SOON_ADDONS.has(key)).toBe(true);
       expect(getAddonAvailability(key)).toBe("coming_soon");

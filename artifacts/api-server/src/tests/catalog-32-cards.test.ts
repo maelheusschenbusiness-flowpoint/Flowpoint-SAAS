@@ -132,8 +132,8 @@ const TABLE: Record<string, { price: number; status: "available" | "beta" | "com
   conversionOpportunityEngine: { price: 12, status: "available", buy: [S, Pr, U], incl: [] },
   behavioralAI: { price: 34, status: "beta", buy: [Pr, U], incl: [U] },
   revenueLeak: { price: 29, status: "beta", buy: [Pr, U], incl: [] },
-  agencyPacks: { price: 49, status: "coming_soon", buy: [], incl: [] },
-  aiExecutiveReport: { price: 24, status: "coming_soon", buy: [], incl: [] },
+  agencyPacks: { price: 49, status: "available", buy: [Pr, U], incl: [] },
+  aiExecutiveReport: { price: 24, status: "available", buy: [Pr, U], incl: [] },
   agencyPortfolioPriorities: { price: 19, status: "available", buy: [S, Pr, U], incl: [] },
   aiForecasting: { price: 39, status: "beta", buy: [Pr, U], incl: [U] },
   marketIntelligence: { price: 49, status: "beta", buy: [Pr, U], incl: [] },
@@ -269,14 +269,14 @@ describe("catalogue cible : données serveur (plans.ts, API, référence)", () =
     expect(Object.keys(TABLE)).toHaveLength(31);
   });
 
-  it("statuts : 5 bêta jamais rétrogradées, 4 coming_soon imposés, jamais d'écart avec la table", () => {
+  it("statuts : 5 bêta jamais rétrogradées, 3 coming_soon imposés, jamais d'écart avec la table", () => {
     const beta = ["aiCro", "behavioralAI", "revenueLeak", "aiForecasting", "marketIntelligence"];
     for (const k of beta) {
       expect(plans.BETA_ADDONS.has(k), `${k} BETA_ADDONS`).toBe(true);
       expect(plans.COMING_SOON_ADDONS.has(k), `${k} pas coming_soon`).toBe(false);
       expect(open.addons.find((a) => a.key === k)?.availability).toBe("beta");
     }
-    for (const k of ["globalMonitoring", "agencyPacks", "crmIntegration", "aiGbpPosting"]) {
+    for (const k of ["globalMonitoring", "crmIntegration", "aiGbpPosting"]) {
       expect(plans.COMING_SOON_ADDONS.has(k), `${k} coming_soon imposé`).toBe(true);
       expect(open.addons.find((a) => a.key === k)?.comingSoon).toBe(true);
     }
@@ -285,7 +285,7 @@ describe("catalogue cible : données serveur (plans.ts, API, référence)", () =
       expect(open.addons.find((a) => a.key === key)?.availability, `${key} statut API`).toBe(row.status);
     }
     const soon = Object.entries(TABLE).filter(([, r]) => r.status === "coming_soon").map(([k]) => k).sort();
-    expect(soon).toEqual(["aiContentStrategist", "aiExecutiveReport", "aiGbpPosting", "agencyPacks", "crmIntegration", "customDomain", "globalMonitoring", "slaMonitoring", "ssoEnterprise"].sort());
+    expect(soon).toEqual(["aiContentStrategist", "aiGbpPosting", "crmIntegration", "customDomain", "globalMonitoring", "slaMonitoring", "ssoEnterprise"].sort());
   });
 
   it("plans d'achat et inclusions de chaque carte = table (matrice de rétention, Keyword Domination Pro/Ultra)", () => {
