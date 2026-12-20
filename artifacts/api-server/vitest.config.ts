@@ -146,6 +146,7 @@ export default defineConfig({
       // CRM Integrations : OAuth HubSpot chiffre, synchronisation, webhooks, tables CRM
       "src/services/crm-tables-db.test.ts",
       "src/services/crm/crm-hubspot.test.ts",
+      "src/services/crm/crm-addon-cancel.test.ts",
       "src/services/crm-service.test.ts",
       "src/routes/crm-readiness.test.ts",
       // Market Intelligence : ai_market_reports (absente) + generation de rapport

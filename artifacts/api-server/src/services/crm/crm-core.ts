@@ -3,6 +3,8 @@ import { pool } from "@workspace/db";
 import { logger } from "../../lib/logger.js";
 import { stableId } from "../../lib/stable-id.js";
 import { getCrmLimit } from "../crm-service.js";
+import { resolveOrgAddonEntitlement } from "../../middlewares/planGate.js";
+import { getCrmAdapter } from "./registry.js";
 import { CrmProviderError, type CrmProviderAdapter, type CrmContact } from "./adapter.js";
 import { decryptCrmToken, encryptCrmToken } from "./token-crypto.js";
 
@@ -120,6 +122,26 @@ export async function disconnectCrmIntegration(adapter: CrmProviderAdapter, orgI
     `UPDATE crm_integrations SET status='disconnected', access_token=NULL, refresh_token=NULL, updated_at=NOW() WHERE org_id=$1 AND provider=$2`,
     [orgId, adapter.id],
   );
+}
+
+/**
+ * Resiliation de l'add-on : toutes les integrations CRM de l'organisation sont deconnectees
+ * (jeton revoque chez le fournisseur au mieux, jetons effaces localement). Les contacts deja
+ * importes restent en base mais ne sont plus exposes tant qu'aucun CRM n'est reconnecte.
+ */
+export async function disconnectAllCrmForOrg(orgId: string): Promise<number> {
+  const r = await pool.query(
+    `SELECT provider FROM crm_integrations WHERE org_id=$1 AND (status<>'disconnected' OR access_token IS NOT NULL OR refresh_token IS NOT NULL)`,
+    [orgId],
+  );
+  let n = 0;
+  for (const row of r.rows as { provider: string }[]) {
+    const adapter = getCrmAdapter(row.provider);
+    if (adapter) await disconnectCrmIntegration(adapter, orgId);
+    else await pool.query(`UPDATE crm_integrations SET status='disconnected', access_token=NULL, refresh_token=NULL, updated_at=NOW() WHERE org_id=$1 AND provider=$2`, [orgId, row.provider]);
+    n++;
+  }
+  return n;
 }
 
 /** Acces revoque chez le fournisseur : jetons effaces, reconnexion exigee. */
@@ -282,6 +304,11 @@ export async function processCrmWebhook(
     // Portail inconnu ou ambigu (rattache a plusieurs organisations) : on ignore, jamais de deduction.
     if (owner.rows.length !== 1) { ignored++; continue; }
     const orgId = String((owner.rows[0] as { org_id: string }).org_id);
+    // Add-on resilie (ou plan sans droit) : l'evenement n'est ni traite ni marque, aucune donnee n'est ecrite.
+    // Droit illisible : 503 pour que HubSpot re-livre plus tard.
+    const entitlement = await resolveOrgAddonEntitlement(orgId, "crmIntegration");
+    if (entitlement === "denied") { ignored++; continue; }
+    if (entitlement === "unavailable") { retry++; continue; }
     const fresh = await pool.query(
       `INSERT INTO crm_webhook_events (provider, event_id, org_id) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING RETURNING 1`,
       [adapter.id, event.eventId, orgId],

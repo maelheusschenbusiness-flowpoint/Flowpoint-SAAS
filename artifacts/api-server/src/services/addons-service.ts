@@ -128,6 +128,15 @@ export async function deactivateAddon(addonKey: string, orgId = "default"): Prom
       logger.info({ addonKey, orgId }, "[Addons] deactivateAddon: no row found — already inactive");
       return false;
     }
+    if (addonKey === "crmIntegration") {
+      // Resiliation : plus aucune connexion CRM active (jetons revoques/effaces). Au mieux : n'echoue jamais la desactivation.
+      try {
+        const { disconnectAllCrmForOrg } = await import("./crm/crm-core.js");
+        await disconnectAllCrmForOrg(orgId);
+      } catch (err) {
+        logger.warn({ err: (err as Error)?.message, orgId }, "[Addons] CRM disconnect on deactivation failed");
+      }
+    }
     applyAddonToStore(addonKey, false);
     store.broadcast({ type: "addon:deactivated", addonKey }, orgId);
     store.logActivity({
