@@ -275,8 +275,11 @@
       "key": "aiContentStrategist",
       "label": "AI Content Strategist",
       "type": "feature",
-      "status": "coming_soon",
-      "plansAllowed": [],
+      "status": "available",
+      "plansAllowed": [
+        "pro",
+        "ultra"
+      ],
       "plansIncluded": [],
       "price": {
         "amountMinor": 3400,
@@ -1168,40 +1171,40 @@
       "priceGateOpen": {
         "standard": {
           "included": 0,
-          "soon": 9,
+          "soon": 8,
           "enable": 14,
-          "planUnavailable": 9
+          "planUnavailable": 10
         },
         "pro": {
           "included": 1,
-          "soon": 9,
-          "enable": 22,
+          "soon": 8,
+          "enable": 23,
           "planUnavailable": 0
         },
         "ultra": {
           "included": 4,
-          "soon": 9,
-          "enable": 19,
+          "soon": 8,
+          "enable": 20,
           "planUnavailable": 0
         }
       },
       "priceGateClosed": {
         "standard": {
           "included": 0,
-          "soon": 9,
+          "soon": 8,
           "enable": 6,
-          "planUnavailable": 8
+          "planUnavailable": 9
         },
         "pro": {
           "included": 1,
-          "soon": 9,
-          "enable": 13,
+          "soon": 8,
+          "enable": 14,
           "planUnavailable": 0
         },
         "ultra": {
           "included": 4,
-          "soon": 9,
-          "enable": 10,
+          "soon": 8,
+          "enable": 11,
           "planUnavailable": 0
         }
       }

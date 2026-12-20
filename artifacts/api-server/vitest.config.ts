@@ -202,6 +202,10 @@ export default defineConfig({
       "src/services/content-decay.test.ts",
       "src/services/content-decay-strategy.test.ts",
       "src/lib/addon-seo-content-decay-radar-gate.test.ts",
+      // [beta2:aiContentStrategist]
+      "src/routes/content-strategist.db.test.ts",
+      "src/services/content-strategist.test.ts",
+      "src/tests/ai-content-strategist-ui.test.ts",
       "src/services/billing-quote.test.ts",
       "src/services/billing-schedule.test.ts",
       "src/routes/white-label.test.ts",

@@ -118,7 +118,7 @@ const TABLE: Record<string, { price: number; status: "available" | "beta" | "com
   globalMonitoring: { price: 49, status: "coming_soon", buy: [], incl: [] },
   slaMonitoring: { price: 19, status: "coming_soon", buy: [], incl: [] },
   keywordDomination: { price: 39, status: "available", buy: [Pr, U], incl: [] },
-  aiContentStrategist: { price: 34, status: "coming_soon", buy: [], incl: [] },
+  aiContentStrategist: { price: 34, status: "available", buy: [Pr, U], incl: [] },
   seoContentDecayRadar: { price: 12, status: "available", buy: [S, Pr, U], incl: [] },
   seoChangeImpact: { price: 15, status: "available", buy: [S, Pr, U], incl: [] },
   technicalSeoFixVerification: { price: 19, status: "available", buy: [S, Pr, U], incl: [] },
@@ -285,7 +285,7 @@ describe("catalogue cible : données serveur (plans.ts, API, référence)", () =
       expect(open.addons.find((a) => a.key === key)?.availability, `${key} statut API`).toBe(row.status);
     }
     const soon = Object.entries(TABLE).filter(([, r]) => r.status === "coming_soon").map(([k]) => k).sort();
-    expect(soon).toEqual(["aiContentStrategist", "aiExecutiveReport", "aiGbpPosting", "agencyPacks", "crmIntegration", "customDomain", "globalMonitoring", "slaMonitoring", "ssoEnterprise"].sort());
+    expect(soon).toEqual(["aiExecutiveReport", "aiGbpPosting", "agencyPacks", "crmIntegration", "customDomain", "globalMonitoring", "slaMonitoring", "ssoEnterprise"].sort());
   });
 
   it("plans d'achat et inclusions de chaque carte = table (matrice de rétention, Keyword Domination Pro/Ultra)", () => {

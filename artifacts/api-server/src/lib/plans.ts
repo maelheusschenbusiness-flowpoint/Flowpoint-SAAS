@@ -545,11 +545,10 @@ export const COMING_SOON_ADDONS = new Set<string>([
   // configured:false sans Better Stack. Resume les regions configurees (agregat par moniteur,
   // pas de controle regional independant). Reste non achetable (decision proprietaire).
   "globalMonitoring",
-  // aiContentStrategist / abTestingAI: no routes exist.
+  // abTestingAI: no routes exist.
   // backlinkIntelligence: moved to BETA_ADDONS — route /seo/backlinks exists with
   // requireAddon gate. DFS integration partial (backlinks endpoint live, citation
   // health fallback). Included in Pro & Ultra plans.
-  "aiContentStrategist",
   "abTestingAI",
   "agencyPacks",
   "aiExecutiveReport",
@@ -816,10 +815,13 @@ const _CAPACITY_ALL_PLANS = new Set<string>(
 
 const _PRO_EXCLUSIVE = new Set<string>([
   // NOTE: COMING_SOON_ADDONS must never appear here — they are not purchasable.
-  // Removed: globalMonitoring, slaMonitoring, aiContentStrategist, abTestingAI,
+  // Removed: globalMonitoring, slaMonitoring, abTestingAI,
   //          crmIntegration, aiExecutiveReport, aiWorkflows, localDominationMaps,
   //          zapierIntegration (all COMING_SOON)
   "keywordDomination",
+  // aiContentStrategist : routes /api/content-strategist gardees par requireAddon, strategie IA
+  // persistee par organisation (Pro/Ultra/Agency, comme la matrice V1 d'origine).
+  "aiContentStrategist",
   // localDominationMaps / zapierIntegration : remis en vente (Pro/Ultra), hors COMING_SOON.
   "localDominationMaps",
   "zapierIntegration",
@@ -981,7 +983,7 @@ PRICE_GATED_ADDONS["gbpPerformanceLeads"] = {
   testPriceEnvVars: ["STRIPE_TEST_PRICE_ID_ADDON_GBP_PERFORMANCE"],
 };
 
-// [portage:seoContentDecayRadar] cle distincte de aiContentStrategist (qui reste « AI Content Strategist », 34 EUR, coming_soon).
+// [portage:seoContentDecayRadar] cle distincte de aiContentStrategist (« AI Content Strategist », 34 EUR, disponible Pro/Ultra/Agency).
 PRICE_GATED_ADDONS["seoContentDecayRadar"] = {
   definition: { name: "SEO Content Decay Radar", category: "SEO", description: "Repère les baisses de clics, de position et les CTR faibles par rapport aux pages GSC comparables.", priceEur: 12, oneTime: false, quantity: false },
   priceEnvVar: "STRIPE_PRICE_ID_SEO_CONTENT_DECAY_RADAR",

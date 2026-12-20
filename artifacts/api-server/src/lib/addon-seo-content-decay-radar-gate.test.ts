@@ -65,10 +65,10 @@ describe("SEO Content Decay Radar : garde du prix LIVE", () => {
     expect(Object.keys(open.ADDON_DEFINITIONS)).toEqual([...before, KEY]);
     for (const k of Object.keys(base.ADDON_PRICE_IDS)) expect(open.ADDON_PRICE_IDS[k]).toBe(base.ADDON_PRICE_IDS[k]);
   });
-  it("cle distincte : aiContentStrategist reste « AI Content Strategist » 34 EUR, sans prix ni droit partages", async () => {
+  it("cle distincte : aiContentStrategist reste « AI Content Strategist » 34 EUR (disponible Pro/Ultra), sans prix ni droit partages", async () => {
     const open = await loadPlans({ "STRIPE_PRICE_ID_SEO_CONTENT_DECAY_RADAR": "price_live_fixture" });
     expect(open.ADDON_DEFINITIONS["aiContentStrategist"]).toMatchObject({ name: "AI Content Strategist", priceEur: 34 });
     expect(open.ADDON_PRICE_IDS["aiContentStrategist"]).not.toBe(open.ADDON_PRICE_IDS[KEY]);
-    expect(open.getAddonAvailability("aiContentStrategist")).toBe("coming_soon");
+    expect(open.getAddonAvailability("aiContentStrategist")).toBe("available");
   });
 });

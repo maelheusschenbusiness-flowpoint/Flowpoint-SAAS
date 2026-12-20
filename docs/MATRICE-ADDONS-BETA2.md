@@ -38,7 +38,7 @@ Autres décisions : `keywordDomination` achetable Pro/Ultra ; `behavioralAI` 34 
 | Clé | Nom | Type | Prix | Statut catalogue | Achat possible (forfaits) | Inclus dans | État fonctionnel | Preuve | Dépendance externe |
 |---|---|---|---|---|---|---|---|---|---|
 | `keywordDomination` | Keyword Domination Engine | add-on payant | 39 €/mois | available | pro,ultra | — | Fonctionnel | Panneau + /keywords/domination ; isolation par org, difficulté inconnue explicite | DataForSEO (positions) |
-| `aiContentStrategist` | AI Content Strategist | add-on payant | 34 €/mois | coming_soon | — | — | Inchangé (hors périmètre bêta 2.0) | Certifications antérieures (PR #505, #516, #529, #530, #575) non rejouées | — |
+| `aiContentStrategist` | AI Content Strategist | add-on payant | 34 €/mois | available | pro,ultra | — | Fonctionnel | `/api/content-strategist` : stratégie IA à partir des mots-clés suivis, GSC et audits ; chiffres calculés côté serveur, 422 sans donnée, 503 sans fournisseur IA ; persistance RLS par organisation ; tests sur PostgreSQL réel | Fournisseur IA (clé API) + crédits IA du plan |
 | `seoContentDecayRadar` | SEO Content Decay Radar | add-on payant | 12 €/mois | available | standard,pro,ultra | — | Fonctionnel | Radar + migration gsc_page_data + fenêtre 56 j ; garde de prix | Données GSC réelles |
 | `seoChangeImpact` | SEO Change Impact | add-on payant | 15 €/mois | available | standard,pro,ultra | — | Fonctionnel | Comparaison d'audits mesurée | - |
 | `technicalSeoFixVerification` | Technical SEO Fix Verification | add-on payant | 19 €/mois | available | standard,pro,ultra | — | Fonctionnel | Comparaison de deux audits comparables | - |
