@@ -118,7 +118,7 @@ const TABLE: Record<string, { price: number; status: "available" | "beta" | "com
   globalMonitoring: { price: 49, status: "available", buy: [S, Pr, U], incl: [] },
   slaMonitoring: { price: 19, status: "available", buy: [S, Pr, U], incl: [] },
   keywordDomination: { price: 39, status: "available", buy: [Pr, U], incl: [] },
-  aiContentStrategist: { price: 34, status: "coming_soon", buy: [], incl: [] },
+  aiContentStrategist: { price: 34, status: "available", buy: [Pr, U], incl: [] },
   seoContentDecayRadar: { price: 12, status: "available", buy: [S, Pr, U], incl: [] },
   seoChangeImpact: { price: 15, status: "available", buy: [S, Pr, U], incl: [] },
   technicalSeoFixVerification: { price: 19, status: "available", buy: [S, Pr, U], incl: [] },

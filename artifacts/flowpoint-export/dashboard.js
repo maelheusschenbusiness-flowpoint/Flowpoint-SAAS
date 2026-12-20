@@ -10244,7 +10244,7 @@ function renderBilling() {
       { key:'slaMonitoring', cat:'Monitoring', name:'SLA Monitoring Avancé', icon:'🛡️', color:'#f59e0b', active:!!(me.addons?.slaMonitoring), tag:'SLA', roi:'Rapports SLA mesurés', desc:'Disponibilité et incidents mesurés par Better Stack sur la période de votre choix, avec cible SLA et verdict de conformité.', features:['Disponibilité et incidents par monitor','Cible SLA par monitor et verdict de conformité','Export CSV du rapport','Mesures fournies par Better Stack'] },
       // ── SEO ──
       { key:'keywordDomination', openFn:'fpOpenKeywordDomination', cat:'SEO', name:'Keyword Domination Engine', icon:'🚀', color:'#2563EB', active:!!(me.addons?.keywordDomination), tag:'Pro / Ultra',           roi:'Jusqu\'à 10 000 mots-clés suivis', desc:'Suivez jusqu\'à 10 000 mots-clés et priorisez ceux en distance de frappe ou en perte de position.', features:['Jusqu\'à 10 000 mots-clés suivis','Priorisation des mots-clés en positions 4 à 20','Détection des pertes de position','Score de priorité (aide au tri, pas une prévision)','Création de missions en un clic'] },
-      { key:'aiContentStrategist', cat:'SEO', name:'AI Content Strategist', icon:'✍️', color:'#2563EB', active:!!(me.addons?.aiContentStrategist), tag:'IA',              roi:'Plans de contenu assistés par IA',    desc:'Stratégie de contenu IA. Briefs automatiques, SERP gap, et calendrier éditorial.', features:['Briefs SEO générés automatiquement par IA','Calendrier éditorial IA sur 3 mois','SERP gap par article ciblé','Score de pertinence avant publication','Intégration WordPress / Webflow'] },
+      { key:'aiContentStrategist', openFn:'fpOpenAiContentStrategist', cat:'SEO', name:'AI Content Strategist', icon:'✍️', color:'#2563EB', active:!!(me.addons?.aiContentStrategist), tag:'IA',              roi:'Plans de contenu assistés par IA',    desc:'Stratégie de contenu IA à partir de vos données réelles : mots-clés suivis, Search Console et audits. Sujets priorisés avec justification chiffrée et brief par sujet.', features:['Sujets et clusters priorisés d\'après vos mots-clés et données GSC','Justification chiffrée issue de vos données (jamais inventée)','Brief par sujet : plan, points clés, maillage interne','Historique des stratégies par organisation','Consomme vos crédits IA (quota du plan)'] },
       { key:'seoContentDecayRadar', gated:true, openFn:'fpOpenSeoContentDecayRadar', cat:'SEO', name:'SEO Content Decay Radar', icon:'📉', color:'#2563EB', active:!!(me.addons?.seoContentDecayRadar), tag:'GSC', roi:'Détection des baisses de performance', desc:'Repère les baisses de clics, de positions et les CTR faibles par rapport aux pages GSC comparables.', features:['Comparaison de périodes GSC','Détection des pertes de clics et de positions','Détection des CTR faibles par position moyenne','Priorisation selon les données observées','Recommandations IA à la demande par page (quota IA), jamais de chiffres inventés'] },
       { key:'seoChangeImpact', gated:true, openFn:'fpOpenSEOChangeImpact', cat:'SEO', name:'SEO Change Impact', icon:'↕️', color:'#2563EB', active:!!(me.addons?.seoChangeImpact), tag:'Audits', roi:'Impact mesuré entre deux audits', desc:'Comparez les variations réellement mesurées entre audits SEO terminés.', features:['Évolution du score SEO','Évolution des problèmes critiques','Évolution du score de vitesse','Paramètres de période et de seuil enregistrés'] },
       { key:'technicalSeoFixVerification', gated:true, openFn:'fpOpenTechnicalSEOFixVerification', cat:'SEO', name:'Technical SEO Fix Verification', icon:'🛠️', color:'#2563EB', active:!!(me.addons?.technicalSeoFixVerification), tag:'Audits', roi:'Vérification mesurée après correction', desc:'Comparez le nombre total de problèmes entre deux audits terminés de la même URL.', features:['Comparaison de deux audits distincts','Nombre de problèmes avant et après','Historique des vérifications sauvegardé','Limite affichée : les audits ne détaillent pas les règles'] },
@@ -16192,6 +16192,8 @@ const FP_SELF_RENDERED_ADDON_ROUTES = new Set([
 
   // [lot2:gbpPerformanceLeads]
   'gbp-performance-leads',
+  // [beta2:aiContentStrategist]
+  'ai-content-strategist',
   // [portage:seoContentDecayRadar]
   'seo-content-decay-radar',
   // [v2:seoDataAddons]
@@ -16447,6 +16449,16 @@ function _doRender() {
         const root = document.getElementById('fp-addon-gbp-performance-leads');
         const renderAddon = window.FP_ADDON_RENDERERS?.gbpPerformanceLeads;
         if (root && renderAddon && window.fpAddonGate(root, 'gbpPerformanceLeads')) renderAddon(root);
+      }, 0);
+      break;
+
+    // [beta2:aiContentStrategist]
+    case 'ai-content-strategist':
+      html = '<div id="fp-addon-ai-content-strategist"></div>';
+      setTimeout(() => {
+        const root = document.getElementById('fp-addon-ai-content-strategist');
+        const renderAddon = window.FP_ADDON_RENDERERS?.aiContentStrategist;
+        if (root && renderAddon && window.fpAddonGate(root, 'aiContentStrategist')) renderAddon(root);
       }, 0);
       break;
 
@@ -22997,6 +23009,39 @@ function bindGlobalEvents() {
     "Campagnes suivies": "Tracked campaigns",
     "Aucun objectif enregistré.": "No goal saved.",
     "Objectif enregistré.": "Goal saved.",
+    "Pourquoi (données) :": "Why (data):",
+    "Angle :": "Angle:",
+    "Mots-clés :": "Keywords:",
+    "Brief": "Brief",
+    "Titre de travail :": "Working title:",
+    "Lecteur cible :": "Target reader:",
+    "Plan :": "Outline:",
+    "Points clés :": "Key points:",
+    "Maillage interne :": "Internal links:",
+    "Sujets de contenu priorisés à partir de vos mots-clés suivis, de Google Search Console et de vos audits. Les chiffres viennent de vos données ; l'IA ne fait que regrouper et rédiger les briefs.": "Content topics prioritised from your tracked keywords, Google Search Console and audits. The figures come from your data; the AI only groups topics and writes the briefs.",
+    "Consomme des crédits IA.": "Uses AI credits.",
+    "Données disponibles :": "Available data:",
+    "mots-clés suivis": "tracked keywords",
+    "requêtes GSC": "GSC queries",
+    "pages GSC": "GSC pages",
+    "Aucune donnée exploitable.": "No usable data.",
+    "Suivre des mots-clés": "Track keywords",
+    "Générée le": "Generated on",
+    "Aucune stratégie générée pour l'instant.": "No strategy generated yet.",
+    "Génération IA… (jusqu'à une minute)": "AI generation… (up to a minute)",
+    "La génération a échoué. Réessayez.": "Generation failed. Please try again.",
+    "Stratégie de contenu indisponible pour le moment.": "Content strategy is unavailable right now.",
+    "Gain rapide : page à améliorer": "Quick win: page to improve",
+    "À entretenir : positions déjà hautes": "To maintain: rankings already high",
+    "Contenu à créer": "Content to create",
+    "Régénérer la stratégie": "Regenerate strategy",
+    "Générer la stratégie": "Generate strategy",
+    "Stratégie de contenu IA à partir de vos données réelles : mots-clés suivis, Search Console et audits. Sujets priorisés avec justification chiffrée et brief par sujet.": "AI content strategy built from your real data: tracked keywords, Search Console and audits. Prioritised topics with a data-backed rationale and a brief per topic.",
+    "Sujets et clusters priorisés d'après vos mots-clés et données GSC": "Topics and clusters prioritised from your keywords and GSC data",
+    "Justification chiffrée issue de vos données (jamais inventée)": "Data-backed rationale from your own data (never invented)",
+    "Brief par sujet : plan, points clés, maillage interne": "Brief per topic: outline, key points, internal links",
+    "Historique des stratégies par organisation": "Strategy history per organisation",
+    "Consomme vos crédits IA (quota du plan)": "Uses your AI credits (plan quota)",
     "SEO Content Decay Radar": "SEO Content Decay Radar",
     "Pages qui perdent des clics ou des positions, et pages à CTR faible parmi des positions comparables — données GSC réelles.": "Pages losing clicks or positions, and low-CTR pages among comparable positions — real GSC data.",
     "Analyse des données Google Search Console…": "Analyzing Google Search Console data…",
@@ -27173,6 +27218,40 @@ function bindGlobalEvents() {
     "Problèmes signalés par l’audit": "Problemas señalados por la auditoría",
     "Score de vitesse": "Puntuación de velocidad",
     "Deux audits terminés sont nécessaires pour afficher un impact mesuré.": "Se necesitan dos auditorías terminadas para mostrar un impacto medido.",
+    "Pourquoi (données) :": "Por qué (datos):",
+    "Angle :": "Enfoque:",
+    "Mots-clés :": "Palabras clave:",
+    "Brief": "Brief",
+    "Titre de travail :": "Título de trabajo:",
+    "Lecteur cible :": "Lector objetivo:",
+    "Plan :": "Esquema:",
+    "Points clés :": "Puntos clave:",
+    "Maillage interne :": "Enlaces internos:",
+    "Sujets de contenu priorisés à partir de vos mots-clés suivis, de Google Search Console et de vos audits. Les chiffres viennent de vos données ; l'IA ne fait que regrouper et rédiger les briefs.": "Temas de contenido priorizados a partir de tus palabras clave seguidas, Google Search Console y tus auditorías. Las cifras provienen de tus datos; la IA solo agrupa y redacta los briefs.",
+    "Consomme des crédits IA.": "Consume créditos de IA.",
+    "Données disponibles :": "Datos disponibles:",
+    "mots-clés suivis": "palabras clave seguidas",
+    "requêtes GSC": "consultas GSC",
+    "pages GSC": "páginas GSC",
+    "Aucune donnée exploitable.": "Ningún dato utilizable.",
+    "Suivre des mots-clés": "Seguir palabras clave",
+    "Générée le": "Generada el",
+    "Aucune stratégie générée pour l'instant.": "Aún no se ha generado ninguna estrategia.",
+    "Génération IA… (jusqu'à une minute)": "Generación con IA… (hasta un minuto)",
+    "La génération a échoué. Réessayez.": "La generación ha fallado. Inténtalo de nuevo.",
+    "Stratégie de contenu indisponible pour le moment.": "La estrategia de contenido no está disponible por ahora.",
+    "Gain rapide : page à améliorer": "Ganancia rápida: página a mejorar",
+    "À entretenir : positions déjà hautes": "A mantener: posiciones ya altas",
+    "Contenu à créer": "Contenido a crear",
+    "Régénérer la stratégie": "Regenerar la estrategia",
+    "Générer la stratégie": "Generar la estrategia",
+    "Chargement…": "Cargando…",
+    "Stratégie de contenu IA à partir de vos données réelles : mots-clés suivis, Search Console et audits. Sujets priorisés avec justification chiffrée et brief par sujet.": "Estrategia de contenido con IA a partir de tus datos reales: palabras clave seguidas, Search Console y auditorías. Temas priorizados con justificación cifrada y brief por tema.",
+    "Sujets et clusters priorisés d'après vos mots-clés et données GSC": "Temas y clústeres priorizados según tus palabras clave y datos de GSC",
+    "Justification chiffrée issue de vos données (jamais inventée)": "Justificación cifrada basada en tus datos (nunca inventada)",
+    "Brief par sujet : plan, points clés, maillage interne": "Brief por tema: esquema, puntos clave, enlaces internos",
+    "Historique des stratégies par organisation": "Historial de estrategias por organización",
+    "Consomme vos crédits IA (quota du plan)": "Consume tus créditos de IA (cuota del plan)",
     "SEO Content Decay Radar": "SEO Content Decay Radar",
     "Pages qui perdent des clics ou des positions, et pages à CTR faible parmi des positions comparables — données GSC réelles.": "Páginas que pierden clics o posiciones y páginas con CTR bajo entre posiciones comparables — datos reales de GSC.",
     "Analyse des données Google Search Console…": "Analizando los datos de Google Search Console…",
@@ -69547,6 +69626,11 @@ window.fpOpenLocalPresenceOptimizer = function () {
 // [lot2:gbpPerformanceLeads]
 window.fpOpenGbpPerformanceLeads = function () {
   window.navigate('gbp-performance-leads');
+};
+
+// [beta2:aiContentStrategist]
+window.fpOpenAiContentStrategist = function () {
+  window.navigate('ai-content-strategist');
 };
 
 // [portage:seoContentDecayRadar]

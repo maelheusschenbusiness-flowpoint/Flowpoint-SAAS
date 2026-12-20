@@ -283,8 +283,11 @@
       "key": "aiContentStrategist",
       "label": "AI Content Strategist",
       "type": "feature",
-      "status": "coming_soon",
-      "plansAllowed": [],
+      "status": "available",
+      "plansAllowed": [
+        "pro",
+        "ultra"
+      ],
       "plansIncluded": [],
       "price": {
         "amountMinor": 3400,
