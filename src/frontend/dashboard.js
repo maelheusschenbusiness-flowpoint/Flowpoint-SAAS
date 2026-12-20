@@ -76121,6 +76121,84 @@ window.FP_SSO_API = {
 };
 
 // ═══════════════════════════════════════════════════════════════════════════════
+// FP SSO SAML (add-on ssoEnterprise) — configuration SAML 2.0 d'organisation
+// ═══════════════════════════════════════════════════════════════════════════════
+window._fpSamlCall = async function(method, path, body) {
+  var headers = { 'Accept': 'application/json' };
+  try { var t = sessionStorage.getItem('fp_session_token'); if (t) headers['Authorization'] = 'Bearer ' + t; } catch(_) {}
+  if (body) headers['Content-Type'] = 'application/json';
+  var res = await fetch('/api/sso/saml' + path, { method: method, headers: headers, credentials: 'include', body: body ? JSON.stringify(body) : undefined });
+  var json = null; try { json = await res.json(); } catch(_) {}
+  return { status: res.status, json: json || {} };
+};
+window._fpSamlLoad = async function() {
+  var box = document.getElementById('fp-saml-body');
+  if (!box) return;
+  var esc = function(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function(c) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); };
+  var r;
+  try { r = await window._fpSamlCall('GET', ''); } catch(e) { box.textContent = 'Service indisponible, réessayez.'; return; }
+  if (r.status === 402 || r.status === 403) {
+    box.innerHTML = 'L’add-on <strong>SSO Enterprise</strong> (49 €/mois, plans Pro et Ultra) est requis. Activez-le depuis Billing → Add-ons, et connectez-vous en tant qu’administrateur.';
+    return;
+  }
+  if (r.status !== 200) { box.textContent = 'Impossible de charger la configuration SSO (' + r.status + ').'; return; }
+  var p = r.json.provider, sp = r.json.sp || (p && p.sp) || null;
+  var inp = 'style="width:100%;padding:7px 9px;border-radius:6px;border:1px solid var(--fp-border);background:var(--fp-inner-card);color:inherit;font-size:12px;box-sizing:border-box"';
+  var spBlock = sp ? '<div style="margin:10px 0;padding:10px;border-radius:8px;background:var(--fp-inner-card);font-size:11px;line-height:1.7">' +
+      '<div><strong>À saisir chez votre IdP (Okta, Entra ID, OneLogin…)</strong></div>' +
+      '<div>Entity ID (Audience) : <code>' + esc(sp.entityId) + '</code></div>' +
+      '<div>ACS URL : <code>' + esc(sp.acsUrl) + '</code></div>' +
+      '<div>Métadonnées SP : <a href="' + esc(sp.metadataUrl) + '" target="_blank" rel="noopener">' + esc(sp.metadataUrl) + '</a></div>' +
+      '<div>Format NameID : adresse e-mail · Assertion signée (RSA-SHA256) obligatoire · connexion initiée par FlowPoint uniquement</div></div>' : '';
+  var status = '';
+  if (p) {
+    status = '<div style="margin:8px 0;font-size:12px">' +
+      (p.ready ? '<span style="color:var(--fp-success)">● Actif — les membres de @' + esc(p.domain) + ' peuvent se connecter par SSO.</span>'
+        : '<span style="color:var(--fp-warning,#d97706)">● Non actif : ' + (!p.domainVerified ? 'domaine non vérifié' : (!p.enabled ? 'désactivé' : 'configuration incomplète')) + '</span>') + '</div>';
+    if (!p.domainVerified && p.domainVerification) {
+      status += '<div style="margin:8px 0;padding:10px;border-radius:8px;border:1px dashed var(--fp-border);font-size:11px;line-height:1.7">' +
+        'Preuve de propriété du domaine : ajoutez un enregistrement DNS <strong>TXT</strong><br>Hôte : <code>' + esc(p.domainVerification.host) + '</code><br>Valeur : <code>' + esc(p.domainVerification.value) + '</code><br>' +
+        '<button class="fp-btn fp-btn-primary fp-btn-sm" style="margin-top:6px" onclick="window._fpSamlAction(\'verify\')">Vérifier le domaine</button></div>';
+    }
+    if (p.domainVerified) {
+      status += '<div style="margin:8px 0;font-size:11px">Lien de connexion SSO : <code>' + esc((sp && sp.loginUrl) || '') + '</code> · ou depuis la page de connexion avec votre e-mail professionnel.</div>' +
+        '<button class="fp-btn fp-btn-ghost fp-btn-sm" onclick="window._fpSamlAction(\'' + (p.enabled ? 'disable' : 'enable') + '\')">' + (p.enabled ? 'Désactiver' : 'Activer') + '</button> ';
+    }
+    status += '<button class="fp-btn fp-btn-ghost fp-btn-sm" style="color:var(--fp-danger)" onclick="window._fpSamlAction(\'delete\')">Supprimer</button>';
+  }
+  box.innerHTML = spBlock + status +
+    '<div style="margin-top:12px;display:grid;gap:8px"><div style="font-weight:700;font-size:12px">' + (p ? 'Modifier la configuration' : 'Configurer le fournisseur') + '</div>' +
+    '<input id="fp-saml-name" ' + inp + ' placeholder="Nom (ex. Okta Acme)" value="' + esc(p && p.name) + '">' +
+    '<input id="fp-saml-entity" ' + inp + ' placeholder="Entity ID / Issuer de l’IdP" value="' + esc(p && p.idpEntityId) + '">' +
+    '<input id="fp-saml-sso" ' + inp + ' placeholder="URL SSO de l’IdP (https://…)" value="' + esc(p && p.idpSsoUrl) + '">' +
+    '<textarea id="fp-saml-cert" ' + inp + ' rows="4" placeholder="Certificat de signature de l’IdP (PEM, -----BEGIN CERTIFICATE-----)"></textarea>' +
+    '<input id="fp-saml-domain" ' + inp + ' placeholder="Domaine e-mail (ex. acme.com)" value="' + esc(p && p.domain) + '">' +
+    '<label style="font-size:11px"><input type="checkbox" id="fp-saml-auto"' + (p && p.autoProvision ? ' checked' : '') + '> Créer automatiquement les comptes des nouveaux collaborateurs (rôle ' +
+    '<select id="fp-saml-role"><option value="member"' + (p && p.defaultRole === 'viewer' ? '' : ' selected') + '>member</option><option value="viewer"' + (p && p.defaultRole === 'viewer' ? ' selected' : '') + '>viewer</option></select>, dans la limite des sièges)</label>' +
+    '<div><button class="fp-btn fp-btn-primary fp-btn-sm" onclick="window._fpSamlAction(\'save\')">Enregistrer</button></div>' +
+    '<div id="fp-saml-msg" style="font-size:11px;color:var(--fp-danger)"></div></div>';
+};
+window._fpSamlAction = async function(action) {
+  var msg = function(t) { var m = document.getElementById('fp-saml-msg'); if (m) m.textContent = t || ''; else if (t) showToast('error', t); };
+  var r;
+  try {
+    if (action === 'save') {
+      var v = function(id) { var e = document.getElementById(id); return e ? e.value : ''; };
+      r = await window._fpSamlCall('PUT', '', {
+        name: v('fp-saml-name'), idpEntityId: v('fp-saml-entity'), ssoUrl: v('fp-saml-sso'), idpCert: v('fp-saml-cert'),
+        domain: v('fp-saml-domain'), autoProvision: !!(document.getElementById('fp-saml-auto') || {}).checked, defaultRole: v('fp-saml-role') || 'member'
+      });
+    } else if (action === 'verify') r = await window._fpSamlCall('POST', '/verify-domain');
+    else if (action === 'delete') { if (!confirm('Supprimer la configuration SAML ?')) return; r = await window._fpSamlCall('DELETE', ''); }
+    else r = await window._fpSamlCall('POST', '/' + action);
+  } catch(e) { msg('Service indisponible, réessayez.'); return; }
+  if (r.status >= 400 && !(action === 'verify' && r.status === 422)) { msg((r.json && (r.json.error || r.json.message)) || 'Erreur'); return; }
+  if (action === 'verify') showToast(r.json.verified ? 'success' : 'error', r.json.message || '');
+  else showToast('success', 'SSO mis à jour');
+  window._fpSamlLoad();
+};
+
+// ═══════════════════════════════════════════════════════════════════════════════
 // RENDER: LOCAL DOMINATION MAPS (renderLocalSEOMap replacement)
 // ═══════════════════════════════════════════════════════════════════════════════
 function renderLocalDominationMaps() {
@@ -76831,6 +76909,13 @@ function renderSettingsSSO() {
     </div>
 
     ${activeTab === 'providers' ? `
+      <!-- SAML 2.0 (add-on ssoEnterprise) -->
+      <div class="fp-card fp-mb-16" id="fp-saml-card">
+        <div class="fp-card-title" style="margin-bottom:8px">🔒 SAML 2.0 — SSO Enterprise</div>
+        <div id="fp-saml-body" style="font-size:12px">Chargement…</div>
+        <img alt="" width="1" height="1" style="display:none" src="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==" onload="window._fpSamlLoad&&window._fpSamlLoad()">
+      </div>
+
       <!-- ACTIVE PROVIDERS -->
       ${providers.length > 0 ? `
         <div class="fp-card fp-mb-16">

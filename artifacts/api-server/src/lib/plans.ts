@@ -421,7 +421,7 @@ export const ADDON_DEFINITIONS: Record<string, AddonDefinition> = {
   zapierIntegration:    { name: "Zapier / Make",             category: "API",          description: "Intégration Zapier et Make", priceEur: 19, oneTime: false, quantity: false },
   crmIntegration:       { name: "Intégration CRM",           category: "API",          description: "Synchronisation CRM", priceEur: 29, oneTime: false, quantity: false },
   customDomain:         { name: "Custom Domain",             category: "Enterprise",   description: "Domaine personnalisé pour le portail", priceEur: 9, oneTime: false, quantity: false },
-  ssoEnterprise:        { name: "SSO Enterprise",            category: "Enterprise",   description: "SSO SAML et OIDC", priceEur: 49, oneTime: false, quantity: false },
+  ssoEnterprise:        { name: "SSO Enterprise",            category: "Enterprise",   description: "SSO SAML 2.0 (Okta, Microsoft Entra ID, OneLogin…)", priceEur: 49, oneTime: false, quantity: false },
   aiWorkspaceLaunch:    { name: "AI Workspace Launch",       category: "Enterprise",   description: "Configuration d'espace de travail par IA", priceEur: 49, oneTime: false, quantity: false },
   prioritySupport:      { name: "Support Prioritaire",       category: "Support",      description: "Canal prioritaire", priceEur: 29, oneTime: false, quantity: false },
   auditsPack200:        { name: "Pack audits +200",          category: "SEO",          description: "+200 audits mensuels", priceEur: 12, oneTime: false, quantity: true },
@@ -562,9 +562,7 @@ export const COMING_SOON_ADDONS = new Set<string>([
   // certification fournisseur (docs/CRM-INTEGRATIONS.md) n'est pas faite.
   "crmIntegration",
 
-  // ssoEnterprise: sso.ts line 82 TODO, SAML_ROADMAP_PROVIDERS → 501.
-  // Only Google Workspace OIDC works today (plan feature, not this addon).
-  "ssoEnterprise",
+  // ssoEnterprise : SAML 2.0 SP implemente (services/saml-sso.ts) -> BETA_ADDONS, vendu Pro/Ultra.
 
   // aiGbpPosting : publication via l'API Google Business Profile, dont le quota est a 0 (acces non approuve ;
   // FlowPoint n'a pas de fiche d'etablissement). Vente fermee tant que l'API n'est pas operationnelle.
@@ -625,6 +623,9 @@ export const BETA_ADDONS = new Set<string>([
   // Route /seo/backlinks réelle + requireAddon gate. DFS backlink integration
   // partielle (endpoint live, couverture données limitée). Inclus Pro & Ultra.
   "backlinkIntelligence",
+  // SAML 2.0 SP-initiated complet, prouve contre un IdP local (signatures reelles, anti-rejeu, domaine DNS).
+  // Pas encore valide contre un IdP de production (Okta / Entra ID) -> bêta.
+  "ssoEnterprise",
 ]);
 
 /** Product lifecycle independent of an organisation's current entitlements. */
@@ -825,10 +826,12 @@ const _PRO_EXCLUSIVE = new Set<string>([
   "zapierIntegration",
   "aiCro", "behavioralAI", "revenueLeak",
   "aiForecasting", "marketIntelligence",
+  // ssoEnterprise : SAML 2.0 (bêta), achat Pro/Ultra.
+  "ssoEnterprise",
   // enterprisePermissions / advancedWebhooks : inclus Pro/Ultra (PLAN_INCLUDED_ADDONS), non vendables.
 ]);
 
-// NOTE: agencyPacks, ssoEnterprise sont COMING_SOON — non achetables. aiWorkspaceLaunch est REMOVED.
+// NOTE: agencyPacks est COMING_SOON — non achetables. aiWorkspaceLaunch est REMOVED.
 // retention365d n'est plus « Ultra exclusif » : inclus Ultra, achetable Standard et Pro (cf. ci-dessus).
 
 export const PLAN_ALLOWED_ADDONS: Record<string, ReadonlySet<string>> = {

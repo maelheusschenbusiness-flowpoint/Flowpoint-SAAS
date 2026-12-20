@@ -144,7 +144,7 @@ const TABLE: Record<string, { price: number; status: "available" | "beta" | "com
   zapierIntegration: { price: 19, status: "available", buy: [Pr, U], incl: [] },
   crmIntegration: { price: 29, status: "coming_soon", buy: [], incl: [] },
   customDomain: { price: 9, status: "coming_soon", buy: [], incl: [U] },
-  ssoEnterprise: { price: 49, status: "coming_soon", buy: [], incl: [] },
+  ssoEnterprise: { price: 49, status: "beta", buy: [Pr, U], incl: [] },
 };
 const eur = (n: number) => (Number.isInteger(n) ? String(n) : String(n).replace(".", ",")) + "€";
 const strip = (s: string) => s.replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
@@ -285,7 +285,7 @@ describe("catalogue cible : données serveur (plans.ts, API, référence)", () =
       expect(open.addons.find((a) => a.key === key)?.availability, `${key} statut API`).toBe(row.status);
     }
     const soon = Object.entries(TABLE).filter(([, r]) => r.status === "coming_soon").map(([k]) => k).sort();
-    expect(soon).toEqual(["aiContentStrategist", "aiExecutiveReport", "aiGbpPosting", "agencyPacks", "crmIntegration", "customDomain", "globalMonitoring", "slaMonitoring", "ssoEnterprise"].sort());
+    expect(soon).toEqual(["aiContentStrategist", "aiExecutiveReport", "aiGbpPosting", "agencyPacks", "crmIntegration", "customDomain", "globalMonitoring", "slaMonitoring"].sort());
   });
 
   it("plans d'achat et inclusions de chaque carte = table (matrice de rétention, Keyword Domination Pro/Ultra)", () => {
