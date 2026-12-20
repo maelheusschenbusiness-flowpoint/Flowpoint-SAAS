@@ -10274,7 +10274,7 @@ function renderBilling() {
       { key:'additionalUsagePacks', usagePacks:true, cat:'Capacity & Storage', name:'Additional Usage Packs', icon:'📦', color:'#ef4444', active:false, tag:'Capacité', roi:'4 packs de quotas à la carte', desc:'Étendez vos quotas mensuels d\'audits, de rapports PDF et d\'exports avec des packs cumulables, choisis dans une liste unique.', features:['Packs d\'audits +200 et +1 000','Pack PDF +200','Pack exports +1 000','Cumulables (jusqu\'à 20 packs)','Annulables à tout moment'] },
       // ── Integrations & Enterprise ──
       { key:'zapierIntegration', cat:'Integrations & Enterprise', name:'Zapier / Make', icon:'⚙️', color:'#14b8a6', active:!!(me.addons?.zapierIntegration), tag:'No-code',         roi:'1000+ intégrations',    desc:'Connectez FlowPoint à 1000+ applications. CRM, Slack, Notion, HubSpot, et plus.', features:['1000+ apps disponibles (Zapier + Make)','Triggers sur audits, alertes, rapports','Actions : créer tâche, envoyer email, notifier','Templates de zaps prêts à l\'emploi','Support no-code dédié'] },
-      { key:'crmIntegration', cat:'Integrations & Enterprise', name:'Intégration CRM', icon:'🏢', color:'#14b8a6', active:!!(me.addons?.crmIntegration), availability:'coming_soon', tag:'Bientôt disponible', roi:'Bientôt disponible', desc:'Connexion HubSpot en lecture seule (contacts). Les autres CRM ne sont pas encore disponibles.', features:['Connexion HubSpot par OAuth (lecture seule)','Synchronisation manuelle des contacts','Mise à jour via webhooks HubSpot signés','Salesforce, Pipedrive, Zoho, Monday, Airtable, Notion, Close : bientôt'] },
+      { key:'crmIntegration', cat:'Integrations & Enterprise', name:'Intégration CRM', icon:'🏢', color:'#14b8a6', active:!!(me.addons?.crmIntegration), tag:'Lecture seule', roi:'Contacts HubSpot', desc:'Connexion HubSpot en lecture seule (contacts). Les autres CRM ne sont pas encore disponibles.', features:['Connexion HubSpot par OAuth (lecture seule)','Synchronisation manuelle des contacts','Mise à jour via webhooks HubSpot signés','Salesforce, Pipedrive, Zoho, Monday, Airtable, Notion, Close : bientôt'] },
       { key:'customDomain', cat:'Integrations & Enterprise', name:'Custom Domain',  icon:'🌐', color:'#6366f1', active:me.addons?.customDomain, tag:'Ultra inclus', roi:'portal.votreagence.fr', desc:'Portail client sur votre propre domaine. SSL via votre hébergeur/proxy (Cloudflare, Caddy, Nginx).', features:['Sous-domaine personnalisé (portal.votreagence.fr)','Vérification DNS TXT incluse','Page de connexion aux couleurs de votre agence','URL partageable pour vos clients','SSL via Cloudflare, Caddy ou Let\'s Encrypt (configuration manuelle)'] },
       { key:'ssoEnterprise', cat:'Integrations & Enterprise', name:'SSO Enterprise', icon:'🔑', color:'#6366f1', active:!!(me.addons?.ssoEnterprise), tag:'Enterprise',     roi:'SAML 2.0 / OIDC', desc:'Single Sign-On enterprise. Compatible SAML 2.0, OIDC, Azure AD, et Okta.', features:['SSO SAML 2.0 et OIDC natif','Compatible Azure AD, Okta, Google Workspace','Provisioning/déprovisioning automatique (SCIM)','Logs de connexion centralisés','Support dédié configuration SSO'] },
     ];
@@ -20322,6 +20322,8 @@ function bindGlobalEvents() {
     "par sync": "per sync",
     "Connexion HubSpot en lecture seule (contacts). Les autres CRM ne sont pas encore disponibles.": "Read-only HubSpot connection (contacts). Other CRMs are not available yet.",
     "Connexion HubSpot par OAuth (lecture seule)": "HubSpot connection via OAuth (read-only)",
+    "Lecture seule": "Read-only",
+    "Contacts HubSpot": "HubSpot contacts",
     "Synchronisation manuelle des contacts": "Manual contact synchronization",
     "Mise à jour via webhooks HubSpot signés": "Updates via signed HubSpot webhooks",
     "Salesforce, Pipedrive, Zoho, Monday, Airtable, Notion, Close : bientôt": "Salesforce, Pipedrive, Zoho, Monday, Airtable, Notion, Close: coming soon",
@@ -23390,6 +23392,8 @@ function bindGlobalEvents() {
     "par sync": "por sincronización",
     "Connexion HubSpot en lecture seule (contacts). Les autres CRM ne sont pas encore disponibles.": "Conexión de solo lectura con HubSpot (contactos). Los demás CRM aún no están disponibles.",
     "Connexion HubSpot par OAuth (lecture seule)": "Conexión con HubSpot mediante OAuth (solo lectura)",
+    "Lecture seule": "Solo lectura",
+    "Contacts HubSpot": "Contactos de HubSpot",
     "Synchronisation manuelle des contacts": "Sincronización manual de contactos",
     "Mise à jour via webhooks HubSpot signés": "Actualización mediante webhooks de HubSpot firmados",
     "Salesforce, Pipedrive, Zoho, Monday, Airtable, Notion, Close : bientôt": "Salesforce, Pipedrive, Zoho, Monday, Airtable, Notion, Close: próximamente",

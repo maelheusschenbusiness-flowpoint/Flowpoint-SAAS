@@ -142,7 +142,7 @@ const TABLE: Record<string, { price: number; status: "available" | "beta" | "com
   retention90d: { price: 9, status: "available", buy: [S], incl: [Pr, U] },
   retention365d: { price: 19, status: "available", buy: [S, Pr], incl: [U] },
   zapierIntegration: { price: 19, status: "available", buy: [Pr, U], incl: [] },
-  crmIntegration: { price: 29, status: "coming_soon", buy: [], incl: [] },
+  crmIntegration: { price: 29, status: "available", buy: [S, Pr, U], incl: [] },
   customDomain: { price: 9, status: "coming_soon", buy: [], incl: [U] },
   ssoEnterprise: { price: 49, status: "coming_soon", buy: [], incl: [] },
 };
