@@ -171,8 +171,12 @@
       "key": "globalMonitoring",
       "label": "Global Monitoring",
       "type": "feature",
-      "status": "coming_soon",
-      "plansAllowed": [],
+      "status": "available",
+      "plansAllowed": [
+        "standard",
+        "pro",
+        "ultra"
+      ],
       "plansIncluded": [],
       "price": {
         "amountMinor": 4900,
@@ -181,7 +185,7 @@
       },
       "quantity": false,
       "inBranch": true,
-      "source": ".agents/memory/addon-v1-testing-boundary.md (liste définitive des 16 modules à améliorer, fournie par le propriétaire) ; message propriétaire 2026-11-12 14:07 ; docs/beta2-addon-matrix.md #10 ; V1 (40 clés) : commit 4757c0a3 (2026-08-13) ; .agents/memory/billing-addon-included-matrix.md (« FlowPoint V1 has 40 existing add-on keys », matrice confirmée par le propriétaire) ; coming_soon jusqu'à monitor QA réel (addon-v1-testing-boundary.md)",
+      "source": ".agents/memory/addon-v1-testing-boundary.md (liste définitive des 16 modules à améliorer, fournie par le propriétaire) ; message propriétaire 2026-11-12 14:07 ; docs/beta2-addon-matrix.md #10 ; V1 (40 clés) : commit 4757c0a3 (2026-08-13) ; .agents/memory/billing-addon-included-matrix.md (« FlowPoint V1 has 40 existing add-on keys », matrice confirmée par le propriétaire) ; mise en vente bêta 2.0 le 20/12/2026 : achetable Standard/Pro/Ultra, fonctionnalité complète côté FlowPoint (routes gardées, panneau, isolation, 503 sans jeton) ; certification avec le vrai jeton Better Stack à faire après déploiement",
       "showAsCard": true,
       "section": "Monitoring"
     },
@@ -189,8 +193,12 @@
       "key": "slaMonitoring",
       "label": "SLA Monitoring Avancé",
       "type": "feature",
-      "status": "coming_soon",
-      "plansAllowed": [],
+      "status": "available",
+      "plansAllowed": [
+        "standard",
+        "pro",
+        "ultra"
+      ],
       "plansIncluded": [],
       "price": {
         "amountMinor": 1900,
@@ -199,7 +207,7 @@
       },
       "quantity": false,
       "inBranch": true,
-      "source": ".agents/memory/addon-v1-testing-boundary.md (liste définitive des 16 modules à améliorer, fournie par le propriétaire) ; message propriétaire 2026-11-12 14:07 ; docs/beta2-addon-matrix.md #11 ; V1 (40 clés) : commit 4757c0a3 (2026-08-13) ; .agents/memory/billing-addon-included-matrix.md (« FlowPoint V1 has 40 existing add-on keys », matrice confirmée par le propriétaire)",
+      "source": ".agents/memory/addon-v1-testing-boundary.md (liste définitive des 16 modules à améliorer, fournie par le propriétaire) ; message propriétaire 2026-11-12 14:07 ; docs/beta2-addon-matrix.md #11 ; V1 (40 clés) : commit 4757c0a3 (2026-08-13) ; .agents/memory/billing-addon-included-matrix.md (« FlowPoint V1 has 40 existing add-on keys », matrice confirmée par le propriétaire) ; mise en vente bêta 2.0 le 20/12/2026 : achetable Standard/Pro/Ultra, fonctionnalité complète côté FlowPoint (routes gardées, panneau, isolation, 503 sans jeton) ; certification avec le vrai jeton Better Stack à faire après déploiement",
       "showAsCard": true,
       "section": "Monitoring"
     },
@@ -1168,40 +1176,40 @@
       "priceGateOpen": {
         "standard": {
           "included": 0,
-          "soon": 9,
-          "enable": 14,
+          "soon": 7,
+          "enable": 16,
           "planUnavailable": 9
         },
         "pro": {
           "included": 1,
-          "soon": 9,
-          "enable": 22,
+          "soon": 7,
+          "enable": 24,
           "planUnavailable": 0
         },
         "ultra": {
           "included": 4,
-          "soon": 9,
-          "enable": 19,
+          "soon": 7,
+          "enable": 21,
           "planUnavailable": 0
         }
       },
       "priceGateClosed": {
         "standard": {
           "included": 0,
-          "soon": 9,
-          "enable": 6,
+          "soon": 7,
+          "enable": 8,
           "planUnavailable": 8
         },
         "pro": {
           "included": 1,
-          "soon": 9,
-          "enable": 13,
+          "soon": 7,
+          "enable": 15,
           "planUnavailable": 0
         },
         "ultra": {
           "included": 4,
-          "soon": 9,
-          "enable": 10,
+          "soon": 7,
+          "enable": 12,
           "planUnavailable": 0
         }
       }

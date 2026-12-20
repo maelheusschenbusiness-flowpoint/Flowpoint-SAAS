@@ -306,7 +306,8 @@ export const ADDON_PRICE_IDS: Record<string, string> = {
   monitorsPack10:       process.env["STRIPE_PRICE_ID_10MONITORS"]               ?? "price_1TYolz9eqtbj6iPBpcIOUuhn",
   monitorsPack50:       process.env["STRIPE_PRICE_ID_50MONITORS"]               ?? "price_1TYonA9eqtbj6iPB4t0y0qzn",
   globalMonitoring:     process.env["STRIPE_PRICE_ID_GLOBAL_MONITORING"]        ?? "price_1TYoo69eqtbj6iPBPJR4JfSY",
-  slaMonitoring:        process.env["STRIPE_PRICE_ID_SLA_MONITORING_ADVANCED"]  ?? "price_1TYop19eqtbj6iPBK45u2xVZ",
+  // La variable de production s'appelle STRIPE_PRICE_ID_SLA_MONITORING ; l'ancien nom _ADVANCED reste lu.
+  slaMonitoring:        process.env["STRIPE_PRICE_ID_SLA_MONITORING"] ?? process.env["STRIPE_PRICE_ID_SLA_MONITORING_ADVANCED"] ?? "price_1TYop19eqtbj6iPBK45u2xVZ",
 
   // ── SEO ────────────────────────────────────────────────────────────────────
   advancedSeoLab:       process.env["STRIPE_PRICE_ID_ADVANCED_SEO_LAB"]         ?? "price_1TYopx9eqtbj6iPBkW2CZHf0",
@@ -536,15 +537,10 @@ export const COMING_SOON_ADDONS = new Set<string>([
   // reviewIntelligence: Pro/Ultra ont deja la fonction par leur plan ; l'achat ne debloque rien de plus.
   "reviewIntelligence",
   // localDominationMaps / zapierIntegration : remis en vente (Pro/Ultra, via _PRO_EXCLUSIVE) apres certification.
-  // ── No requireAddon gate in any route ─────────────────────────────────────
-  // slaMonitoring: les routes SLA Better Stack (/betterstack/monitors/:id/sla, export CSV,
-  // cibles) sont gardees par requireAddon("slaMonitoring"). Reste non achetable : certification
-  // reelle Better Stack QA en attente.
-  "slaMonitoring",
-  // globalMonitoring: /betterstack/global-overview est garde par requireAddon et renvoie 503
-  // configured:false sans Better Stack. Resume les regions configurees (agregat par moniteur,
-  // pas de controle regional independant). Reste non achetable (decision proprietaire).
-  "globalMonitoring",
+  // ── globalMonitoring / slaMonitoring : mis en vente (bêta 2.0, 20/12/2026) ──
+  // Retires d'ici : routes gardees (requireAddon), creation des moniteurs Better Stack reservee aux
+  // organisations titulaires d'un des deux add-ons, regions reservees a globalMonitoring, panneaux et
+  // 503 explicite sans jeton. Voir routes/betterstack.ts et services/betterstack-addons-db.test.ts.
   // aiContentStrategist / abTestingAI: no routes exist.
   // backlinkIntelligence: moved to BETA_ADDONS — route /seo/backlinks exists with
   // requireAddon gate. DFS integration partial (backlinks endpoint live, citation
@@ -816,7 +812,7 @@ const _CAPACITY_ALL_PLANS = new Set<string>(
 
 const _PRO_EXCLUSIVE = new Set<string>([
   // NOTE: COMING_SOON_ADDONS must never appear here — they are not purchasable.
-  // Removed: globalMonitoring, slaMonitoring, aiContentStrategist, abTestingAI,
+  // Removed: aiContentStrategist, abTestingAI,
   //          crmIntegration, aiExecutiveReport, aiWorkflows, localDominationMaps,
   //          zapierIntegration (all COMING_SOON)
   "keywordDomination",
@@ -828,14 +824,20 @@ const _PRO_EXCLUSIVE = new Set<string>([
   // enterprisePermissions / advancedWebhooks : inclus Pro/Ultra (PLAN_INCLUDED_ADDONS), non vendables.
 ]);
 
+/**
+ * Monitoring Better Stack : achetables sur tous les forfaits payants. Le cout Better Stack est borne par le
+ * plafond de moniteurs du forfait (packs +10 / +50 compris) ; Global Monitoring ajoute le choix des regions.
+ */
+const _MONITORING_ADDONS = new Set<string>(["globalMonitoring", "slaMonitoring"]);
+
 // NOTE: agencyPacks, ssoEnterprise sont COMING_SOON — non achetables. aiWorkspaceLaunch est REMOVED.
 // retention365d n'est plus « Ultra exclusif » : inclus Ultra, achetable Standard et Pro (cf. ci-dessus).
 
 export const PLAN_ALLOWED_ADDONS: Record<string, ReadonlySet<string>> = {
-  standard: new Set<string>([..._CAPACITY_ALL_PLANS, ..._RETENTION_STANDARD_ONLY, ..._RETENTION_STANDARD_PRO]),
-  pro:      new Set<string>([..._CAPACITY_ALL_PLANS, ..._PRO_EXCLUSIVE, ..._RETENTION_STANDARD_PRO]),
-  ultra:    new Set<string>([..._CAPACITY_ALL_PLANS, ..._PRO_EXCLUSIVE]),
-  agency:   new Set<string>([..._CAPACITY_ALL_PLANS, ..._PRO_EXCLUSIVE]),
+  standard: new Set<string>([..._CAPACITY_ALL_PLANS, ..._MONITORING_ADDONS, ..._RETENTION_STANDARD_ONLY, ..._RETENTION_STANDARD_PRO]),
+  pro:      new Set<string>([..._CAPACITY_ALL_PLANS, ..._MONITORING_ADDONS, ..._PRO_EXCLUSIVE, ..._RETENTION_STANDARD_PRO]),
+  ultra:    new Set<string>([..._CAPACITY_ALL_PLANS, ..._MONITORING_ADDONS, ..._PRO_EXCLUSIVE]),
+  agency:   new Set<string>([..._CAPACITY_ALL_PLANS, ..._MONITORING_ADDONS, ..._PRO_EXCLUSIVE]),
 };
 
 /** Returns true when a plan is allowed to purchase the given add-on key. */

@@ -25,7 +25,7 @@ export function summarizeGlobalMonitoring(monitors: BSMonitor[]) {
       entries.push({
         region,
         monitorId: monitor.id,
-        monitorName: monitor.attributes.name || monitor.attributes.url || monitor.id,
+        monitorName: monitor.attributes.pronounceable_name || monitor.attributes.name || monitor.attributes.url || monitor.id,
         status: monitor.attributes.paused ? "paused" : String(monitor.attributes.status || "unknown"),
         uptimePercentage: parsedUptime !== null && Number.isFinite(parsedUptime) ? parsedUptime : null,
       });

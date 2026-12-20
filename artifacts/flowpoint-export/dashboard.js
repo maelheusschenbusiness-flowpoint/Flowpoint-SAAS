@@ -10222,8 +10222,8 @@ function renderBilling() {
       // ── Monitoring ──
       { key:'monitorsPack10', cat:'Monitoring', name:'+10 Monitors', icon:'📡', color:'#f59e0b', active: !!(me.addons?.monitorsPack10),  tag:'Starter',         roi:'10 sites couverts',    desc:'Étendez votre surveillance uptime avec 10 monitors supplémentaires. Cumulable sans limite.', features:['10 monitors simultanés','Vérification toutes les minutes','Alertes email instantanées','Historique uptime complet','Cumulable avec les autres packs'] },
       { key:'monitorsPack50', cat:'Monitoring', name:'+50 Monitors', icon:'📡', color:'#f59e0b', active: !!(me.addons?.monitorsPack50),  tag:'Best value',      roi:'50 sites couverts',    desc:'Pack monitoring massif pour agences. Alertes avancées, SLA, et rapport disponibilité.', features:['50 monitors simultanés','Alertes SMS — bientôt disponible','Tableau de bord SLA automatique','Rapport PDF disponibilité mensuel','Escalade automatique par équipe'] },
-      { key:'globalMonitoring', cat:'Monitoring', name:'Global Monitoring', icon:'🌍', color:'#f59e0b', active:!!(me.addons?.globalMonitoring), tag:'Ultra',      roi:'Monitoring 15 régions',    desc:'Surveillez depuis 15 régions mondiales. Latence, CDN, et géo-disponibilité.', features:['15 régions de monitoring (EU, US, APAC…)','Latence par région en temps réel','Détection CDN et cache edge','Alertes géo-localisées','Rapport géo-disponibilité PDF'] },
-      { key:'slaMonitoring', cat:'Monitoring', name:'SLA Monitoring Avancé', icon:'🛡️', color:'#f59e0b', active:!!(me.addons?.slaMonitoring), tag:'Pro',             roi:'Rapports SLA mesurés',    desc:'Rapports SLA automatiques, incidents, et analytics disponibilité avancés.', features:['SLA tracking automatique par client','Rapport incidents horodaté','Score disponibilité mensuel','Alertes seuils SLA personnalisables','Export PDF pour vos clients'] },
+      { key:'globalMonitoring', cat:'Monitoring', name:'Global Monitoring', icon:'🌍', color:'#f59e0b', active:!!(me.addons?.globalMonitoring), tag:'Régions', roi:'Régions de contrôle au choix', desc:'Choisissez les régions de contrôle (Europe, États-Unis, Asie, Australie) de vos monitors Better Stack et suivez leur état par région configurée.', features:['Régions de contrôle au choix par monitor','Vue par région configurée','Mesures fournies par Better Stack','Aucune donnée simulée'] },
+      { key:'slaMonitoring', cat:'Monitoring', name:'SLA Monitoring Avancé', icon:'🛡️', color:'#f59e0b', active:!!(me.addons?.slaMonitoring), tag:'SLA', roi:'Rapports SLA mesurés', desc:'Disponibilité et incidents mesurés par Better Stack sur la période de votre choix, avec cible SLA et verdict de conformité.', features:['Disponibilité et incidents par monitor','Cible SLA par monitor et verdict de conformité','Export CSV du rapport','Mesures fournies par Better Stack'] },
       // ── SEO ──
       { key:'keywordDomination', openFn:'fpOpenKeywordDomination', cat:'SEO', name:'Keyword Domination Engine', icon:'🚀', color:'#2563EB', active:!!(me.addons?.keywordDomination), tag:'Pro / Ultra',           roi:'Jusqu\'à 10 000 mots-clés suivis', desc:'Suivez jusqu\'à 10 000 mots-clés et priorisez ceux en distance de frappe ou en perte de position.', features:['Jusqu\'à 10 000 mots-clés suivis','Priorisation des mots-clés en positions 4 à 20','Détection des pertes de position','Score de priorité (aide au tri, pas une prévision)','Création de missions en un clic'] },
       { key:'aiContentStrategist', cat:'SEO', name:'AI Content Strategist', icon:'✍️', color:'#2563EB', active:!!(me.addons?.aiContentStrategist), tag:'IA',              roi:'Plans de contenu assistés par IA',    desc:'Stratégie de contenu IA. Briefs automatiques, SERP gap, et calendrier éditorial.', features:['Briefs SEO générés automatiquement par IA','Calendrier éditorial IA sur 3 mois','SERP gap par article ciblé','Score de pertinence avant publication','Intégration WordPress / Webflow'] },
@@ -16342,7 +16342,7 @@ function _doRender() {
     case 'overview':       html = renderOverview(); break;
     case 'missions':       html = renderMissions(); break;
     case 'audits':         html = renderAudits(); break;
-    case 'monitors':       html = renderMonitors() + renderGlobalMonitoringPanel(); break;
+    case 'monitors':       html = renderMonitors() + renderGlobalMonitoringPanel() + renderBetterStackMonitorsPanel(); break;
     case 'reports':        html = renderReports() + renderAgencyPacksPanel(); break;
     case 'local-seo':      html = renderLocalSEO(); break;
     case 'team':           html = renderTeam(); break;
@@ -20140,6 +20140,42 @@ function bindGlobalEvents() {
     "Packs de rapports d’agence": "Agency reporting packs",
     "Reprendre": "Resume",
     "Régions de contrôle configurées dans Better Stack": "Check regions configured in Better Stack",
+    "Supprimer": "Delete",
+    "Création…": "Creating…",
+    "Régions": "Regions",
+    "Régions de contrôle au choix": "Check regions of your choice",
+    "Choisissez les régions de contrôle (Europe, États-Unis, Asie, Australie) de vos monitors Better Stack et suivez leur état par région configurée.": "Choose the check regions (Europe, United States, Asia, Australia) of your Better Stack monitors and follow their status per configured region.",
+    "SLA": "SLA",
+    "Disponibilité et incidents mesurés par Better Stack sur la période de votre choix, avec cible SLA et verdict de conformité.": "Availability and incidents measured by Better Stack over the period of your choice, with SLA target and compliance verdict.",
+    "Régions de contrôle au choix par monitor": "Check regions of your choice per monitor",
+    "Vue par région configurée": "View per configured region",
+    "Mesures fournies par Better Stack": "Measurements provided by Better Stack",
+    "Aucune donnée simulée": "No simulated data",
+    "Disponibilité et incidents par monitor": "Availability and incidents per monitor",
+    "Cible SLA par monitor et verdict de conformité": "SLA target per monitor and compliance verdict",
+    "Export CSV du rapport": "CSV export of the report",
+    "Europe": "Europe",
+    "États-Unis": "United States",
+    "Asie": "Asia",
+    "Australie": "Australia",
+    "Régions de contrôle": "Check regions",
+    "Le choix des régions de contrôle est réservé à l’add-on Global Monitoring.": "Choosing check regions is reserved for the Global Monitoring add-on.",
+    "Monitors Better Stack": "Better Stack monitors",
+    "Créez ici les monitors mesurés par Better Stack : ils alimentent le rapport SLA et la vue par régions. Ils comptent dans le plafond de monitors de votre forfait.": "Create the monitors measured by Better Stack here: they feed the SLA report and the regional view. They count toward your plan’s monitor limit.",
+    "Créer le monitor": "Create monitor",
+    "Aucun monitor Better Stack pour cette organisation. Créez-en un ci-dessus.": "No Better Stack monitor for this organization. Create one above.",
+    "{count} monitor(s) Better Stack": "{count} Better Stack monitor(s)",
+    "en pause": "paused",
+    "statut inconnu": "unknown status",
+    "Mettre en pause": "Pause",
+    "Supprimer ce monitor Better Stack ?": "Delete this Better Stack monitor?",
+    "Impossible de charger les monitors Better Stack.": "Unable to load Better Stack monitors.",
+    "Indiquez un nom et une adresse http(s) valide.": "Enter a name and a valid http(s) address.",
+    "Choisissez au moins une région de contrôle.": "Choose at least one check region.",
+    "Monitor créé.": "Monitor created.",
+    "Création impossible.": "Creation failed.",
+    "Action impossible.": "Action failed.",
+    "rapports SLA Better Stack : add-on non actif sur cette organisation. Activez-le dans Billing > Add-ons.": "Better Stack SLA reports: add-on not active on this organization. Activate it in Billing > Add-ons.",
     "SLA Better Stack": "Better Stack SLA",
     "Saisissez le nom du client": "Enter client name",
     "Score {score}": "Score {score}",
@@ -22786,7 +22822,6 @@ function bindGlobalEvents() {
     "Export…": "Export…",
     "PDF non disponible": "PDF unavailable",
     "SLA Monitoring Avancé": "Advanced SLA Monitoring",
-    "rapports SLA Better Stack : add-on non actif sur cette organisation. Bientôt disponible.": "Better Stack SLA reports: add-on not active on this organization. Coming soon.",
     "Aucun monitor : créez un monitor pour suivre son SLA.": "No monitors: create a monitor to track its SLA.",
     "Sync...": "Sync...",
     "Connexion…": "Connecting…",
@@ -23120,6 +23155,42 @@ function bindGlobalEvents() {
     "Rapport multi-sites créé. Portail client : {url}": "Informe multisitio creado. Portal del cliente: {url}",
     "Reprendre": "Reanudar",
     "Régions de contrôle configurées dans Better Stack": "Regiones de control configuradas en Better Stack",
+    "Supprimer": "Eliminar",
+    "Création…": "Creando…",
+    "Régions": "Regiones",
+    "Régions de contrôle au choix": "Regiones de control a su elección",
+    "Choisissez les régions de contrôle (Europe, États-Unis, Asie, Australie) de vos monitors Better Stack et suivez leur état par région configurée.": "Elija las regiones de control (Europa, Estados Unidos, Asia, Australia) de sus monitores Better Stack y siga su estado por región configurada.",
+    "SLA": "SLA",
+    "Disponibilité et incidents mesurés par Better Stack sur la période de votre choix, avec cible SLA et verdict de conformité.": "Disponibilidad e incidentes medidos por Better Stack en el período que elija, con objetivo SLA y veredicto de cumplimiento.",
+    "Régions de contrôle au choix par monitor": "Regiones de control a su elección por monitor",
+    "Vue par région configurée": "Vista por región configurada",
+    "Mesures fournies par Better Stack": "Mediciones proporcionadas por Better Stack",
+    "Aucune donnée simulée": "Ningún dato simulado",
+    "Disponibilité et incidents par monitor": "Disponibilidad e incidentes por monitor",
+    "Cible SLA par monitor et verdict de conformité": "Objetivo SLA por monitor y veredicto de cumplimiento",
+    "Export CSV du rapport": "Exportación CSV del informe",
+    "Europe": "Europa",
+    "États-Unis": "Estados Unidos",
+    "Asie": "Asia",
+    "Australie": "Australia",
+    "Régions de contrôle": "Regiones de control",
+    "Le choix des régions de contrôle est réservé à l’add-on Global Monitoring.": "La elección de regiones de control está reservada al complemento Global Monitoring.",
+    "Monitors Better Stack": "Monitores Better Stack",
+    "Créez ici les monitors mesurés par Better Stack : ils alimentent le rapport SLA et la vue par régions. Ils comptent dans le plafond de monitors de votre forfait.": "Cree aquí los monitores medidos por Better Stack: alimentan el informe SLA y la vista por regiones. Cuentan para el límite de monitores de su plan.",
+    "Créer le monitor": "Crear monitor",
+    "Aucun monitor Better Stack pour cette organisation. Créez-en un ci-dessus.": "Ningún monitor Better Stack en esta organización. Cree uno arriba.",
+    "{count} monitor(s) Better Stack": "{count} monitor(es) Better Stack",
+    "en pause": "en pausa",
+    "statut inconnu": "estado desconocido",
+    "Mettre en pause": "Pausar",
+    "Supprimer ce monitor Better Stack ?": "¿Eliminar este monitor Better Stack?",
+    "Impossible de charger les monitors Better Stack.": "No se pueden cargar los monitores Better Stack.",
+    "Indiquez un nom et une adresse http(s) valide.": "Indique un nombre y una dirección http(s) válida.",
+    "Choisissez au moins une région de contrôle.": "Elija al menos una región de control.",
+    "Monitor créé.": "Monitor creado.",
+    "Création impossible.": "No se pudo crear.",
+    "Action impossible.": "Acción imposible.",
+    "rapports SLA Better Stack : add-on non actif sur cette organisation. Activez-le dans Billing > Add-ons.": "Informes SLA Better Stack: complemento no activo en esta organización. Actívelo en Billing > Add-ons.",
     "Révoquer le portail": "Revocar el portal",
     "Révoqué": "Revocado",
     "SLA Better Stack": "SLA de Better Stack",
@@ -26866,7 +26937,6 @@ function bindGlobalEvents() {
     "Export…": "Exportar…",
     "PDF non disponible": "PDF no disponible",
     "SLA Monitoring Avancé": "Monitorización SLA avanzada",
-    "rapports SLA Better Stack : add-on non actif sur cette organisation. Bientôt disponible.": "Informes SLA de Better Stack: complemento no activo en esta organización. Próximamente.",
     "Aucun monitor : créez un monitor pour suivre son SLA.": "Ningún monitor: crea un monitor para seguir su SLA.",
     "Sync...": "Sincronizando...",
     "Connexion…": "Conectando…",
@@ -64739,7 +64809,7 @@ function renderMonitorsSLA() {
       </div>
     </div>
 
-    ${hasAdvancedSla ? renderBetterStackSlaPanel() : `<div class="fp-card fp-mb-16" style="padding:12px 16px;font-size:12px;color:var(--fp-text-muted)" data-fp-sla-addon-note>🛡️ <strong>${fpT('SLA Monitoring Avancé')}</strong> — ${fpT('rapports SLA Better Stack : add-on non actif sur cette organisation. Bientôt disponible.')}</div>`}
+    ${hasAdvancedSla ? renderBetterStackSlaPanel() : `<div class="fp-card fp-mb-16" style="padding:12px 16px;font-size:12px;color:var(--fp-text-muted)" data-fp-sla-addon-note>🛡️ <strong>${fpT('SLA Monitoring Avancé')}</strong> — ${fpT('rapports SLA Better Stack : add-on non actif sur cette organisation. Activez-le dans Billing > Add-ons.')}</div>`}
 
     ${aiBlock(
       globalUptime == null
@@ -73232,6 +73302,34 @@ window.FP_BETTERSTACK_API = {
   },
 };
 
+function renderBetterStackMonitorsPanel() {
+  const _addons = STATE.me?.addons || {};
+  if (!_addons.slaMonitoring && !_addons.globalMonitoring) return '';
+  const _hasGlobal = !!_addons.globalMonitoring;
+  if (!window._fpBsMonitorsAutoAt || Date.now() - window._fpBsMonitorsAutoAt > 30000) {
+    window._fpBsMonitorsAutoAt = Date.now();
+    setTimeout(() => { try { window.FP_V1_ADDON_PANELS.loadBsMonitors(); } catch (_e) { /* panneau absent */ } }, 60);
+  }
+  const _regionLabels = { eu: fpT('Europe'), us: fpT('États-Unis'), as: fpT('Asie'), au: fpT('Australie') };
+  const _regions = _hasGlobal
+    ? `<fieldset style="border:0;padding:0;margin:0;display:flex;gap:10px;flex-wrap:wrap;align-items:center"><legend class="fp-text-muted" style="font-size:11px;padding:0">${fpT('Régions de contrôle')}</legend>${Object.keys(_regionLabels).map(r => `<label style="font-size:12px"><input type="checkbox" class="fp-bs-region" value="${r}" ${r === 'eu' ? 'checked' : ''}> ${_regionLabels[r]}</label>`).join('')}</fieldset>`
+    : `<p class="fp-text-muted" style="font-size:12px;margin:0">${fpT('Le choix des régions de contrôle est réservé à l’add-on Global Monitoring.')}</p>`;
+  return `<section class="fp-card" style="margin-top:18px" data-fp-bs-monitors-panel>
+    <div class="fp-card-header"><div><div class="fp-card-title" style="margin-bottom:2px">📡 ${fpT('Monitors Better Stack')}</div><p class="fp-text-muted" style="font-size:12px;margin:0">${fpT('Créez ici les monitors mesurés par Better Stack : ils alimentent le rapport SLA et la vue par régions. Ils comptent dans le plafond de monitors de votre forfait.')}</p></div>
+      <button class="fp-btn fp-btn-ghost fp-btn-sm" onclick="window.FP_V1_ADDON_PANELS.loadBsMonitors()">${fpT('Actualiser')}</button>
+    </div>
+    <div style="display:flex;gap:8px;align-items:end;flex-wrap:wrap;margin:12px 0">
+      <label style="display:grid;gap:4px;font-size:11px;color:var(--fp-text-muted)">${fpT('Nom')}<input id="fp-bs-new-name" class="fp-input" type="text" maxlength="120" placeholder="Mon site"></label>
+      <label style="display:grid;gap:4px;font-size:11px;color:var(--fp-text-muted)">URL<input id="fp-bs-new-url" class="fp-input" type="url" maxlength="500" placeholder="https://exemple.fr"></label>
+      <label style="display:grid;gap:4px;font-size:11px;color:var(--fp-text-muted)">${fpT('Fréquence')}<select id="fp-bs-new-freq" class="fp-select"><option value="60">1 min</option><option value="180" selected>3 min</option><option value="300">5 min</option><option value="600">10 min</option><option value="1800">30 min</option></select></label>
+      ${_regions}
+      <button type="button" class="fp-btn fp-btn-primary fp-btn-sm" onclick="window.FP_V1_ADDON_PANELS.createBsMonitor()">${fpT('Créer le monitor')}</button>
+    </div>
+    <div id="fp-bs-monitors-status" class="fp-text-muted" role="status" aria-live="polite" style="font-size:12px">${fpT('Chargement…')}</div>
+    <div id="fp-bs-monitors-list" style="margin-top:10px"></div>
+  </section>`;
+}
+
 function renderGlobalMonitoringPanel() {
   if (!STATE.me?.addons?.globalMonitoring) return '';
   if (!window._fpGlobalAutoAt || Date.now() - window._fpGlobalAutoAt > 30000) {
@@ -73525,6 +73623,78 @@ window.FP_V1_ADDON_PANELS = {
     link.href = url; link.download = 'sla-report.csv';
     document.body.appendChild(link); link.click(); link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+  },
+  /** Liste des monitors Better Stack de l'organisation (aucune donnée affichée sans réponse du fournisseur). */
+  async loadBsMonitors() {
+    const status = document.getElementById('fp-bs-monitors-status');
+    const list = document.getElementById('fp-bs-monitors-list');
+    if (!status || !list) return;
+    try {
+      const config = await apiFetch('/api/betterstack/config', { force: true });
+      if (config?.configured !== true) { list.replaceChildren(); status.textContent = fpT('Better Stack n’est pas configuré pour ce serveur.'); return; }
+      const result = await apiFetch('/api/betterstack/monitors', { force: true });
+      const monitors = Array.isArray(result?.data) ? result.data : [];
+      list.replaceChildren();
+      if (!monitors.length) { status.textContent = fpT('Aucun monitor Better Stack pour cette organisation. Créez-en un ci-dessus.'); return; }
+      status.textContent = fpT('{count} monitor(s) Better Stack', { count: monitors.length });
+      for (const m of monitors) {
+        const a = m?.attributes || {};
+        const id = String(m?.id || '');
+        if (!id) continue;
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid var(--fp-border)';
+        const info = document.createElement('span');
+        const regions = Array.isArray(a.regions) && a.regions.length ? ' · ' + a.regions.join(', ') : '';
+        info.textContent = (a.pronounceable_name || a.name || a.url || id) + ' — ' + (a.paused ? fpT('en pause') : String(a.status || fpT('statut inconnu'))) + regions;
+        const actions = document.createElement('span');
+        const mk = (label, fn) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'fp-btn fp-btn-ghost fp-btn-sm'; b.textContent = label; b.addEventListener('click', fn); return b; };
+        actions.append(
+          a.paused
+            ? mk(fpT('Reprendre'), () => window.FP_V1_ADDON_PANELS.bsMonitorAction(id, 'resume'))
+            : mk(fpT('Mettre en pause'), () => window.FP_V1_ADDON_PANELS.bsMonitorAction(id, 'pause')),
+          mk(fpT('Supprimer'), () => { if (confirm(fpT('Supprimer ce monitor Better Stack ?'))) window.FP_V1_ADDON_PANELS.bsMonitorAction(id, 'delete'); })
+        );
+        row.append(info, actions);
+        list.appendChild(row);
+      }
+    } catch (err) {
+      status.textContent = window.FP_V1_ADDON_PANELS.monitoringErrorText(err, fpT('Impossible de charger les monitors Better Stack.'));
+    }
+  },
+  async createBsMonitor() {
+    const status = document.getElementById('fp-bs-monitors-status');
+    const name = (document.getElementById('fp-bs-new-name')?.value || '').trim();
+    const url = (document.getElementById('fp-bs-new-url')?.value || '').trim();
+    const freq = Number(document.getElementById('fp-bs-new-freq')?.value || 180);
+    if (!status) return;
+    if (!name || !/^https?:\/\//i.test(url)) { status.textContent = fpT('Indiquez un nom et une adresse http(s) valide.'); return; }
+    const body = { name, url, check_frequency: freq };
+    const boxes = [...document.querySelectorAll('.fp-bs-region')];
+    if (boxes.length) {
+      const regions = boxes.filter(b => b.checked).map(b => b.value);
+      if (!regions.length) { status.textContent = fpT('Choisissez au moins une région de contrôle.'); return; }
+      body.regions = regions;
+    }
+    status.textContent = fpT('Création…');
+    try {
+      await apiFetch('/api/betterstack/monitors', { method: 'POST', body: JSON.stringify(body) });
+      await window.FP_V1_ADDON_PANELS.loadBsMonitors();
+      const s2 = document.getElementById('fp-bs-monitors-status');
+      if (s2) s2.textContent = fpT('Monitor créé.') + ' ' + s2.textContent;
+    } catch (err) {
+      status.textContent = window.FP_V1_ADDON_PANELS.monitoringErrorText(err, err?.message || fpT('Création impossible.'));
+    }
+  },
+  async bsMonitorAction(id, action) {
+    const status = document.getElementById('fp-bs-monitors-status');
+    try {
+      const path = '/api/betterstack/monitors/' + encodeURIComponent(id);
+      if (action === 'delete') await apiFetch(path, { method: 'DELETE' });
+      else await apiFetch(path + '/' + action, { method: 'POST', body: '{}' });
+      await window.FP_V1_ADDON_PANELS.loadBsMonitors();
+    } catch (err) {
+      if (status) status.textContent = window.FP_V1_ADDON_PANELS.monitoringErrorText(err, err?.message || fpT('Action impossible.'));
+    }
   },
   async loadGlobal() {
     const target = document.getElementById('fp-global-monitoring-result');
