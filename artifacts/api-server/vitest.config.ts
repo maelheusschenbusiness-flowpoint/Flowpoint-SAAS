@@ -351,6 +351,7 @@ export default defineConfig({
       "src/routes/agency-packs.test.ts",
       "src/routes/agency-portal.test.ts",
       "src/routes/agency-packs-postgres.test.ts",
+      "src/routes/reporting-addons-e2e-postgres.test.ts",
       "src/services/agency-reporting.test.ts",
       "src/services/agency-report-scheduler.test.ts",
       "src/services/pdf-agency-report.test.ts",

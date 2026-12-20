@@ -63,6 +63,11 @@ function getProvider(id: AIProviderId): OpenAIProvider | AnthropicProvider | Gem
   }
 }
 
+/** Vrai si au moins un fournisseur IA possède une clé (aucun appel réseau). */
+export function isAnyAIProviderConfigured(): boolean {
+  return !!(resolveOpenAIConnection() || process.env["ANTHROPIC_API_KEY"] || process.env["GEMINI_API_KEY"]);
+}
+
 /** Reset cached instances (useful for testing or when env vars change) */
 export function resetProviders(): void {
   instances.clear();
