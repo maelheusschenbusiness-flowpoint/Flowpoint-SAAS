@@ -340,6 +340,8 @@ export default defineConfig({
       "src/services/betterstack-service-tenancy.test.ts",
       "src/services/betterstack-tenancy-db.test.ts",
       "src/services/betterstack-creation-guards-db.test.ts",
+      // Add-ons Global Monitoring + SLA Monitoring : achat, activation, droits, isolation, annulation (PG réel + faux contrat Better Stack).
+      "src/services/betterstack-addons-db.test.ts",
       "src/services/sla-targets-db.test.ts",
       "src/routes/betterstack-sla-route.test.ts",
       "src/routes/sla-addon-gate.test.ts",

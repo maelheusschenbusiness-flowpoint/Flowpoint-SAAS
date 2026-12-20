@@ -105,6 +105,28 @@ export async function activateAddon(addonKey: string, orgId = "default", quantit
   }
 }
 
+const MONITORING_ADDON_KEYS = ["globalMonitoring", "slaMonitoring"];
+
+/**
+ * Annulation d'un add-on de monitoring : si l'organisation n'en possede plus aucun, ses moniteurs Better Stack
+ * sont mis en pause (consommation fournisseur arretee, historique conserve). Jamais bloquant.
+ */
+export async function pauseMonitoringOnCancellation(orgId: string): Promise<number> {
+  try {
+    const { pool } = await import("@workspace/db");
+    const r = await pool.query(
+      `SELECT 1 FROM org_addons WHERE org_id = $1 AND addon_key = ANY($2::text[]) AND active = true LIMIT 1`,
+      [orgId, MONITORING_ADDON_KEYS]
+    );
+    if ((r.rowCount ?? 0) > 0) return 0; // l'autre add-on de monitoring reste actif
+    const { pauseOrgMonitorsOnDeactivation } = await import("./betterstack-service.js");
+    return await pauseOrgMonitorsOnDeactivation(orgId);
+  } catch (err) {
+    logger.warn({ err: (err as Error)?.message, orgId }, "[Addons] pause des moniteurs a l'annulation impossible");
+    return 0;
+  }
+}
+
 export async function deactivateAddon(addonKey: string, orgId = "default"): Promise<boolean> {
   if (!ADDON_DEFINITIONS[addonKey]) {
     logger.warn({ addonKey }, "[Addons] Unknown addon key — deactivate ignored");
@@ -129,6 +151,7 @@ export async function deactivateAddon(addonKey: string, orgId = "default"): Prom
       return false;
     }
     applyAddonToStore(addonKey, false);
+    if (MONITORING_ADDON_KEYS.includes(addonKey)) void pauseMonitoringOnCancellation(orgId);
     store.broadcast({ type: "addon:deactivated", addonKey }, orgId);
     store.logActivity({
       type: "team",
