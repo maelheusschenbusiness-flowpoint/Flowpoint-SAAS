@@ -8,6 +8,7 @@ import { loadOrgSettings, upsertOrgSettings } from "../services/org-settings.js"
 import { loadOrgData }                         from "../services/org-data.js";
 import { normalizeSubscriptionStatus } from "../lib/subscription-state.js";
 import { logger } from "../lib/logger.js";
+import { keywordLimitFor } from "../lib/keyword-limit.js";
 import { displayablePublicKey, isApiKeyPrincipal, redactApiKeys, stripApiKeyFields } from "../lib/api-keys.js";
 import {
   loadMeEntitlement,
@@ -311,7 +312,7 @@ router.get("/me", async (req: Request, res: Response): Promise<void> => {
               reports:  { used: (repR.rows[0]   as Record<string,number>|undefined)?.n ?? 0, limit: limits.reports },
               exports:  { used: (exportR.rows[0] as Record<string,number>|undefined)?.n ?? 0, limit: limits.exports ?? limits.reports },
               pdf:      { used: (pdfR.rows[0]   as Record<string,number>|undefined)?.n ?? 0, limit: limits.reports },
-              keywords: { used: (kwR.rows[0]    as Record<string,number>|undefined)?.n ?? 0, limit: limits.keywords ?? 500 },
+              keywords: { used: (kwR.rows[0]    as Record<string,number>|undefined)?.n ?? 0, limit: keywordLimitFor(plan, _mergedAddons) },
             };
           } catch { return dbData?.usage ?? {}; }
         })(),

@@ -20,7 +20,22 @@ type OrgReq = Request & {
   orgId?: string;
 };
 const org  = (req: Request): string => (req as OrgReq).orgId ?? "default";
-const plan = (req: Request): string => ((req as unknown as { me?: { plan?: string } }).me?.plan ?? "Pro");
+/**
+ * Forfait REEL de l'organisation (billing-context). Avant : `req.me.plan ?? "Pro"` — `req.me` n'est jamais
+ * pose, donc toute organisation (Standard comprise) recevait les plafonds d'integrations du plan Pro.
+ * Sans contexte lisible : forfait le plus restrictif (standard), jamais Pro.
+ */
+const orgPlan = async (req: Request): Promise<string> => {
+  const id = (req as OrgReq).orgId;
+  if (!id || id === "default") return "standard";
+  try {
+    const { loadBillingContext } = await import("../services/billing-context.js");
+    const ctx = await loadBillingContext(id);
+    return String(ctx?.plan ?? "standard").toLowerCase();
+  } catch {
+    return "standard";
+  }
+};
 const db   = (req: Request) => (req as OrgReq).orgDb.bind(req as OrgReq);
 // D-07 : une nouvelle connexion ne peut s'abonner qu'aux evenements que le backend emet
 // reellement ; sinon elle ne se declencherait jamais (faux succes a l'activation).
@@ -62,7 +77,7 @@ router.get("/integrations", async (req, res) => {
 router.get("/integrations/stats", async (req, res) => {
   try {
     const stats = await getIntegrationStats(org(req));
-    res.json({ ...stats, limit: getIntegrationLimit(plan(req)), plan: plan(req), events: SUPPORTED_EVENTS });
+    res.json({ ...stats, limit: getIntegrationLimit(await orgPlan(req)), plan: await orgPlan(req), events: SUPPORTED_EVENTS });
   } catch (err) { res.status(500).json({ error: safeErrMsg(err) }); }
 });
 
@@ -157,7 +172,7 @@ router.post("/integrations/zapier/connect", requireAddon("zapierIntegration", "Z
   const urlErr = webhookUrlError(webhookUrl, { httpsOnly: true });
   if (urlErr) { res.status(400).json({ error: urlErr }); return; }
   try {
-    const intg = await createIntegration(org(req), plan(req), {
+    const intg = await createIntegration(org(req), await orgPlan(req), {
       name, type: "outgoing", platform: "zapier", endpointUrl: webhookUrl, events,
       metadata: { platform: "zapier", connected_at: new Date().toISOString() },
     });
@@ -188,7 +203,7 @@ router.post("/integrations/make/connect", requireAddon("zapierIntegration", "Zap
   const urlErr = webhookUrlError(webhookUrl, { httpsOnly: true });
   if (urlErr) { res.status(400).json({ error: urlErr }); return; }
   try {
-    const intg = await createIntegration(org(req), plan(req), {
+    const intg = await createIntegration(org(req), await orgPlan(req), {
       name, type: "outgoing", platform: "make", endpointUrl: webhookUrl, events,
       metadata: { platform: "make", scenario_name: scenarioName, connected_at: new Date().toISOString() },
     });
@@ -222,7 +237,7 @@ router.post("/integrations/connections", (req, res, next) => {
     if (urlErr) { res.status(400).json({ error: urlErr }); return; }
   }
   try {
-    const intg = await createIntegration(org(req), plan(req), {
+    const intg = await createIntegration(org(req), await orgPlan(req), {
       name, type: "outgoing", platform, endpointUrl, events, headers, retryEnabled, maxRetries,
     });
     res.status(201).json({ ok: true, integration: intg });

@@ -365,6 +365,7 @@ export default defineConfig({
       "src/services/monitor-cron.test.ts",
       "src/tests/pg-pooler-compat.test.ts",
       "src/services/pg-pool-optimization-db.test.ts",
+      "src/lib/keyword-limit.test.ts",
       "src/services/pg-pool-concurrency-db.test.ts",
       "src/services/monitor-stale-probe-db.test.ts",
       "src/services/monitor-frequency-db.test.ts",
