@@ -35,7 +35,9 @@ function finiteNumber(value: unknown): number | null {
 export function buildKeywordDominationReport(rows: KeywordDominationRow[]) {
   const keywords: KeywordDominationItem[] = rows
     .map((row) => {
-      const position = finiteNumber(row.current_position);
+      // 0 = non classe (valeur par defaut a l'ajout d'un mot-cle) : ce n'est pas une position.
+      const rawPosition = finiteNumber(row.current_position);
+      const position = rawPosition !== null && rawPosition >= 1 ? rawPosition : null;
       const change = finiteNumber(row.position_change);
       const volume = Math.max(0, finiteNumber(row.search_volume) ?? 0);
       const difficulty = finiteNumber(row.difficulty);

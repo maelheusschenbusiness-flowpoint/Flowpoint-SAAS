@@ -175,13 +175,13 @@ router.get("/audits/history", async (req: Request, res: Response) => {
   const orgId = requireOrgId(req, res);
   if (!orgId) return;
 
-  // retention365d add-on: extend historical lookback beyond 90 days (up to 365)
-  let maxDays = 90; // default: 90 days
+  // Profondeur d'historique = retention du plan relevee par retention90d / retention365d.
+  let maxDays = 30; // Standard sans pack : 30 j (plan)
   try {
     const { loadBillingContext } = await import("../services/billing-context.js");
+    const { effectiveRetentionDays } = await import("../lib/plans.js");
     const bCtx = await loadBillingContext(orgId).catch(() => null);
-    if (bCtx?.addons?.["retention365d"]) maxDays = 365;
-    else if (bCtx?.addons?.["retention90d"]) maxDays = 90;
+    if (bCtx) maxDays = effectiveRetentionDays(bCtx.plan, bCtx.addons as Record<string, boolean | number>);
   } catch { /* non-blocking */ }
 
   // Cap requested days to what the org is entitled to

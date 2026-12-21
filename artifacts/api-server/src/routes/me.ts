@@ -3,7 +3,7 @@ import { randomBytes } from "crypto";
 import { requireOrgId } from "../lib/require-org-id.js";
 import { canAdmin, ownerOnly, canWrite } from "../middlewares/requireRole.js";
 
-import { PLAN_LIMITS, getIncludedAddonsForOrg, QTY_ADDON_GRANTS } from "../lib/plans.js";
+import { PLAN_LIMITS, getIncludedAddonsForOrg, QTY_ADDON_GRANTS, effectiveRetentionDays } from "../lib/plans.js";
 import { loadOrgSettings, upsertOrgSettings } from "../services/org-settings.js";
 import { loadOrgData }                         from "../services/org-data.js";
 import { normalizeSubscriptionStatus } from "../lib/subscription-state.js";
@@ -215,6 +215,9 @@ router.get("/me", async (req: Request, res: Response): Promise<void> => {
       for (const addonKey of getIncludedAddonsForOrg(plan, billingData?.createdAt ?? dbData?.createdAt)) {
         if (!_mergedAddons[addonKey]) _mergedAddons[addonKey] = true;
       }
+      // Retention effective (plan + packs 90 j / 365 j) : les limites exposees ne doivent pas
+      // contredire /api/addons ni l'historique reellement servi.
+      limits["retention"] = effectiveRetentionDays(plan, _mergedAddons);
       // Merge org_settings.addons as legacy supplemental (org_addons takes precedence)
       const legacyAddons = dbData?.addons ?? billingData?.addons;
       if (legacyAddons && typeof legacyAddons === "object") {

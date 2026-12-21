@@ -299,6 +299,14 @@ export async function saveCheckResult(
           ? `${String(mon.url)} est inaccessible.`
           : `${String(mon.url)} est de nouveau opérationnel (indisponible ${downDurationMin ?? 0} min).`;
 
+        // D-07 : declencheur automatique reel (webhooks abonnes Zapier/Make/Slack... + workflows actives).
+        import("../services/automation-triggers.js")
+          .then(m => m.emitAutomationEvent(orgId, isDown ? "monitor.down" : "monitor.up", {
+            monitorId, name: String(mon.name), url: String(mon.url),
+            statusCode: result.statusCode ?? null, downDurationMin: downDurationMin ?? 0,
+          }))
+          .catch(err => logger.warn({ err, monitorId }, "[monitors] automation trigger failed (non-fatal)"));
+
         // Write to notifications table so the dashboard bell shows it — awaited for reliability
         const _notifClient = await pool.connect();
         try {
@@ -604,11 +612,12 @@ router.get("/monitors/:id/checks", async (req: Request, res: Response) => {
     const _cOwn = await req.orgDb(`SELECT id FROM monitors WHERE id = $1 AND org_id::text = $2 LIMIT 1`, [id, orgId]);
     if (!_cOwn.rows[0]) { res.status(404).json({ error: "Monitor not found" }); return; }
     // retention365d add-on: extend monitor check history beyond 90 days
-    let maxDays = 90;
+    let maxDays = 30;
     try {
       const { loadBillingContext } = await import("../services/billing-context.js");
+      const { effectiveRetentionDays } = await import("../lib/plans.js");
       const bCtx = await loadBillingContext(orgId).catch(() => null);
-      if (bCtx?.addons?.["retention365d"]) maxDays = 365;
+      if (bCtx) maxDays = effectiveRetentionDays(bCtx.plan, bCtx.addons as Record<string, boolean | number>);
     } catch { /* non-blocking */ }
     const requestedDays = Number(req.query["days"] ?? 30);
     const days  = Math.min(requestedDays, maxDays);

@@ -117,6 +117,22 @@ export const PLAN_LIMITS: Record<string, PlanLimits> = Object.fromEntries(
   Object.entries(PLAN_DEFINITIONS).map(([k, v]) => [k, v.limits])
 );
 
+/**
+ * Profondeur d'historique effectivement due : celle du plan, relevee par les add-ons de retention
+ * (retention90d => 90 j, retention365d => 365 j). Source unique pour /api/me, /api/addons et les
+ * routes d'historique (avant : plafond fixe a 90 j pour tous, le pack 90 j n'avait aucun effet).
+ */
+export function effectiveRetentionDays(
+  plan: string,
+  addons: Record<string, boolean | number> | null | undefined,
+): number {
+  const base = PLAN_LIMITS[String(plan ?? "").toLowerCase()]?.retention ?? PLAN_LIMITS["standard"]?.retention ?? 30;
+  const a = addons ?? {};
+  if (a["retention365d"]) return Math.max(base, 365);
+  if (a["retention90d"]) return Math.max(base, 90);
+  return base;
+}
+
 export const PLAN_AI_CREDITS: Record<string, number> = Object.fromEntries(
   Object.entries(PLAN_DEFINITIONS).map(([k, v]) => [k, v.aiCredits])
 );

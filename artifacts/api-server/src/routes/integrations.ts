@@ -1,6 +1,6 @@
 import { webhookUrlError } from "../lib/webhook-url.js";
 import { safeOutboundFetch, publicOutboundError } from "../lib/safe-outbound-fetch.js";
-import { Router, type Request } from "express";
+import { Router, type Request, type RequestHandler } from "express";
 import { safeErrMsg } from "../lib/safe-error.js";
 import crypto from "crypto";
 import { requireAdmin } from "../middlewares/requireAdmin.js";
@@ -10,6 +10,7 @@ import {
   processIncomingWebhook, getIntegrationLimit, SUPPORTED_EVENTS,
 } from "../services/integrations-service.js";
 import { logger } from "../lib/logger.js";
+import { EMITTED_EVENTS, findUnsupportedEvents, normalizeAutomationEvent } from "../services/automation-capabilities.js";
 import { pool } from "@workspace/db";
 
 const router = Router();
@@ -21,6 +22,25 @@ type OrgReq = Request & {
 const org  = (req: Request): string => (req as OrgReq).orgId ?? "default";
 const plan = (req: Request): string => ((req as unknown as { me?: { plan?: string } }).me?.plan ?? "Pro");
 const db   = (req: Request) => (req as OrgReq).orgDb.bind(req as OrgReq);
+// D-07 : une nouvelle connexion ne peut s'abonner qu'aux evenements que le backend emet
+// reellement ; sinon elle ne se declencherait jamais (faux succes a l'activation).
+const requireEmittedEvents: RequestHandler = (req, res, next) => {
+  const events = (req.body as { events?: unknown } | undefined)?.events;
+  const unsupported = findUnsupportedEvents(events);
+  if (unsupported.length) {
+    res.status(400).json({
+      error: `Événement(s) non émis par FlowPoint pour l'instant : ${unsupported.join(", ")}.`,
+      code: "UNSUPPORTED_EVENT",
+      unsupported,
+      supported: EMITTED_EVENTS,
+    });
+    return;
+  }
+  if (Array.isArray(events)) {
+    req.body.events = [...new Set(events.map(e => (String(e) === "*" ? "*" : normalizeAutomationEvent(e))))];
+  }
+  next();
+};
 
 // ── GET /api/integrations ──────────────────────────────────────────────────────
 router.get("/integrations", async (req, res) => {
@@ -59,7 +79,8 @@ router.get("/integrations/templates", async (_req, res) => {
 
 // ── GET /api/integrations/events ───────────────────────────────────────────────
 router.get("/integrations/events", (_req, res) => {
-  res.json({ events: SUPPORTED_EVENTS });
+  // `emitted` = evenements reellement emis automatiquement ; `events` = liste historique declaree.
+  res.json({ events: SUPPORTED_EVENTS, emitted: EMITTED_EVENTS });
 });
 
 // ── GET /api/integrations/automation-logs ─────────────────────────────────────
@@ -130,9 +151,11 @@ router.get("/integrations/zapier", async (req, res) => {
 });
 
 // ── Zapier / Make connect require zapierIntegration add-on ──────────────────
-router.post("/integrations/zapier/connect", requireAddon("zapierIntegration", "Zapier/Make Integration"), async (req, res) => {
+router.post("/integrations/zapier/connect", requireAddon("zapierIntegration", "Zapier/Make Integration"), requireEmittedEvents, async (req, res) => {
   const { webhookUrl, events = [], name = "Zapier Integration" } = req.body as { webhookUrl?: string; events?: string[]; name?: string };
   if (!webhookUrl) { res.status(400).json({ error: "webhookUrl requis" }); return; }
+  const urlErr = webhookUrlError(webhookUrl, { httpsOnly: true });
+  if (urlErr) { res.status(400).json({ error: urlErr }); return; }
   try {
     const intg = await createIntegration(org(req), plan(req), {
       name, type: "outgoing", platform: "zapier", endpointUrl: webhookUrl, events,
@@ -157,11 +180,13 @@ router.get("/integrations/make", async (req, res) => {
 });
 
 // ── POST /api/integrations/make/connect ───────────────────────────────────────
-router.post("/integrations/make/connect", requireAddon("zapierIntegration", "Zapier/Make Integration"), async (req, res) => {
+router.post("/integrations/make/connect", requireAddon("zapierIntegration", "Zapier/Make Integration"), requireEmittedEvents, async (req, res) => {
   const { webhookUrl, events = [], name = "Make Integration", scenarioName } = req.body as {
     webhookUrl?: string; events?: string[]; name?: string; scenarioName?: string;
   };
   if (!webhookUrl) { res.status(400).json({ error: "webhookUrl requis" }); return; }
+  const urlErr = webhookUrlError(webhookUrl, { httpsOnly: true });
+  if (urlErr) { res.status(400).json({ error: urlErr }); return; }
   try {
     const intg = await createIntegration(org(req), plan(req), {
       name, type: "outgoing", platform: "make", endpointUrl: webhookUrl, events,
@@ -185,7 +210,7 @@ router.post("/integrations/connections", (req, res, next) => {
   if (platform === "zapier" || platform === "make") { zapierMakeGate(req, res, next); return; }
   if (platform === "custom" || platform === "webhook") { advancedWebhooksGate(req, res, next); return; }
   next();
-}, async (req, res) => {
+}, requireEmittedEvents, async (req, res) => {
   const { name, platform, endpointUrl, events = [], headers = {}, retryEnabled = true, maxRetries = 3 } = req.body as {
     name?: string; platform?: string; endpointUrl?: string;
     events?: string[]; headers?: Record<string, string>;
