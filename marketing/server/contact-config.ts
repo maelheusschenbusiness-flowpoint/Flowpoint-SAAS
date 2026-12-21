@@ -12,3 +12,24 @@ export function getContactRecipient(
   }
   return result.data;
 }
+
+/**
+ * Adresse d'expedition du formulaire de contact. RESEND_FROM_EMAIL peut etre une
+ * adresse seule (`noreply@flowpoint.pro`) ou deja de la forme `Nom <adresse>` :
+ * on n'en extrait que l'adresse, puis on ajoute UNE seule fois le libelle. Avant,
+ * une valeur `Nom <adresse>` produisait `Flowpoint Contact <Nom <adresse>>`, rejete
+ * par Resend (422).
+ */
+export function getContactSender(
+  value: string | null | undefined,
+  label = "Flowpoint Contact",
+): string {
+  const raw = (value ?? "").trim() || "support@flowpoint.pro";
+  const bracketed = raw.match(/<([^<>]+)>\s*$/);
+  const address = (bracketed ? bracketed[1]! : raw).trim();
+  const result = z.string().email().safeParse(address);
+  if (!result.success) {
+    throw new Error("RESEND_FROM_EMAIL must be an email address or 'Name <email>'.");
+  }
+  return `${label} <${result.data}>`;
+}
