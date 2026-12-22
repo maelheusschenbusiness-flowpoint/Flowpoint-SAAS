@@ -80,6 +80,8 @@ import localPresenceOptimizerRouter from "./local-presence-optimizer.js";
 import gbpPerformanceRouter from "./gbp-performance.js";
 // [portage:seoContentDecayRadar:import]
 import seoContentDecayRadarRouter from "./seo-content-decay-radar.js";
+// [beta2:aiContentStrategist]
+import contentStrategistRouter from "./content-strategist.js";
 
 import securityRouter from "./security.js";
 import { qaFixturesRouter, publicQaRouter, isQaFixturesEnabled } from "./qa-fixtures.js";
@@ -301,5 +303,7 @@ router.use(localPresenceOptimizerRouter);
 router.use(gbpPerformanceRouter);
 // [portage:seoContentDecayRadar]
 router.use(seoContentDecayRadarRouter);
+// [beta2:aiContentStrategist]
+router.use(contentStrategistRouter);
 
 export default router;

@@ -38,7 +38,7 @@ Autres décisions : `keywordDomination` achetable Pro/Ultra ; `behavioralAI` 34 
 | Clé | Nom | Type | Prix | Statut catalogue | Achat possible (forfaits) | Inclus dans | État fonctionnel | Preuve | Dépendance externe |
 |---|---|---|---|---|---|---|---|---|---|
 | `keywordDomination` | Keyword Domination Engine | add-on payant | 39 €/mois | available | pro,ultra | — | Fonctionnel | Panneau + /keywords/domination ; isolation par org, difficulté inconnue explicite | DataForSEO (positions) |
-| `aiContentStrategist` | AI Content Strategist | add-on payant | 34 €/mois | coming_soon | — | — | Inchangé (hors périmètre bêta 2.0) | Certifications antérieures (PR #505, #516, #529, #530, #575) non rejouées | — |
+| `aiContentStrategist` | AI Content Strategist | add-on payant | 34 €/mois | available | pro,ultra | — | Fonctionnel | `/api/content-strategist` : stratégie IA à partir des mots-clés suivis, GSC et audits ; chiffres calculés côté serveur, 422 sans donnée, 503 sans fournisseur IA ; persistance RLS par organisation ; tests sur PostgreSQL réel | Fournisseur IA (clé API) + crédits IA du plan |
 | `seoContentDecayRadar` | SEO Content Decay Radar | add-on payant | 12 €/mois | available | standard,pro,ultra | — | Fonctionnel | Radar + migration gsc_page_data + fenêtre 56 j ; garde de prix | Données GSC réelles |
 | `seoChangeImpact` | SEO Change Impact | add-on payant | 15 €/mois | available | standard,pro,ultra | — | Fonctionnel | Comparaison d'audits mesurée | - |
 | `technicalSeoFixVerification` | Technical SEO Fix Verification | add-on payant | 19 €/mois | available | standard,pro,ultra | — | Fonctionnel | Comparaison de deux audits comparables | - |
@@ -67,8 +67,8 @@ Autres décisions : `keywordDomination` achetable Pro/Ultra ; `behavioralAI` 34 
 
 | Clé | Nom | Type | Prix | Statut catalogue | Achat possible (forfaits) | Inclus dans | État fonctionnel | Preuve | Dépendance externe |
 |---|---|---|---|---|---|---|---|---|---|
-| `agencyPacks` | Agency Reporting Packs | add-on payant | 49 €/mois | coming_soon | — | — | Partiel | Packs, PDF, portail, planification, consolidation ; coming_soon | Envoi e-mail réel non certifié |
-| `aiExecutiveReport` | AI Executive Reporting | add-on payant | 24 €/mois | coming_soon | — | — | Partiel (fail-closed sans clé IA) | Route /reports/ai-executive-summary persistée, quotas, PDF ; 422 sans donnée réelle ; 503 sans clé IA | Fournisseur IA ; GA4/GSC pour les mesures |
+| `agencyPacks` | Agency Reporting Packs | add-on payant | 49 €/mois | available | pro,ultra | — | Fonctionnel | Packs de 3 rapports, rapport multi-sites, PDF, portail client, planification et « Envoyer maintenant » par e-mail ; test PostgreSQL bout en bout | Resend (RESEND_API_KEY) ; PUBLIC_URL ; AGENCY_REPORT_SCHEDULER_ENABLED=true pour les envois automatiques |
+| `aiExecutiveReport` | AI Executive Reporting | add-on payant | 24 €/mois | available | pro,ultra | — | Fonctionnel (fail-closed sans clé IA) | Synthèse IA persistée, PDF, envoi e-mail ; 422 sans donnée réelle ; 503 sans clé IA ; 402 sans crédits IA ; test PostgreSQL bout en bout | Fournisseur IA ; Resend ; GA4/GSC facultatifs pour les mesures |
 | `agencyPortfolioPriorities` | Agency Portfolio Priorities | add-on payant | 19 €/mois | available | standard,pro,ultra | — | Fonctionnel | Priorités par audit ; clics GSC "—" sans GSC | GSC (clics) |
 
 ## AI Intelligence (2 cartes)

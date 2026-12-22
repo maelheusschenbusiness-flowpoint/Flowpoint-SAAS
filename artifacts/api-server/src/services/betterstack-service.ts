@@ -5,7 +5,10 @@ import { checkQuota } from "./billing-service.js";
 import { BS_OWNERSHIP_TABLE } from "./init-bs-ownership.js";
 import { fetchBorne, DELAIS } from "../lib/fetch-borne.js";
 
-const BS_BASE = "https://uptime.betterstack.com/api/v2";
+// L'adresse du fournisseur n'est surchargeable QUE sous NODE_ENV=test (faux serveur HTTP des tests de contrat).
+const BS_BASE = (process.env["NODE_ENV"] === "test" && process.env["BETTERSTACK_API_BASE_URL"])
+  ? String(process.env["BETTERSTACK_API_BASE_URL"]).replace(/\/+$/, "")
+  : "https://uptime.betterstack.com/api/v2";
 const TOKEN = process.env.BETTERSTACK_API_TOKEN;
 
 // ── In-memory cache ────────────────────────────────────────────────────────────
@@ -73,6 +76,7 @@ export interface BSMonitor {
     url: string;
     name: string;
     pronunciation_name?: string;
+    pronounceable_name?: string;
     monitor_type: string;
     status: string;
     required_keyword?: string;
@@ -256,11 +260,87 @@ export class AppartenanceNonEnregistrable extends Error {
  * Jete si la table est illisible : sans compte fiable, on ne cree pas.
  */
 async function compterMoniteurs(orgId: string): Promise<number> {
+  // Plafond du forfait = moniteurs natifs + moniteurs Better Stack de l'organisation (une seule enveloppe,
+  // packs +10 / +50 compris) : creer cote Better Stack ne contourne pas le plafond des moniteurs natifs.
   const r = await pool.query<{ n: string }>(
-    `SELECT COUNT(*)::int AS n FROM ${BS_OWNERSHIP_TABLE} WHERE org_id = $1`,
+    `SELECT (SELECT COUNT(*) FROM ${BS_OWNERSHIP_TABLE} WHERE org_id = $1)
+          + (SELECT COUNT(*) FROM monitors WHERE org_id::text = $1) AS n`,
     [orgId]
   );
   return Number(r.rows[0]?.n ?? 0);
+}
+
+/** Regions de controle acceptees par Better Stack (Uptime API v2 : `regions`). */
+export const BS_REGIONS = ["us", "eu", "as", "au"] as const;
+
+/** Erreur de validation portant son statut (400) : rien n'est envoye a Better Stack. */
+export class ChargeMoniteurInvalide extends Error {
+  readonly statusCode = 400;
+  constructor(message: string) { super(message); this.name = "ChargeMoniteurInvalide"; }
+}
+
+/**
+ * Valide et reduit la charge d'un moniteur aux seuls attributs autorises. Jamais de recopie du corps client :
+ * un attribut inconnu n'atteint pas le compte Better Stack partage (et facture a FlowPoint).
+ */
+export function assainirChargeMoniteur(input: Record<string, unknown>, partielle = false): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (input["url"] !== undefined || !partielle) {
+    let parsed: URL | null = null;
+    try { parsed = new URL(String(input["url"] ?? "")); } catch { parsed = null; }
+    if (!parsed || !["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password) {
+      throw new ChargeMoniteurInvalide("url must be a valid http(s) address without credentials");
+    }
+    out["url"] = parsed.toString();
+  }
+  if (input["name"] !== undefined || input["pronounceable_name"] !== undefined || input["pronunciation_name"] !== undefined || !partielle) {
+    const name = String(input["name"] ?? input["pronounceable_name"] ?? input["pronunciation_name"] ?? "").trim();
+    if (!name || name.length > 120) throw new ChargeMoniteurInvalide("name is required (120 characters max)");
+    out["pronounceable_name"] = name; // attribut documente de l'API Uptime v2 (le nom affiche)
+  }
+  if (input["monitor_type"] !== undefined) {
+    if (!["status", "keyword", "ping"].includes(String(input["monitor_type"]))) throw new ChargeMoniteurInvalide("monitor_type must be status, keyword or ping");
+    out["monitor_type"] = String(input["monitor_type"]);
+  }
+  if (input["check_frequency"] !== undefined) {
+    const f = Number(input["check_frequency"]);
+    if (!Number.isInteger(f) || f < 60 || f > 86_400) throw new ChargeMoniteurInvalide("check_frequency must be a whole number of seconds between 60 and 86400");
+    out["check_frequency"] = f;
+  }
+  if (input["regions"] !== undefined) {
+    const regions = input["regions"];
+    if (!Array.isArray(regions) || regions.length === 0 || regions.length > BS_REGIONS.length
+        || regions.some(r => !(BS_REGIONS as readonly string[]).includes(String(r))) || new Set(regions.map(String)).size !== regions.length) {
+      throw new ChargeMoniteurInvalide(`regions must be a non-empty list of distinct values among ${BS_REGIONS.join(", ")}`);
+    }
+    out["regions"] = regions.map(String);
+  }
+  if (input["required_keyword"] !== undefined) out["required_keyword"] = String(input["required_keyword"]).slice(0, 200);
+  for (const k of ["verify_ssl", "follow_redirects"] as const) {
+    if (input[k] !== undefined) {
+      if (typeof input[k] !== "boolean") throw new ChargeMoniteurInvalide(`${k} must be a boolean`);
+      out[k] = input[k];
+    }
+  }
+  return out;
+}
+
+/**
+ * Annulation de l'abonnement : met en pause les moniteurs Better Stack de l'organisation (reversible, sans
+ * perte d'historique). Appelee quand plus aucun des deux add-ons de monitoring n'est actif. Best effort :
+ * une panne du fournisseur ne bloque jamais la desactivation de l'add-on. Retourne le nombre de pauses reussies.
+ */
+export async function pauseOrgMonitorsOnDeactivation(orgId: string): Promise<number> {
+  if (!isBSConfigured()) return 0;
+  let ids: Set<string>;
+  try { ids = await monitorsDeLOrganisation(orgId); } catch { return 0; }
+  let ok = 0;
+  for (const id of ids) {
+    try { await bsRequest<unknown>(`/monitors/${encodeURIComponent(id)}/pause`, { method: "POST" }); ok++; }
+    catch (err) { logger.warn({ err: (err as Error)?.message, orgId }, "[BS] pause a l'annulation impossible"); }
+  }
+  cache.delete(`monitors:${orgId}`);
+  return ok;
 }
 
 export async function createMonitor(orgId: string, payload: {
@@ -277,6 +357,7 @@ export async function createMonitor(orgId: string, payload: {
   // native passe par canAdmin + checkQuota + relecture atomique ; celle-ci ne
   // passait par rien. Mesure du 17/10/2026 : une organisation pouvait creer un
   // nombre illimite de moniteurs payants.
+  const charge = assainirChargeMoniteur(payload as unknown as Record<string, unknown>);
   const { limit, plan } = await checkQuota("monitors", orgId);
   let deja: number;
   try {
@@ -292,7 +373,7 @@ export async function createMonitor(orgId: string, payload: {
 
   const res = await bsRequest<BSSingleResponse<BSMonitor>>("/monitors", {
     method: "POST",
-    body: JSON.stringify({ data: { type: "monitor", attributes: payload } }),
+    body: JSON.stringify({ data: { type: "monitor", attributes: charge } }),
   });
   cache.delete(`monitors:${orgId}`);
 
@@ -314,9 +395,11 @@ export async function createMonitor(orgId: string, payload: {
 
 export async function updateMonitor(bsId: string, orgId: string, attrs: Partial<BSMonitor["attributes"]>): Promise<BSMonitor> {
   await exigerAppartenance(bsId, orgId);
+  const charge = assainirChargeMoniteur(attrs as Record<string, unknown>, true);
+  if (Object.keys(charge).length === 0) throw new ChargeMoniteurInvalide("no updatable attribute provided");
   const res = await bsRequest<BSSingleResponse<BSMonitor>>(`/monitors/${bsId}`, {
     method: "PATCH",
-    body: JSON.stringify({ data: { type: "monitor", attributes: attrs } }),
+    body: JSON.stringify({ data: { type: "monitor", attributes: charge } }),
   });
   cache.delete(`monitors:${orgId}`);
   return res.data;
@@ -587,7 +670,7 @@ async function syncMonitorsToDB(monitors: BSMonitor[], orgId: string): Promise<v
           synced_at = NOW(),
           updated_at = NOW()
       `, [
-        `bs_${m.id}`, orgId, m.id, a.pronunciation_name || a.url || 'Monitor', a.url, a.monitor_type, a.status,
+        `bs_${m.id}`, orgId, m.id, a.pronounceable_name || a.pronunciation_name || a.name || a.url || 'Monitor', a.url, a.monitor_type, a.status,
         a.check_frequency, JSON.stringify(a.regions || []), a.paused,
         // Disponibilite inconnue : NULL, jamais 100 %.
         (a.uptime_percentage !== undefined && a.uptime_percentage !== null && String(a.uptime_percentage).trim() !== "" && Number.isFinite(Number(a.uptime_percentage)))
