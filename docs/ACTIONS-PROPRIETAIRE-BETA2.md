@@ -13,7 +13,8 @@ Avec le second compte (`maelheusschen07-ship-it`) : approuver les PR #631 (inté
 3. Copier **Client ID** et **Client secret**.
 4. Onglet **Distribution** : « Begin publishing » et accepter l'Acceptable Use Policy (sinon aucune installation hors comptes de test).
 5. Render > service `flowpoint-main-fra` > Environment : coller `HUBSPOT_CLIENT_ID` et `HUBSPOT_CLIENT_SECRET`. Vérifier que `CRM_OAUTH_REDIRECT_BASE` vaut `https://app.flowpoint.pro` (la variable existe déjà).
-6. `CRM_TOKEN_ENCRYPTION_KEY` (64 caractères hexadécimaux) : Claude la génère et la pose directement dans Render avec votre autorisation, sans jamais l'afficher.
+6. `CRM_TOKEN_ENCRYPTION_KEY` : déjà posée par Claude (22/12) sur `flowpoint-main-fra`, jamais affichée.
+7. **Garde de vente** : `crmIntegration` reste « bientôt disponible » tant que ces trois variables ne sont pas toutes présentes et valides (code `isHubspotConfigured`). Dès qu'elles sont posées, un déploiement de `flowpoint-main-fra` le rend achetable : aucun changement de code.
 Remarque : l'URL du webhook HubSpot (temps réel) est encore celle du service de test dans le projet HubSpot ; elle ne se change qu'avec l'outil en ligne de commande HubSpot. Elle n'est pas nécessaire pour la bêta : la synchronisation manuelle suffit.
 
 ## 3. Stripe LIVE — 5 prix mensuels récurrents en euros (≈ 10 min)

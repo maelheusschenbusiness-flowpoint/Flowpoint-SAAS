@@ -10,6 +10,13 @@ export default defineConfig({
     },
   },
   test: {
+    // crmIntegration n'est vendable que si HubSpot est configure (plans.ts isHubspotConfigured) : les tests de
+    // catalogue supposent la configuration de production complete.
+    env: {
+      HUBSPOT_CLIENT_ID: "test-client-id",
+      HUBSPOT_CLIENT_SECRET: "test-client-secret",
+      CRM_TOKEN_ENCRYPTION_KEY: "ab".repeat(32),
+    },
     // Run only files that are self-contained (pure functions / no live DB required)
     include: [
       "src/routes/billing-verify-plan-guard.test.ts",
@@ -97,6 +104,7 @@ export default defineConfig({
       "src/lib/plans.test.ts",
       // Catalogue d'add-ons : test bloquant contre addon-catalog.reference.json
       "src/lib/addon-catalog-reference.test.ts",
+      "src/lib/hubspot-sale-gate.test.ts",
       // aiWorkspaceLaunch retire (24/11/2026) : 410 ADDON_REMOVED sur add-on et routes residuelles, assistant retire
       "src/routes/addon-ai-workspace-launch-removed.test.ts",
       // Droits acquis : keywordDomination Ultra conserve pour les organisations anterieures a la matrice

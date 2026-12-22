@@ -569,6 +569,21 @@ export const COMING_SOON_ADDONS = new Set<string>([
 ]);
 
 /**
+ * crmIntegration n'est vendable que si HubSpot est REELLEMENT configure : application OAuth (client id +
+ * secret) et cle de chiffrement des jetons (32 octets en hexadecimal). Sinon l'achat serait possible alors que
+ * la connexion repondrait 503 « non configure » : l'add-on reste « bientot disponible » jusqu'a la pose des
+ * variables Render, puis devient vendable au demarrage suivant (aucun changement de code).
+ */
+export function isHubspotConfigured(env: Record<string, string | undefined> = process.env): boolean {
+  return Boolean(
+    env["HUBSPOT_CLIENT_ID"]?.trim() &&
+    env["HUBSPOT_CLIENT_SECRET"]?.trim() &&
+    /^[0-9a-fA-F]{64}$/.test(env["CRM_TOKEN_ENCRYPTION_KEY"] ?? ""),
+  );
+}
+if (!isHubspotConfigured()) COMING_SOON_ADDONS.add("crmIntegration");
+
+/**
  * Audit fonctionnel (2026-08-24) — critère BETA :
  * "route réelle, activable, mais partielle ou dépendante d'une intégration externe."
  *
