@@ -37,8 +37,12 @@ describe("remise en vente : marketIntelligence, aiCro, revenueLeak, behavioralAI
     expect(getAddonAvailability("aiGbpPosting")).toBe("coming_soon");
     expect(() => createBillingQuote({ plan: "pro", addons: { aiGbpPosting: true } } as never)).toThrowError("ADDON_COMING_SOON");
   });
-  it("crmIntegration reste coming_soon", () => {
-    expect(getAddonAvailability("crmIntegration")).toBe("coming_soon");
+  it("crmIntegration : remis en vente (available), achetable Standard/Pro/Ultra, devis accepte", () => {
+    expect(COMING_SOON_ADDONS.has("crmIntegration")).toBe(false);
+    expect(getAddonAvailability("crmIntegration")).toBe("available");
+    for (const plan of ["standard", "pro", "ultra"]) expect(isPlanAllowedAddon(plan, "crmIntegration")).toBe(true);
+    const q = createBillingQuote({ plan: "pro", addons: { crmIntegration: true } } as never);
+    expect(q.lines.find(l => l.key === "crmIntegration")!.amountMinor).toBe(2900);
   });
 });
 

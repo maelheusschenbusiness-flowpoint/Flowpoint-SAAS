@@ -91,7 +91,7 @@ const _ADDON_PRESENTATION: Record<string, { icon: string; unit: string }> = {
   crmIntegration:        { icon: "🤝", unit: "CRM intégré"           },
   // ── Enterprise ─────────────────────────────────────────────────────────────
   customDomain:          { icon: "🌐", unit: "domaine personnalisé"  },
-  ssoEnterprise:         { icon: "🔑", unit: "SSO SAML/OIDC"        },
+  ssoEnterprise:         { icon: "🔑", unit: "SSO SAML 2.0"        },
   // ── Packs audits / exports ─────────────────────────────────────────────────
   auditsPack200:         { icon: "🔍", unit: "+200 audits"           },
   auditsPack1000:        { icon: "🔍", unit: "+1 000 audits"         },

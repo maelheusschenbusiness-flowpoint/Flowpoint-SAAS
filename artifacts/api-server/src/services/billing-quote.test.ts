@@ -203,8 +203,8 @@ describe("billing quote — addon lifecycle guards (P0)", () => {
     }
   });
 
-  it("blocks slaMonitoring, crmIntegration, ssoEnterprise explicitly", () => {
-    for (const key of ["slaMonitoring", "crmIntegration", "ssoEnterprise"]) {
+  it("blocks aiGbpPosting, customDomain explicitly", () => {
+    for (const key of ["aiGbpPosting", "customDomain"]) {
       expect(
         () => createBillingQuote({ plan: "ultra", addons: { [key]: true } }),
       ).toThrow("ADDON_COMING_SOON");
@@ -234,8 +234,7 @@ describe("billing quote — addon lifecycle guards (P0)", () => {
   });
 
   it("blocks an addon that is not purchasable on the chosen plan", () => {
-    // ssoEnterprise is coming_soon so skip it.
-    // Find an addon that is ONLY in ultra's allowed set, not standard.
+        // Find an addon that is ONLY in ultra's allowed set, not standard.
     const ultraOnlyKey = [...(PLAN_ALLOWED_ADDONS["ultra"] ?? [])].find(
       k => !PLAN_ALLOWED_ADDONS["standard"]?.has(k) && !COMING_SOON_ADDONS.has(k) && !REMOVED_ADDONS.has(k),
     );
@@ -256,7 +255,7 @@ describe("billing quote — addon lifecycle guards (P0)", () => {
 
   it("never charges a coming_soon addon even if rawQuantity is truthy (guard fires first)", () => {
     expect(
-      () => createBillingQuote({ plan: "ultra", addons: { slaMonitoring: 3 } }),
+      () => createBillingQuote({ plan: "ultra", addons: { customDomain: 3 } }),
     ).toThrow("ADDON_COMING_SOON");
   });
 });

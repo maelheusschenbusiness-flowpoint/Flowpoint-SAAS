@@ -319,6 +319,10 @@
           Continuer avec Google
         </button>
 
+        <button type="button" class="fp-btn fp-btn-oauth" id="fp-sso-btn" style="margin-top:8px">
+          Connexion SSO entreprise (SAML)
+        </button>
+
       </div>
 
     </div>
@@ -388,9 +392,28 @@
         missing_code         : 'Connexion annul\u00E9e.',
         access_denied        : 'Acc\u00E8s refus\u00E9.',
         github_auth_failed   : '\u00C9chec de la connexion GitHub. R\u00E9essayez.',
+        sso_unavailable      : 'SSO indisponible pour cette adresse. Utilisez le lien de connexion par e-mail.',
+        sso_invalid_response : 'R\u00E9ponse SSO invalide ou expir\u00E9e. Recommencez la connexion.',
+        sso_relay_mismatch   : 'Session SSO expir\u00E9e. Recommencez la connexion.',
+        sso_not_a_member     : 'Ce compte n\u2019est pas membre de l\u2019organisation. Demandez une invitation \u00E0 un administrateur.',
+        sso_not_provisioned  : 'Compte inconnu. Demandez une invitation \u00E0 un administrateur.',
+        sso_domain_mismatch  : 'Adresse e-mail hors du domaine de l\u2019organisation.',
+        sso_seats_full       : 'Nombre de si\u00E8ges atteint pour cette organisation.',
+        sso_account_inactive : 'Compte inactif ou suspendu.',
       };
       showError(msgs[e] || 'Erreur\u00a0: ' + e.replace(/_/g, ' ') + '.');
       history.replaceState({}, '', '/login.html');
+    })();
+
+    /* ── SSO entreprise (SAML) : l'organisation est retrouvee par le domaine de l'e-mail ── */
+    (function () {
+      var b = document.getElementById('fp-sso-btn');
+      if (!b) return;
+      b.addEventListener('click', function () {
+        var em = (document.getElementById('fp-email').value || '').trim();
+        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)) { showError('Saisissez votre adresse e-mail professionnelle pour le SSO.'); return; }
+        window.location.href = '/api/sso/saml/start?email=' + encodeURIComponent(em);
+      });
     })();
 
     /* ── Magic link form ── */

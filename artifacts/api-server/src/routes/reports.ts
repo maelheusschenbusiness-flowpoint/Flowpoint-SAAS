@@ -7,7 +7,7 @@ import { canWrite, canAdmin } from "../middlewares/requireRole.js";
 import { logger } from "../lib/logger.js";
 import { requireAddon } from "../middlewares/planGate.js";
 import { pool } from "@workspace/db";
-import { aiChat } from "../services/ai-provider.js";
+import { aiChat, isAnyAIProviderConfigured } from "../services/ai-provider.js";
 import { loadOrgAIPrefs, resolveAIModel } from "../services/ai-prefs.js";
 import { checkAIQuota, recordCompletedUsageDeferred, type AIModel } from "../services/ai-engine.js";
 import { buildQuotaGuidance } from "../services/ai-quota.js";
@@ -320,6 +320,36 @@ router.patch("/reports/agency-packs/schedules/:id", requireAddon("agencyPacks", 
   }
 });
 
+router.post("/reports/agency-packs/schedules/:id/send-now", requireAddon("agencyPacks", "Agency Reporting Packs"), reportRateLimit, canWrite, async (req, res) => {
+  try { getAgencyPublicBaseUrl(); }
+  catch (error) {
+    const code = error instanceof Error ? error.message : "AGENCY_PUBLIC_URL_REQUIRED";
+    res.status(503).json({ error: "Configurez PUBLIC_URL ou PUBLIC_BASE_URL avant d’envoyer un rapport.", code });
+    return;
+  }
+  try {
+    const found = await db(req)(
+      `SELECT id, org_id, client_name, recipient_email, audit_ids, cron_expression, timezone
+         FROM agency_report_schedules WHERE id=$1 AND org_id=$2`,
+      [req.params.id, org(req)],
+    );
+    const row = found.rows[0];
+    if (!row) { res.status(404).json({ error: "Planification introuvable." }); return; }
+    const { deliverAgencyReportSchedule } = await import("../services/agency-report-scheduler.js");
+    const outcome = await deliverAgencyReportSchedule(row as never, new Date(), { manual: true });
+    if (outcome.status === "delivered") { res.json({ ok: true, delivered: true, reportId: outcome.reportId }); return; }
+    const notConfigured = outcome.error === "NO_EMAIL_TRANSPORT";
+    res.status(notConfigured ? 503 : outcome.error === "AGENCY_ADDON_INACTIVE" ? 402 : 502).json({
+      ok: false, delivered: false,
+      code: notConfigured ? "EMAIL_NOT_CONFIGURED" : "AGENCY_DELIVERY_FAILED",
+      error: notConfigured ? "L’envoi d’e-mails n’est pas configuré sur ce serveur : aucun e-mail envoyé." : "L’envoi du rapport a échoué.",
+    });
+  } catch (error) {
+    logger.warn({ err: error, orgId: org(req) }, "[reports] agency send-now failed");
+    res.status(503).json({ error: "Envoi impossible pour le moment." });
+  }
+});
+
 router.post("/reports/agency-packs/portals", requireAddon("agencyPacks", "Agency Reporting Packs"), canWrite, async (req, res) => {
   const clientName = typeof req.body?.clientName === "string" ? req.body.clientName.trim().slice(0, 160) : "";
   const reportIds: string[] = Array.isArray(req.body?.reportIds)
@@ -438,7 +468,7 @@ router.post("/reports/ai-executive-summary", reportRateLimit, canWrite, requireA
     }
     const [audits, monitors, priorReports, ga4Overview, searchConsolePages] = await Promise.all([
       db(req)(`SELECT url, score, status, created_at FROM audits WHERE org_id=$1 ORDER BY created_at DESC LIMIT 8`, [orgId]),
-      db(req)(`SELECT name, url, status, uptime, response_time FROM monitors WHERE org_id=$1 ORDER BY name LIMIT 12`, [orgId]),
+      db(req)(`SELECT name, url, status, uptime, latency AS response_time FROM monitors WHERE org_id=$1 ORDER BY name LIMIT 12`, [orgId]),
       db(req)(`SELECT name, template_key, date FROM reports WHERE org_id=$1 ORDER BY date DESC LIMIT 5`, [orgId]),
       getGA4Overview(orgId, "30daysAgo", "yesterday").catch(() => ({ rows: [], totals: [] })),
       getTopPages(orgId, 5, 28).catch(() => []),
@@ -458,6 +488,11 @@ router.post("/reports/ai-executive-summary", reportRateLimit, canWrite, requireA
     const hasExternalAnalytics = facts.analytics.ga4.status === "observed" || facts.analytics.searchConsole.status === "observed";
     if (!facts.measured.auditsIncluded && !facts.measured.monitorsIncluded && !hasExternalAnalytics) {
       res.status(422).json({ error: "Ajoutez des audits, monitors ou données analytiques avant de générer une synthèse.", code: "NO_REAL_DATA" });
+      return;
+    }
+    // Sans aucune clé fournisseur : echec explicite (503), rien n'est persiste ni debite.
+    if (!isAnyAIProviderConfigured()) {
+      res.status(503).json({ error: "Le service IA n’est pas configuré sur ce serveur : aucune synthèse n’a été générée.", code: "AI_NOT_CONFIGURED" });
       return;
     }
     stage = "ai";
@@ -507,11 +542,12 @@ router.post("/reports/ai-executive-summary", reportRateLimit, canWrite, requireA
         return;
       }
       await client.query(
-        `INSERT INTO reports (id, org_id, name, type, template_key, date, pages, shared, audit_id, white_label, pdf_ready, meeting_notes_json, date_start, date_end, created_by)
-         VALUES ($1,$2,$3,'PDF','executive',$4,0,false,'',false,true,$5,'','',$6)`,
+        `INSERT INTO reports (id, org_id, name, type, template_key, date, pages, shared, audit_id, white_label, pdf_ready, meeting_notes_json, generation_metadata_json, date_start, date_end, created_by)
+         VALUES ($1,$2,$3,'PDF','executive',$4,0,false,'',false,true,$5,$7,'','',$6)`,
         [reportId, orgId, reportName, new Date().toISOString(),
           JSON.stringify([{ title: `${reportSubject} — ${summary.headline}`.slice(0, 200), date: new Date().toISOString(), notes: note }]),
-          (req as any).orgContext?.userId || (req as any).orgContext?.email || null]
+          (req as any).orgContext?.userId || (req as any).orgContext?.email || null,
+          JSON.stringify({ source: "ai_executive", subject: reportSubject, summary })]
       );
       await client.query("COMMIT"); txActive = false;
     } catch (err) {
@@ -529,6 +565,49 @@ router.post("/reports/ai-executive-summary", reportRateLimit, canWrite, requireA
       code: aiFailure ? "AI_EXECUTIVE_FAILED" : "EXECUTIVE_REPORT_UNAVAILABLE",
     });
   }
+});
+
+// Envoi par e-mail d'une synthese exécutive IA deja persistee (mailer/Resend reel ; echec explicite sans transport).
+router.post("/reports/ai-executive-summary/:id/email", reportRateLimit, canWrite, requireAddon("aiExecutiveReport", "AI Executive Reporting"), async (req, res) => {
+  const to = typeof req.body?.to === "string" ? req.body.to.trim().slice(0, 254) : "";
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) {
+    res.status(400).json({ error: "Adresse e-mail destinataire invalide.", code: "INVALID_RECIPIENT" });
+    return;
+  }
+  const orgId = org(req);
+  let row: Record<string, unknown> | undefined;
+  try {
+    const r = await db(req)(`SELECT id, name, generation_metadata_json FROM reports WHERE id=$1 AND org_id=$2`, [req.params.id, orgId]);
+    row = r.rows[0];
+  } catch (err) {
+    logger.warn({ err, orgId }, "[reports] executive email lookup failed");
+    res.status(503).json({ error: "Rapport temporairement indisponible.", code: "EXECUTIVE_REPORT_UNAVAILABLE" });
+    return;
+  }
+  if (!row) { res.status(404).json({ error: "Rapport introuvable.", code: "REPORT_NOT_FOUND" }); return; }
+  let meta: { source?: string; summary?: { headline?: string; summary?: string; priorities?: string[] } } = {};
+  try { meta = JSON.parse(String(row["generation_metadata_json"] || "{}")); } catch { /* métadonnées absentes */ }
+  const sum = meta.source === "ai_executive" ? meta.summary : undefined;
+  if (!sum || typeof sum.headline !== "string" || typeof sum.summary !== "string") {
+    res.status(409).json({ error: "Ce rapport n’est pas une synthèse exécutive IA envoyable.", code: "NOT_AN_AI_EXECUTIVE_REPORT" });
+    return;
+  }
+  const { mailer } = await import("../services/mailer.js");
+  const delivery = await mailer.sendExecutiveSummary({
+    to, reportName: String(row["name"]), headline: sum.headline, summary: sum.summary,
+    priorities: Array.isArray(sum.priorities) ? sum.priorities.filter(p => typeof p === "string") : [],
+  });
+  if (!delivery.ok) {
+    const notConfigured = delivery.error === "NO_EMAIL_TRANSPORT";
+    logger.warn({ orgId, reportId: req.params.id, error: delivery.error }, "[reports] executive email delivery failed");
+    res.status(notConfigured ? 503 : 502).json({
+      error: notConfigured ? "L’envoi d’e-mails n’est pas configuré sur ce serveur : aucun e-mail envoyé." : "L’e-mail n’a pas pu être envoyé.",
+      code: notConfigured ? "EMAIL_NOT_CONFIGURED" : "EMAIL_DELIVERY_FAILED",
+    });
+    return;
+  }
+  store.logActivity({ type: "report", label: `Synthèse exécutive envoyée par e-mail : ${String(row["name"])}`, targetId: String(row["id"]), targetType: "report", orgId, userId: String((req as any).orgContext?.userId ?? (req as any).orgContext?.email ?? "anonymous") }).catch(() => {});
+  res.json({ ok: true, sent: true, to, messageId: delivery.id ?? null });
 });
 
 // ── GET /reports/clients ──────────────────────────────────────────────────────

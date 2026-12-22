@@ -10,6 +10,13 @@ export default defineConfig({
     },
   },
   test: {
+    // crmIntegration n'est vendable que si HubSpot est configure (plans.ts isHubspotConfigured) : les tests de
+    // catalogue supposent la configuration de production complete.
+    env: {
+      HUBSPOT_CLIENT_ID: "test-client-id",
+      HUBSPOT_CLIENT_SECRET: "test-client-secret",
+      CRM_TOKEN_ENCRYPTION_KEY: "ab".repeat(32),
+    },
     // Run only files that are self-contained (pure functions / no live DB required)
     include: [
       "src/routes/billing-verify-plan-guard.test.ts",
@@ -22,6 +29,8 @@ export default defineConfig({
       "src/routes/gbp-posts-addon-gate.test.ts",
       "src/routes/gbp-posts-org-isolation.test.ts",
       "src/routes/gbp-posts-lifecycle-postgres.test.ts",
+      // SSO Enterprise : SAML 2.0 SP complet contre un IdP local (PostgreSQL reel, signatures XML reelles)
+      "src/routes/sso-saml-postgres.test.ts",
       "src/services/gbp-posting-generation.test.ts",
       "src/services/gbp-posting-publish.test.ts",
       "src/services/gbp-publish-honesty.test.ts",
@@ -95,6 +104,7 @@ export default defineConfig({
       "src/lib/plans.test.ts",
       // Catalogue d'add-ons : test bloquant contre addon-catalog.reference.json
       "src/lib/addon-catalog-reference.test.ts",
+      "src/lib/hubspot-sale-gate.test.ts",
       // aiWorkspaceLaunch retire (24/11/2026) : 410 ADDON_REMOVED sur add-on et routes residuelles, assistant retire
       "src/routes/addon-ai-workspace-launch-removed.test.ts",
       // Droits acquis : keywordDomination Ultra conserve pour les organisations anterieures a la matrice
@@ -146,6 +156,7 @@ export default defineConfig({
       // CRM Integrations : OAuth HubSpot chiffre, synchronisation, webhooks, tables CRM
       "src/services/crm-tables-db.test.ts",
       "src/services/crm/crm-hubspot.test.ts",
+      "src/services/crm/crm-addon-cancel.test.ts",
       "src/services/crm-service.test.ts",
       "src/routes/crm-readiness.test.ts",
       // Market Intelligence : ai_market_reports (absente) + generation de rapport
@@ -202,6 +213,10 @@ export default defineConfig({
       "src/services/content-decay.test.ts",
       "src/services/content-decay-strategy.test.ts",
       "src/lib/addon-seo-content-decay-radar-gate.test.ts",
+      // [beta2:aiContentStrategist]
+      "src/routes/content-strategist.db.test.ts",
+      "src/services/content-strategist.test.ts",
+      "src/tests/ai-content-strategist-ui.test.ts",
       "src/services/billing-quote.test.ts",
       "src/services/billing-schedule.test.ts",
       "src/routes/white-label.test.ts",
@@ -340,6 +355,8 @@ export default defineConfig({
       "src/services/betterstack-service-tenancy.test.ts",
       "src/services/betterstack-tenancy-db.test.ts",
       "src/services/betterstack-creation-guards-db.test.ts",
+      // Add-ons Global Monitoring + SLA Monitoring : achat, activation, droits, isolation, annulation (PG réel + faux contrat Better Stack).
+      "src/services/betterstack-addons-db.test.ts",
       "src/services/sla-targets-db.test.ts",
       "src/routes/betterstack-sla-route.test.ts",
       "src/routes/sla-addon-gate.test.ts",
@@ -349,6 +366,7 @@ export default defineConfig({
       "src/routes/agency-packs.test.ts",
       "src/routes/agency-portal.test.ts",
       "src/routes/agency-packs-postgres.test.ts",
+      "src/routes/reporting-addons-e2e-postgres.test.ts",
       "src/services/agency-reporting.test.ts",
       "src/services/agency-report-scheduler.test.ts",
       "src/services/pdf-agency-report.test.ts",

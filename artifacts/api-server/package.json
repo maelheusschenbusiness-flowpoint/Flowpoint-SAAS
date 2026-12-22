@@ -16,6 +16,7 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^0.111.0",
     "@google/genai": "^2.11.0",
+    "@node-saml/node-saml": "5.2.0",
     "@types/compression": "^1.8.1",
     "@workspace/api-zod": "workspace:*",
     "@workspace/db": "workspace:*",
@@ -61,6 +62,7 @@
     "supertest": "^7.2.2",
     "thread-stream": "3.1.0",
     "tsx": "^4.19.4",
-    "vitest": "^4.1.10"
+    "vitest": "^4.1.10",
+    "xml-crypto": "6.4.0"
   }
 }
