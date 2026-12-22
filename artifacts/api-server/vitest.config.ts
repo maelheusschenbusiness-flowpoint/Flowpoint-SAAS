@@ -111,6 +111,9 @@ export default defineConfig({
       "src/lib/addon-grandfathering.test.ts",
       // Groupe C SEO : Keyword Domination, Advanced SEO Lab, Backlink Intelligence (parametres obligatoires, quota rembourse, 503 sans donnee)
       "src/services/keyword-domination.test.ts",
+      "src/lib/effective-retention.test.ts",
+      // D-07 : declencheurs automatiques reels (Zapier/Make/webhooks) — portes depuis Test-Replit.
+      "src/services/automation-triggers.test.ts",
       "src/routes/advanced-seo-lab.test.ts",
       "src/routes/seo-required-params.test.ts",
       "src/services/dataforseo-backlinks.test.ts",
@@ -380,6 +383,7 @@ export default defineConfig({
       "src/services/monitor-cron.test.ts",
       "src/tests/pg-pooler-compat.test.ts",
       "src/services/pg-pool-optimization-db.test.ts",
+      "src/lib/keyword-limit.test.ts",
       "src/services/pg-pool-concurrency-db.test.ts",
       "src/services/monitor-stale-probe-db.test.ts",
       "src/services/monitor-frequency-db.test.ts",
