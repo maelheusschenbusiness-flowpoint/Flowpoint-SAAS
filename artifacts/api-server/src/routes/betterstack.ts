@@ -6,7 +6,7 @@ import {
   listIncidents, getIncident, acknowledgeIncident,
   listHeartbeats, createHeartbeat,
   listStatusPages, createStatusPage,
-  getMonitoringStats, isBSConfigured, exigerAppartenance,
+  getMonitoringStats, isBSConfigured, exigerAppartenance, BS_REGIONS,
 } from "../services/betterstack-service.js";
 import { evaluateSla, extractAvailability, parseSlaTarget, slaReportCsv, SLA_TARGET_MIN, SLA_TARGET_MAX } from "../services/sla-compliance.js";
 import { logger } from "../lib/logger.js";
@@ -14,7 +14,9 @@ import { canAdmin, canWrite } from "../middlewares/requireRole.js";
 import { pool } from "@workspace/db";
 import { registreAppartenancePresent } from "../services/init-bs-ownership.js";
 import { summarizeGlobalMonitoring } from "../services/global-monitoring.js";
-import { requireAddon } from "../middlewares/planGate.js";
+import { requireAddon, resolvePlanFromDB } from "../middlewares/planGate.js";
+import { PLAN_INCLUDED_ADDONS } from "../lib/plans.js";
+import type { NextFunction, Request, Response } from "express";
 
 /*
  * GARDES DE ROLE — mesure du 17/10/2026.
@@ -30,6 +32,71 @@ import { requireAddon } from "../middlewares/planGate.js";
  */
 
 const router = Router();
+
+/*
+ * DROITS DES ADD-ONS DE MONITORING (bêta 2.0).
+ *
+ * Le compte Better Stack est partage et facture a FlowPoint : creer ou reprendre un moniteur est reserve aux
+ * organisations titulaires de `slaMonitoring` OU de `globalMonitoring`. Choisir des regions de controle est
+ * reserve a `globalMonitoring`. Mettre en pause et supprimer restent ouverts (canAdmin) pour que
+ * l'organisation puisse toujours cesser de consommer apres une annulation.
+ */
+const MONITORING_ADDONS: Array<[string, string]> = [["globalMonitoring", "Global Monitoring"], ["slaMonitoring", "SLA Monitoring Avancé"]];
+
+/**
+ * Droit a l'instant T, SANS cache : meme regle que requireAddon (inclus au forfait OU add-on actif), mais une
+ * annulation prend effet a la requete suivante.
+ */
+async function entitlementNow(req: Request, key: string): Promise<"granted" | "denied" | "unavailable"> {
+  const orgId = (req as { orgId?: string }).orgId;
+  const prod = process.env["NODE_ENV"] === "production" && !process.env["REPLIT_DEV_DOMAIN"];
+  if (!orgId || orgId === "default") return prod ? "denied" : "granted";
+  const plan = await resolvePlanFromDB(req);
+  if (plan === null) return "unavailable";
+  if ((PLAN_INCLUDED_ADDONS[plan] ?? new Set<string>()).has(key)) return "granted";
+  try {
+    const r = await pool.query<{ active: boolean }>(`SELECT active FROM org_addons WHERE org_id = $1 AND addon_key = $2 LIMIT 1`, [orgId, key]);
+    return r.rows[0]?.active === true ? "granted" : "denied";
+  } catch (err) {
+    logger.error({ err: (err as Error)?.name, key }, "[BS] lecture du droit add-on impossible");
+    return prod ? "unavailable" : "granted";
+  }
+}
+
+function refuseAddon(res: Response, key: string, label: string): void {
+  res.status(402).json({
+    error: `${label} requires an active add-on subscription.`,
+    code: "ADDON_REQUIRED",
+    addonKey: key,
+    upgradeUrl: "/pricing.html",
+  });
+}
+
+/** Au moins un des deux add-ons de monitoring doit etre actif sur l'organisation. */
+async function requireMonitoringAddon(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    let indisponible = false;
+    for (const [key] of MONITORING_ADDONS) {
+      const verdict = await entitlementNow(req, key);
+      if (verdict === "granted") { next(); return; }
+      if (verdict === "unavailable") indisponible = true;
+    }
+    if (indisponible) { res.status(503).json({ error: "Subscription status unavailable. Please try again." }); return; }
+    refuseAddon(res, "slaMonitoring", "Better Stack monitoring (SLA Monitoring Avancé or Global Monitoring)");
+  } catch (err) { next(err); }
+}
+
+/** Les regions de controle sont l'effet propre de Global Monitoring. */
+async function requireGlobalForRegions(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    if (body["regions"] === undefined) { next(); return; }
+    const verdict = await entitlementNow(req, "globalMonitoring");
+    if (verdict === "granted") { next(); return; }
+    if (verdict === "unavailable") { res.status(503).json({ error: "Subscription status unavailable. Please try again." }); return; }
+    refuseAddon(res, "globalMonitoring", "Global Monitoring");
+  } catch (err) { next(err); }
+}
 
 // ── Guard: require BETTERSTACK_API_TOKEN ───────────────────────────────────────
 function requireBS(res: Parameters<typeof router.get>[1] extends (_: never, r: infer R) => void ? R : never) {
@@ -51,6 +118,7 @@ router.get("/betterstack/config", async (_req, res) => {
   res.json({
     configured: isBSConfigured(),
     ownershipRegistry: await registreAppartenancePresent(pool),
+    regions: BS_REGIONS,
   });
 });
 
@@ -109,7 +177,7 @@ router.get("/betterstack/monitors/:id", async (req, res) => {
   }
 });
 
-router.post("/betterstack/monitors", canAdmin, async (req, res) => {
+router.post("/betterstack/monitors", canAdmin, requireMonitoringAddon, requireGlobalForRegions, async (req, res) => {
   if (!isBSConfigured()) { res.status(503).json({ error: "Not configured", configured: false }); return; }
   try {
     const orgId = (req as unknown as { orgId?: string }).orgId ?? "default";
@@ -128,7 +196,7 @@ router.post("/betterstack/monitors", canAdmin, async (req, res) => {
   }
 });
 
-router.patch("/betterstack/monitors/:id", canAdmin, async (req, res) => {
+router.patch("/betterstack/monitors/:id", canAdmin, requireMonitoringAddon, requireGlobalForRegions, async (req, res) => {
   if (!isBSConfigured()) { res.status(503).json({ error: "Not configured", configured: false }); return; }
   try {
     const orgId = (req as unknown as { orgId?: string }).orgId ?? "default";
@@ -169,7 +237,7 @@ router.post("/betterstack/monitors/:id/pause", canAdmin, async (req, res) => {
   }
 });
 
-router.post("/betterstack/monitors/:id/resume", canAdmin, async (req, res) => {
+router.post("/betterstack/monitors/:id/resume", canAdmin, requireMonitoringAddon, async (req, res) => {
   if (!isBSConfigured()) { res.status(503).json({ error: "Not configured", configured: false }); return; }
   try {
     const orgId = (req as unknown as { orgId?: string }).orgId ?? "default";

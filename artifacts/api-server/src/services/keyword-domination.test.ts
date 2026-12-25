@@ -31,4 +31,13 @@ describe("buildKeywordDominationReport", () => {
     expect(by["avec"]!.difficultyKnown).toBe(true);
     expect(by["sans"]!.difficultyKnown).toBe(false);
   });
+
+  it("ne compte pas un mot-clé non classé (position 0) comme top 3", () => {
+    const report = buildKeywordDominationReport([
+      { keyword: "non classe", current_position: 0, prev_position: 0, position_change: 0, search_volume: 100, difficulty: 10, url: null, intent: null },
+      { keyword: "classe", current_position: 3, prev_position: 4, position_change: 1, search_volume: 100, difficulty: 10, url: null, intent: null },
+    ]);
+    expect(report.summary.top3).toBe(1);
+    expect(report.summary.tracked).toBe(2);
+  });
 });

@@ -8,6 +8,7 @@ import { initAutomationTables } from "./services/init-automation.js";
 import { initMonitorsTables } from "./services/init-monitors.js";
 import { initDataTables } from "./services/init-data-tables.js";
 import { initMarketIntelTables } from "./services/init-market-intel-tables.js";
+import { initContentStrategistTables } from "./services/init-content-strategist-tables.js";
 import { initRlsSetup } from "./services/init-rls-setup.js";
 import { runRlsMigrationIfNeeded } from "./services/init-rls-migration.js";
 import { ensureOrganizationsTenantPolicy } from "./services/init-organizations-rls-policy.js";
@@ -351,6 +352,10 @@ async function main() {
       .catch((err: unknown) => {
         logger.warn({ err }, "[startup] init-market-intel-tables step failed (non-fatal)");
       });
+    await runCriticalStartupStep("init-content-strategist-tables", initContentStrategistTables)
+      .catch((err: unknown) => {
+        logger.warn({ err }, "[startup] init-content-strategist-tables step failed (non-fatal)");
+      });
 
     // CRM Integrations : tables OAuth/contacts/webhooks (additif, idempotent)
     await runCriticalStartupStep("init-crm-tables", initCrmTables)
@@ -416,6 +421,7 @@ async function main() {
       });
     await runCriticalStartupStep("init-gbp-posting-tables", initGbpPostingTables).catch(() => {});
     await runCriticalStartupStep("init-market-intel-tables", initMarketIntelTables);
+    await runCriticalStartupStep("init-content-strategist-tables", initContentStrategistTables);
     await runCriticalStartupStep("init-missions",   initMissionsTables);
     await runCriticalStartupStep("init-automation", initAutomationTables);
     await runCriticalStartupStep("init-monitors",   initMonitorsTables);

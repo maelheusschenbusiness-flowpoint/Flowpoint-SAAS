@@ -1,6 +1,6 @@
 # CRM Integrations — HubSpot (architecture extensible)
 
-**Statut : implémenté et vérifié en local contre une fausse API HubSpot. NON certifié** : aucune connexion à un vrai compte HubSpot n'a été exécutée (aucune application OAuth ni clé disponible dans l'environnement de développement). **Non disponible à l'achat** : l'add-on `crmIntegration` reste dans la liste « indisponible à l'achat » de `lib/plans.ts` jusqu'à la certification fournisseur ; la carte de l'add-on affiche « Bientôt disponible ».
+**Statut : HubSpot (contacts, lecture seule) remis en vente (`available`, tous forfaits, 29 €/mois ; plafond 1 / 3 / 10 connexions).** Implémenté et vérifié en local contre une fausse API HubSpot (PostgreSQL réel). **Certification contre un vrai compte HubSpot : NON exécutée** (aucun jeton valide disponible dans l'environnement de développement, voir `docs/CERTIFICATION-HUBSPOT-PROTOCOLE.md`). **Préalable d'exploitation avant fusion** : `HUBSPOT_CLIENT_ID`, `HUBSPOT_CLIENT_SECRET`, `CRM_TOKEN_ENCRYPTION_KEY`, `FRONTEND_URL` sur Render, et URL de redirection déclarée chez HubSpot ; sans cela `/crm/providers` renvoie `configured:false` et la connexion répond 503 explicite.
 
 Quatre niveaux à ne jamais confondre :
 
@@ -84,7 +84,7 @@ Comportement réel de HubSpot (formats, limites de débit, expiration des jetons
 
 ## Limites connues (non corrigées, décisions produit requises)
 
-- **Add-on résilié** : les webhooks et les jetons d'une intégration déjà connectée ne revérifient pas l'add-on ; les routes authentifiées, elles, exigent l'add-on (402). À trancher : déconnexion automatique à la résiliation.
+- **Add-on résilié** (corrigé) : `deactivateAddon('crmIntegration')` déconnecte toutes les intégrations de l'organisation (jeton révoqué chez HubSpot au mieux, jetons effacés) et les webhooks d'une organisation sans droit sur l'add-on sont ignorés (503 si le droit est illisible, pour re-livraison).
 - **Conservation des contacts** après déconnexion (voir ci-dessus) : aucune purge automatique.
 - **Pas de synchronisation planifiée**, mappings non appliqués, sync limitée à 2 000 contacts.
 - Les modèles d'automatisation « CRM » du catalogue (Lead → HubSpot deal, Salesforce, etc.) sont des gabarits de workflow indépendants de ce module : ils ne prouvent aucune connexion CRM.

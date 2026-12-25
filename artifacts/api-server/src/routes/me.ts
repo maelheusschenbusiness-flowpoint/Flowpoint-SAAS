@@ -3,11 +3,12 @@ import { randomBytes } from "crypto";
 import { requireOrgId } from "../lib/require-org-id.js";
 import { canAdmin, ownerOnly, canWrite } from "../middlewares/requireRole.js";
 
-import { PLAN_LIMITS, getIncludedAddonsForOrg, QTY_ADDON_GRANTS } from "../lib/plans.js";
+import { PLAN_LIMITS, getIncludedAddonsForOrg, QTY_ADDON_GRANTS, effectiveRetentionDays } from "../lib/plans.js";
 import { loadOrgSettings, upsertOrgSettings } from "../services/org-settings.js";
 import { loadOrgData }                         from "../services/org-data.js";
 import { normalizeSubscriptionStatus } from "../lib/subscription-state.js";
 import { logger } from "../lib/logger.js";
+import { keywordLimitFor } from "../lib/keyword-limit.js";
 import { displayablePublicKey, isApiKeyPrincipal, redactApiKeys, stripApiKeyFields } from "../lib/api-keys.js";
 import {
   loadMeEntitlement,
@@ -215,6 +216,9 @@ router.get("/me", async (req: Request, res: Response): Promise<void> => {
       for (const addonKey of getIncludedAddonsForOrg(plan, billingData?.createdAt ?? dbData?.createdAt)) {
         if (!_mergedAddons[addonKey]) _mergedAddons[addonKey] = true;
       }
+      // Retention effective (plan + packs 90 j / 365 j) : les limites exposees ne doivent pas
+      // contredire /api/addons ni l'historique reellement servi.
+      limits["retention"] = effectiveRetentionDays(plan, _mergedAddons);
       // Merge org_settings.addons as legacy supplemental (org_addons takes precedence)
       const legacyAddons = dbData?.addons ?? billingData?.addons;
       if (legacyAddons && typeof legacyAddons === "object") {
@@ -308,7 +312,7 @@ router.get("/me", async (req: Request, res: Response): Promise<void> => {
               reports:  { used: (repR.rows[0]   as Record<string,number>|undefined)?.n ?? 0, limit: limits.reports },
               exports:  { used: (exportR.rows[0] as Record<string,number>|undefined)?.n ?? 0, limit: limits.exports ?? limits.reports },
               pdf:      { used: (pdfR.rows[0]   as Record<string,number>|undefined)?.n ?? 0, limit: limits.reports },
-              keywords: { used: (kwR.rows[0]    as Record<string,number>|undefined)?.n ?? 0, limit: limits.keywords ?? 500 },
+              keywords: { used: (kwR.rows[0]    as Record<string,number>|undefined)?.n ?? 0, limit: keywordLimitFor(plan, _mergedAddons) },
             };
           } catch { return dbData?.usage ?? {}; }
         })(),

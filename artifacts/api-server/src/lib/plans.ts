@@ -117,6 +117,22 @@ export const PLAN_LIMITS: Record<string, PlanLimits> = Object.fromEntries(
   Object.entries(PLAN_DEFINITIONS).map(([k, v]) => [k, v.limits])
 );
 
+/**
+ * Profondeur d'historique effectivement due : celle du plan, relevee par les add-ons de retention
+ * (retention90d => 90 j, retention365d => 365 j). Source unique pour /api/me, /api/addons et les
+ * routes d'historique (avant : plafond fixe a 90 j pour tous, le pack 90 j n'avait aucun effet).
+ */
+export function effectiveRetentionDays(
+  plan: string,
+  addons: Record<string, boolean | number> | null | undefined,
+): number {
+  const base = PLAN_LIMITS[String(plan ?? "").toLowerCase()]?.retention ?? PLAN_LIMITS["standard"]?.retention ?? 30;
+  const a = addons ?? {};
+  if (a["retention365d"]) return Math.max(base, 365);
+  if (a["retention90d"]) return Math.max(base, 90);
+  return base;
+}
+
 export const PLAN_AI_CREDITS: Record<string, number> = Object.fromEntries(
   Object.entries(PLAN_DEFINITIONS).map(([k, v]) => [k, v.aiCredits])
 );
@@ -306,7 +322,8 @@ export const ADDON_PRICE_IDS: Record<string, string> = {
   monitorsPack10:       process.env["STRIPE_PRICE_ID_10MONITORS"]               ?? "price_1TYolz9eqtbj6iPBpcIOUuhn",
   monitorsPack50:       process.env["STRIPE_PRICE_ID_50MONITORS"]               ?? "price_1TYonA9eqtbj6iPB4t0y0qzn",
   globalMonitoring:     process.env["STRIPE_PRICE_ID_GLOBAL_MONITORING"]        ?? "price_1TYoo69eqtbj6iPBPJR4JfSY",
-  slaMonitoring:        process.env["STRIPE_PRICE_ID_SLA_MONITORING_ADVANCED"]  ?? "price_1TYop19eqtbj6iPBK45u2xVZ",
+  // La variable de production s'appelle STRIPE_PRICE_ID_SLA_MONITORING ; l'ancien nom _ADVANCED reste lu.
+  slaMonitoring:        process.env["STRIPE_PRICE_ID_SLA_MONITORING"] ?? process.env["STRIPE_PRICE_ID_SLA_MONITORING_ADVANCED"] ?? "price_1TYop19eqtbj6iPBK45u2xVZ",
 
   // ── SEO ────────────────────────────────────────────────────────────────────
   advancedSeoLab:       process.env["STRIPE_PRICE_ID_ADVANCED_SEO_LAB"]         ?? "price_1TYopx9eqtbj6iPBkW2CZHf0",
@@ -421,7 +438,7 @@ export const ADDON_DEFINITIONS: Record<string, AddonDefinition> = {
   zapierIntegration:    { name: "Zapier / Make",             category: "API",          description: "Intégration Zapier et Make", priceEur: 19, oneTime: false, quantity: false },
   crmIntegration:       { name: "Intégration CRM",           category: "API",          description: "Synchronisation CRM", priceEur: 29, oneTime: false, quantity: false },
   customDomain:         { name: "Custom Domain",             category: "Enterprise",   description: "Domaine personnalisé pour le portail", priceEur: 9, oneTime: false, quantity: false },
-  ssoEnterprise:        { name: "SSO Enterprise",            category: "Enterprise",   description: "SSO SAML et OIDC", priceEur: 49, oneTime: false, quantity: false },
+  ssoEnterprise:        { name: "SSO Enterprise",            category: "Enterprise",   description: "SSO SAML 2.0 (Okta, Microsoft Entra ID, OneLogin…)", priceEur: 49, oneTime: false, quantity: false },
   aiWorkspaceLaunch:    { name: "AI Workspace Launch",       category: "Enterprise",   description: "Configuration d'espace de travail par IA", priceEur: 49, oneTime: false, quantity: false },
   prioritySupport:      { name: "Support Prioritaire",       category: "Support",      description: "Canal prioritaire", priceEur: 29, oneTime: false, quantity: false },
   auditsPack200:        { name: "Pack audits +200",          category: "SEO",          description: "+200 audits mensuels", priceEur: 12, oneTime: false, quantity: true },
@@ -536,35 +553,25 @@ export const COMING_SOON_ADDONS = new Set<string>([
   // reviewIntelligence: Pro/Ultra ont deja la fonction par leur plan ; l'achat ne debloque rien de plus.
   "reviewIntelligence",
   // localDominationMaps / zapierIntegration : remis en vente (Pro/Ultra, via _PRO_EXCLUSIVE) apres certification.
-  // ── No requireAddon gate in any route ─────────────────────────────────────
-  // slaMonitoring: les routes SLA Better Stack (/betterstack/monitors/:id/sla, export CSV,
-  // cibles) sont gardees par requireAddon("slaMonitoring"). Reste non achetable : certification
-  // reelle Better Stack QA en attente.
-  "slaMonitoring",
-  // globalMonitoring: /betterstack/global-overview est garde par requireAddon et renvoie 503
-  // configured:false sans Better Stack. Resume les regions configurees (agregat par moniteur,
-  // pas de controle regional independant). Reste non achetable (decision proprietaire).
-  "globalMonitoring",
+  // ── globalMonitoring / slaMonitoring : mis en vente (bêta 2.0, 20/12/2026) ──
+  // Retires d'ici : routes gardees (requireAddon), creation des moniteurs Better Stack reservee aux
+  // organisations titulaires d'un des deux add-ons, regions reservees a globalMonitoring, panneaux et
+  // 503 explicite sans jeton. Voir routes/betterstack.ts et services/betterstack-addons-db.test.ts.
   // aiContentStrategist / abTestingAI: no routes exist.
   // backlinkIntelligence: moved to BETA_ADDONS — route /seo/backlinks exists with
   // requireAddon gate. DFS integration partial (backlinks endpoint live, citation
   // health fallback). Included in Pro & Ultra plans.
-  "aiContentStrategist",
   "abTestingAI",
-  "agencyPacks",
-  "aiExecutiveReport",
   "aiWorkflows",
 
   // ── Routes exist but not commercially released ─────────────────────────────
-  // HubSpot (OAuth, synchronisation manuelle des contacts, webhooks signes) est
-  // implemente et teste contre une fausse API, mais JAMAIS certifie contre un vrai
-  // HubSpot ; les autres CRM repondent 501. Reste non achetable tant que la
-  // certification fournisseur (docs/CRM-INTEGRATIONS.md) n'est pas faite.
-  "crmIntegration",
+  // crmIntegration : REMIS EN VENTE (HubSpot : OAuth, contacts en lecture seule, webhooks signes ;
+  // les autres CRM restent annonces « bientot » dans l'interface et repondent 501).
+  // Prerequis d'exploitation avant fusion : HUBSPOT_CLIENT_ID / HUBSPOT_CLIENT_SECRET /
+  // CRM_TOKEN_ENCRYPTION_KEY / FRONTEND_URL sur Render (sinon /crm/providers => configured:false et
+  // connexion 503 explicite). Voir docs/CRM-INTEGRATIONS.md.
 
-  // ssoEnterprise: sso.ts line 82 TODO, SAML_ROADMAP_PROVIDERS → 501.
-  // Only Google Workspace OIDC works today (plan feature, not this addon).
-  "ssoEnterprise",
+  // ssoEnterprise : SAML 2.0 SP implemente (services/saml-sso.ts) -> BETA_ADDONS, vendu Pro/Ultra.
 
   // aiGbpPosting : publication via l'API Google Business Profile, dont le quota est a 0 (acces non approuve ;
   // FlowPoint n'a pas de fiche d'etablissement). Vente fermee tant que l'API n'est pas operationnelle.
@@ -576,6 +583,21 @@ export const COMING_SOON_ADDONS = new Set<string>([
   // getAddonStatus returns "included" first for Ultra users so this is safe.
   "customDomain",
 ]);
+
+/**
+ * crmIntegration n'est vendable que si HubSpot est REELLEMENT configure : application OAuth (client id +
+ * secret) et cle de chiffrement des jetons (32 octets en hexadecimal). Sinon l'achat serait possible alors que
+ * la connexion repondrait 503 « non configure » : l'add-on reste « bientot disponible » jusqu'a la pose des
+ * variables Render, puis devient vendable au demarrage suivant (aucun changement de code).
+ */
+export function isHubspotConfigured(env: Record<string, string | undefined> = process.env): boolean {
+  return Boolean(
+    env["HUBSPOT_CLIENT_ID"]?.trim() &&
+    env["HUBSPOT_CLIENT_SECRET"]?.trim() &&
+    /^[0-9a-fA-F]{64}$/.test(env["CRM_TOKEN_ENCRYPTION_KEY"] ?? ""),
+  );
+}
+if (!isHubspotConfigured()) COMING_SOON_ADDONS.add("crmIntegration");
 
 /**
  * Audit fonctionnel (2026-08-24) — critère BETA :
@@ -625,6 +647,9 @@ export const BETA_ADDONS = new Set<string>([
   // Route /seo/backlinks réelle + requireAddon gate. DFS backlink integration
   // partielle (endpoint live, couverture données limitée). Inclus Pro & Ultra.
   "backlinkIntelligence",
+  // SAML 2.0 SP-initiated complet, prouve contre un IdP local (signatures reelles, anti-rejeu, domaine DNS).
+  // Pas encore valide contre un IdP de production (Okta / Entra ID) -> bêta.
+  "ssoEnterprise",
 ]);
 
 /** Product lifecycle independent of an organisation's current entitlements. */
@@ -797,6 +822,8 @@ const _STANDARD_PURCHASABLE = new Set<string>([
   "pdfPack200", "exportsPack1000",
   "aiCreditsPack50k", "aiCreditsPack200k", "aiCreditsPack500k",
   "retention90d",
+  // crmIntegration : achetable sur tous les plans (plafond de connexions 1 / 3 / 10, CORE_QUOTAS.crmIntegrations).
+  "crmIntegration",
   // NOTE: "prioritySupport" removed — feature not implemented
 ]);
 
@@ -816,26 +843,39 @@ const _CAPACITY_ALL_PLANS = new Set<string>(
 
 const _PRO_EXCLUSIVE = new Set<string>([
   // NOTE: COMING_SOON_ADDONS must never appear here — they are not purchasable.
-  // Removed: globalMonitoring, slaMonitoring, aiContentStrategist, abTestingAI,
+  // Removed: aiContentStrategist, abTestingAI,
   //          crmIntegration, aiExecutiveReport, aiWorkflows, localDominationMaps,
   //          zapierIntegration (all COMING_SOON)
   "keywordDomination",
+  // Reporting (24 € / 49 €) : livres en bêta 2.0, achetables Pro/Ultra (+ plan agency), comme la
+  // matrice des add-ons IA/agence ; jamais Standard (quota de rapports et crédits IA).
+  "agencyPacks", "aiExecutiveReport",
+  // aiContentStrategist : routes /api/content-strategist gardees par requireAddon (Pro/Ultra/Agency).
+  "aiContentStrategist",
   // localDominationMaps / zapierIntegration : remis en vente (Pro/Ultra), hors COMING_SOON.
   "localDominationMaps",
   "zapierIntegration",
   "aiCro", "behavioralAI", "revenueLeak",
   "aiForecasting", "marketIntelligence",
+  // ssoEnterprise : SAML 2.0 (bêta), achat Pro/Ultra.
+  "ssoEnterprise",
   // enterprisePermissions / advancedWebhooks : inclus Pro/Ultra (PLAN_INCLUDED_ADDONS), non vendables.
 ]);
+
+/**
+ * Monitoring Better Stack : achetables sur tous les forfaits payants. Le cout Better Stack est borne par le
+ * plafond de moniteurs du forfait (packs +10 / +50 compris) ; Global Monitoring ajoute le choix des regions.
+ */
+const _MONITORING_ADDONS = new Set<string>(["globalMonitoring", "slaMonitoring"]);
 
 // NOTE: agencyPacks, ssoEnterprise sont COMING_SOON — non achetables. aiWorkspaceLaunch est REMOVED.
 // retention365d n'est plus « Ultra exclusif » : inclus Ultra, achetable Standard et Pro (cf. ci-dessus).
 
 export const PLAN_ALLOWED_ADDONS: Record<string, ReadonlySet<string>> = {
-  standard: new Set<string>([..._CAPACITY_ALL_PLANS, ..._RETENTION_STANDARD_ONLY, ..._RETENTION_STANDARD_PRO]),
-  pro:      new Set<string>([..._CAPACITY_ALL_PLANS, ..._PRO_EXCLUSIVE, ..._RETENTION_STANDARD_PRO]),
-  ultra:    new Set<string>([..._CAPACITY_ALL_PLANS, ..._PRO_EXCLUSIVE]),
-  agency:   new Set<string>([..._CAPACITY_ALL_PLANS, ..._PRO_EXCLUSIVE]),
+  standard: new Set<string>([..._CAPACITY_ALL_PLANS, ..._MONITORING_ADDONS, ..._RETENTION_STANDARD_ONLY, ..._RETENTION_STANDARD_PRO]),
+  pro:      new Set<string>([..._CAPACITY_ALL_PLANS, ..._MONITORING_ADDONS, ..._PRO_EXCLUSIVE, ..._RETENTION_STANDARD_PRO]),
+  ultra:    new Set<string>([..._CAPACITY_ALL_PLANS, ..._MONITORING_ADDONS, ..._PRO_EXCLUSIVE]),
+  agency:   new Set<string>([..._CAPACITY_ALL_PLANS, ..._MONITORING_ADDONS, ..._PRO_EXCLUSIVE]),
 };
 
 /** Returns true when a plan is allowed to purchase the given add-on key. */
@@ -981,7 +1021,7 @@ PRICE_GATED_ADDONS["gbpPerformanceLeads"] = {
   testPriceEnvVars: ["STRIPE_TEST_PRICE_ID_ADDON_GBP_PERFORMANCE"],
 };
 
-// [portage:seoContentDecayRadar] cle distincte de aiContentStrategist (qui reste « AI Content Strategist », 34 EUR, coming_soon).
+// [portage:seoContentDecayRadar] cle distincte de aiContentStrategist (« AI Content Strategist », 34 EUR, disponible Pro/Ultra/Agency).
 PRICE_GATED_ADDONS["seoContentDecayRadar"] = {
   definition: { name: "SEO Content Decay Radar", category: "SEO", description: "Repère les baisses de clics, de position et les CTR faibles par rapport aux pages GSC comparables.", priceEur: 12, oneTime: false, quantity: false },
   priceEnvVar: "STRIPE_PRICE_ID_SEO_CONTENT_DECAY_RADAR",

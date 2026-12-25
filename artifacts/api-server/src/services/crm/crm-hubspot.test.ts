@@ -6,10 +6,11 @@
  */
 import { vi, describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
 vi.mock("@workspace/db", async (importOriginal) => importOriginal<typeof import("@workspace/db")>());
-const planState = vi.hoisted(() => ({ plan: "pro" }));
+const planState = vi.hoisted(() => ({ plan: "pro", entitlement: "granted" as "granted" | "denied" | "unavailable" }));
 vi.mock("../../middlewares/planGate.js", () => ({
   requireAddon: () => (_a: unknown, _b: unknown, n: () => void) => n(),
   resolvePlanFromDB: async () => planState.plan,
+  resolveOrgAddonEntitlement: async () => planState.entitlement,
 }));
 const logs = vi.hoisted(() => ({ calls: [] as unknown[][] }));
 vi.mock("../../lib/logger.js", () => {
@@ -139,7 +140,7 @@ afterAll(async () => {
     await pool.query(`DELETE FROM ${t} WHERE org_id = ANY($1)`, [[orgA, orgB]]);
   }
 });
-beforeEach(() => { planState.plan = "pro"; fake.refreshStatus = 200; });
+beforeEach(() => { planState.plan = "pro"; planState.entitlement = "granted"; fake.refreshStatus = 200; });
 
 describe("chiffrement des jetons", () => {
   it("aller-retour, aucune fuite en clair, alteration detectee", () => {
@@ -632,5 +633,46 @@ describe("revue finale : etats explicites, mappings, leads, erreurs reseau", () 
     expect(failed.status).toBe(503);
     expect(JSON.stringify(logs.calls)).toContain("crm_webhook_fetch_failed");
     expect(JSON.stringify(logs.calls)).not.toMatch(/at-\d|rt-\d|good-code|fake-hubspot-client-secret/);
+  });
+});
+
+describe("resiliation de l'add-on", () => {
+  const wh = (org: string, body: string) => {
+    const h = sign(body);
+    return request(app(org)).post("/api/crm/webhook/hubspot").set("content-type", "application/json")
+      .set("x-hubspot-signature-v3", h.sig).set("x-hubspot-request-timestamp", h.ts).send(body);
+  };
+
+  it("webhook d'une organisation sans droit sur l'add-on : ignore, rien n'est ecrit ni marque ; droit illisible => 503 ; droit rendu => traite", async (ctx) => {
+    if (!dbOk) return ctx.skip();
+    fake.oneStatus = 200;
+    const evt = JSON.stringify([{ eventId: 990001, objectId: 9500, portalId: Number(fake.hubId) }]);
+    planState.entitlement = "denied";
+    const denied = await wh(orgA, evt);
+    expect(denied.status).toBe(200);
+    expect(denied.body).toMatchObject({ processed: 0, ignored: 1 });
+    expect((await pool.query("SELECT 1 FROM crm_contacts WHERE org_id=$1 AND external_id='9500'", [orgA])).rows.length).toBe(0);
+    expect((await pool.query("SELECT 1 FROM crm_webhook_events WHERE event_id='990001'")).rows.length).toBe(0);
+    planState.entitlement = "unavailable";
+    expect((await wh(orgA, evt)).status).toBe(503);
+    planState.entitlement = "granted";
+    expect((await wh(orgA, evt)).body).toMatchObject({ processed: 1 });
+  });
+
+  it("desactivation de l'add-on : toutes les connexions sont deconnectees (jeton revoque, jetons effaces), autre organisation intacte, synchro refusee", async (ctx) => {
+    if (!dbOk) return ctx.skip();
+    const { disconnectAllCrmForOrg } = await import("./crm-core.js");
+    await connect(orgB);
+    const refreshA = decryptCrmToken((await pool.query("SELECT refresh_token FROM crm_integrations WHERE org_id=$1", [orgA])).rows[0].refresh_token);
+    expect(await disconnectAllCrmForOrg(orgA)).toBe(1);
+    expect(fake.revoked).toContain(refreshA);
+    const a = (await pool.query("SELECT status, access_token, refresh_token FROM crm_integrations WHERE org_id=$1", [orgA])).rows[0];
+    expect(a).toEqual({ status: "disconnected", access_token: null, refresh_token: null });
+    const b = (await pool.query("SELECT status, access_token FROM crm_integrations WHERE org_id=$1", [orgB])).rows[0];
+    expect(b.status).toBe("connected");
+    expect(b.access_token).toMatch(/^v1:/);
+    expect((await request(app(orgA)).post("/api/crm/sync").send({ provider: "hubspot" })).status).toBe(409);
+    expect(await disconnectAllCrmForOrg(orgA)).toBe(0); // idempotent
+    await connect(orgA);
   });
 });

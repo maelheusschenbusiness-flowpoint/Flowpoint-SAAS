@@ -46,7 +46,7 @@ vi.mock("../services/store.js", () => ({
 vi.mock("../services/billing-service.js", () => ({
   checkQuota: checkQuotaMock,
 }));
-vi.mock("../services/ai-provider.js", () => ({ aiChat: aiChatMock }));
+vi.mock("../services/ai-provider.js", () => ({ aiChat: aiChatMock, isAnyAIProviderConfigured: () => true }));
 vi.mock("../services/ai-prefs.js", () => ({
   loadOrgAIPrefs: loadOrgAIPrefsMock,
   resolveAIModel: resolveAIModelMock,

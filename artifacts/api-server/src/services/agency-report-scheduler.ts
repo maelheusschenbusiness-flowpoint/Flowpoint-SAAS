@@ -39,11 +39,19 @@ async function scopedQuery(orgId: string, sql: string, values: unknown[] = []) {
   }
 }
 
-export async function deliverAgencyReportSchedule(row: ScheduleRow, scheduledAt = new Date()): Promise<void> {
-  if (!isAgencyReportDeliveryReady()) throw new Error("AGENCY_SCHEDULER_DISABLED_OR_PUBLIC_URL_MISSING");
+export type AgencyDeliveryOutcome = { status: "delivered" | "failed" | "skipped"; reportId?: string; error?: string };
+
+/**
+ * `manual` : envoi declenche par l'utilisateur (« Envoyer maintenant ») — ne depend pas du drapeau du
+ * planificateur, seulement de l'URL publique ; creneau unique a la milliseconde (jamais dedoublonne).
+ */
+export async function deliverAgencyReportSchedule(
+  row: ScheduleRow, scheduledAt = new Date(), opts: { manual?: boolean } = {},
+): Promise<AgencyDeliveryOutcome> {
+  if (!opts.manual && !isAgencyReportDeliveryReady()) throw new Error("AGENCY_SCHEDULER_DISABLED_OR_PUBLIC_URL_MISSING");
   const baseUrl = getAgencyPublicBaseUrl();
   const slot = new Date(scheduledAt);
-  slot.setUTCSeconds(0, 0);
+  if (!opts.manual) slot.setUTCSeconds(0, 0);
   const slotKey = slot.toISOString();
   const runId = `agency_run_${row.id}_${slot.getTime()}`;
   const claim = await scopedQuery(row.org_id,
@@ -53,7 +61,7 @@ export async function deliverAgencyReportSchedule(row: ScheduleRow, scheduledAt 
      RETURNING id`,
     [runId, row.id, row.org_id, slotKey],
   );
-  if (!claim.rows.length) return;
+  if (!claim.rows.length) return { status: "skipped" };
   try {
     // Aucune requete HTTP ici : l'add-on doit etre verifie a CHAQUE livraison.
     // Sinon une planification creee avant la resiliation continuerait de
@@ -83,6 +91,7 @@ export async function deliverAgencyReportSchedule(row: ScheduleRow, scheduledAt 
         WHERE id=$1 AND org_id=$2`,
       [row.id, row.org_id],
     );
+    return { status: "delivered", reportId: report.id };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     await scopedQuery(row.org_id,
@@ -95,6 +104,7 @@ export async function deliverAgencyReportSchedule(row: ScheduleRow, scheduledAt 
       [message.slice(0, 1000), row.id, row.org_id],
     ).catch(() => {});
     logger.warn({ err: error, scheduleId: row.id, orgId: row.org_id }, "[agency-report-scheduler] scheduled report delivery failed");
+    return { status: "failed", error: message };
   }
 }
 
