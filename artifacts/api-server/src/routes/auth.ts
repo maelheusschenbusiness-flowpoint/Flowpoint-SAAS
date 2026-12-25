@@ -70,6 +70,8 @@ async function storeMagicToken(token: string, email: string): Promise<void> {
 }
 
 async function deleteMagicToken(token: string): Promise<void> {
+  // PRIVILEGIE VOLONTAIRE (classe B) : authentification AVANT contexte d'organisation ;
+  // suppression du jeton de lien magique par sa valeur, apres un echec d'envoi.
   await pool.query(
     "DELETE FROM magic_link_tokens WHERE token = $1",
     [token],

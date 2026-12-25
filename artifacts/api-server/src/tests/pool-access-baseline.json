@@ -4,7 +4,7 @@
   "routes/admin.ts": 101,
   "routes/ai.ts": 48,
   "routes/audit.ts": 2,
-  "routes/auth.ts": 11,
+  "routes/auth.ts": 10,
   "routes/client-mode.ts": 1,
   "routes/connectors.ts": 6,
   "routes/data-explorer.ts": 3,
