@@ -71,6 +71,7 @@ export default defineConfig({
       "src/routes/attribution-erreurs.test.ts",
       "src/tests/attribution-utm-webhook.test.ts",
       "src/middlewares/rate-limit-public-checkout.test.ts",
+      "src/middlewares/csrf-cors-origin.test.ts",
       "src/tests/conversion-a-funnel-guards.test.ts",
       "src/lib/startup-retry.test.ts",
       "src/startup-bootstrap.test.ts",
