@@ -111,8 +111,8 @@ export function classify({ tables, pols, privs }) {
       const needCheck = cmd === "INSERT" || cmd === "UPDATE";
       const ok = mine.some((p) => {
         const usingOk = !needUsing || isTenantExpr(p.qual);
-        // UPDATE sans WITH CHECK : Postgres reutilise USING ; ALL sans WITH CHECK idem.
-        const chk = p.with_check ?? (cmd === "INSERT" ? null : p.qual);
+        // UPDATE ou ALL sans WITH CHECK : Postgres reutilise USING comme WITH CHECK.
+        const chk = p.with_check ?? (p.cmd === "ALL" || cmd === "UPDATE" ? p.qual : null);
         const checkOk = !needCheck || isTenantExpr(chk);
         return p.permissive === "PERMISSIVE" && usingOk && checkOk;
       });

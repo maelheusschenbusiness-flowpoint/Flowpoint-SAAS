@@ -99,6 +99,15 @@ export async function ensureRlsCoveragePolicies(db: Db): Promise<CoverageResult>
     out.applied.push("google_product_connections: tenant_insert resserree");
   });
 
+  for (const t of DENY_ALL_TABLES) {
+    await step(t, async () => {
+      const st = await tableState(db, t);
+      if (!st || st.rls) return;
+      await db.query(`ALTER TABLE public.${t} ENABLE ROW LEVEL SECURITY`);
+      out.applied.push(`${t}: RLS activee (deny-all app_user)`);
+    });
+  }
+
   await step("users", async () => {
     const st = await tableState(db, "users");
     const org = await tableState(db, "organizations");
@@ -111,15 +120,6 @@ export async function ensureRlsCoveragePolicies(db: Db): Promise<CoverageResult>
                                        WHERE o.id::text = current_setting('app.current_org_id', true))))`);
     out.applied.push("users: users_select_org_owner");
   });
-
-  for (const t of DENY_ALL_TABLES) {
-    await step(t, async () => {
-      const st = await tableState(db, t);
-      if (!st || st.rls) return;
-      await db.query(`ALTER TABLE public.${t} ENABLE ROW LEVEL SECURITY`);
-      out.applied.push(`${t}: RLS activee (deny-all app_user)`);
-    });
-  }
 
   // Moindre privilege : politiques `USING (true)` accordees a app_user sur les tables vendeurs
   // (acces uniquement par le pool prive : admin, webhooks Stripe, attribution).
