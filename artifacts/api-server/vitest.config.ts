@@ -24,6 +24,7 @@ export default defineConfig({
       "src/lib/render-test-config.test.ts",
       "src/services/garde-cible-base.test.ts",
       "src/services/db-startup-attestation.test.ts",
+      "src/services/render-test-startup.test.ts",
       "src/tests/render-test-startup-contract.test.ts",
       // Lot 3b securite : checkout_post_tokens (#602), webhooks Slack/GitHub signes (A2), isolation TEST/LIVE (#311),
       // secret Behavioral sans repli, /admin/test-session ferme en production.
