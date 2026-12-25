@@ -213,6 +213,8 @@ function LandingV2() {
     }
   }
 
+  const auditActive = auditLoading || auditReport !== null;
+
   useEffect(() => {
     const url = new URL(window.location.href);
     if (url.searchParams.has("theme")) {
@@ -259,7 +261,7 @@ function LandingV2() {
         <section className="fp2-hero" id="top">
           <div className="fp2-hero-grid" aria-hidden="true" />
           <div className="fp2-wrap">
-            <div className="fp2-hero-copy">
+            <div className={`fp2-hero-copy${auditActive ? " is-audit-active" : ""}`}>
               <motion.div className="fp2-hero-text" initial={{ opacity: 1, y: 18 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.65 }}>
                 <Eyebrow>Free website health audit</Eyebrow>
                 <h1><span className="fp2-title-nowrap">Find what&apos;s</span><br /><em>holding your website back.</em></h1>
@@ -277,6 +279,9 @@ function LandingV2() {
                 report={auditReport}
                 error={auditError}
                 quotaRemaining={auditQuota?.remaining ?? null}
+                quota={auditQuota}
+                signupHref={signupUrl}
+                onSignupClick={(location) => trackSignupCta(location, { source: "public_audit" })}
                 onRecommendationClick={() =>
                   trackSignupCta("public_audit_recommendation", {
                     plan: "standard",
