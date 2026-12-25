@@ -3976,26 +3976,10 @@ export async function initDataTables(): Promise<void> {
     // and the IF NOT EXISTS on CREATE POLICY.
     await run(client, `ALTER TABLE public.sellers ENABLE ROW LEVEL SECURITY`);
     await run(client, `ALTER TABLE public.seller_commissions ENABLE ROW LEVEL SECURITY`);
-    await run(client, `
-      DO $$ BEGIN
-        IF NOT EXISTS (
-          SELECT 1 FROM pg_policies
-          WHERE schemaname='public' AND tablename='sellers' AND policyname='sellers_app_user_all'
-        ) THEN
-          CREATE POLICY sellers_app_user_all ON public.sellers
-            FOR ALL TO app_user USING (true) WITH CHECK (true);
-        END IF;
-      END $$`);
-    await run(client, `
-      DO $$ BEGIN
-        IF NOT EXISTS (
-          SELECT 1 FROM pg_policies
-          WHERE schemaname='public' AND tablename='seller_commissions' AND policyname='seller_commissions_app_user_all'
-        ) THEN
-          CREATE POLICY seller_commissions_app_user_all ON public.seller_commissions
-            FOR ALL TO app_user USING (true) WITH CHECK (true);
-        END IF;
-      END $$`);
+    // Moindre privilege : sellers / seller_commissions / seller_financial_ledger ne sont lus
+    // que par le pool prive (admin, webhooks Stripe, attribution). L'ancienne politique
+    // `FOR ALL TO app_user USING (true)` ouvrait toutes les lignes a tout app_user : elle
+    // n'est plus creee et ensureRlsCoveragePolicies la supprime des bases existantes.
     await run(client, `
       ALTER TABLE public.seller_commissions
         ALTER COLUMN commission_rate_bps SET DEFAULT 3500
