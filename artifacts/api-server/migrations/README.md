@@ -1,5 +1,7 @@
 # FlowPoint — Database Migrations
 
+> **Source de vérité : `docs/MIGRATIONS-RECONCILIATION.md`** (chaîne d'exécution réelle, registre, numérotation 029+, procédure production). Les migrations 029+ sont appliquées par `src/services/reconcile-migrations.ts` ; `MANIFEST.json` fige les fichiers.
+
 Ce document décrit comment gérer les migrations de base de données sur FlowPoint :
 ordre d'exécution, vérifications avant/après, et règles de sécurité.
 
