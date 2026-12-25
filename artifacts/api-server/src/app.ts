@@ -26,7 +26,10 @@ const app: Express = express();
 // Only the directly-connected deployment proxy is trusted. Express will then
 // use the client address supplied by that proxy; never accept arbitrary
 // multi-hop X-Forwarded-For chains from the public internet.
-app.set("trust proxy", 1);
+// Nombre de sauts de proxy de confiance (defaut 1 = Render seul). Derriere Cloudflare puis
+// Render, poser TRUST_PROXY_HOPS=2 AVANT de passer CLIENT_IP_MODE=trusted (voir clientIp()).
+const _trustProxyHops = Number.parseInt(process.env["TRUST_PROXY_HOPS"] ?? "", 10);
+app.set("trust proxy", Number.isInteger(_trustProxyHops) && _trustProxyHops >= 1 && _trustProxyHops <= 5 ? _trustProxyHops : 1);
 
 // ── 0. Gzip / Brotli response compression ────────────────────────────────────
 // Compresses text (JSON, HTML, JS, CSS, SVG) before sending.

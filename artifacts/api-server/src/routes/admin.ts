@@ -12,6 +12,7 @@
  * they can be called from ops scripts / CI pipelines.
  */
 
+import { clientIp } from "../middlewares/rateLimiter.js";
 import { Router, type Request, type Response } from "express";
 import { getStripeKey as getResolvedStripeKey } from "../services/stripe-factory.js";
 import { timingSafeEqual } from "node:crypto";
@@ -731,9 +732,7 @@ router.post("/admin/provision-qa-account", async (req: Request, res: Response): 
   if (!requireAdminKey(req, res)) return;
 
   // ── 1. Rate limit (5 / hour / IP) ────────────────────────────────────────
-  const callerIp = (req.headers["x-forwarded-for"] as string | undefined)?.split(",")[0]?.trim()
-    ?? req.socket?.remoteAddress
-    ?? "unknown";
+  const callerIp = clientIp(req) !== "unknown" ? clientIp(req) : (req.socket?.remoteAddress ?? "unknown");
   const rl = checkQaRateLimit(callerIp);
   if (!rl.allowed) {
     res.setHeader("Retry-After", String(rl.retryAfterSec));
@@ -1563,10 +1562,7 @@ router.post("/admin/purge-all-clients", async (req: Request, res: Response): Pro
   }
 
   // Mandatory structured audit log — every call, including dry-runs.
-  const callerIp =
-    (req.headers["x-forwarded-for"] as string | undefined)?.split(",")[0].trim() ||
-    req.socket.remoteAddress ||
-    "unknown";
+  const callerIp = clientIp(req) || req.socket.remoteAddress || "unknown";
   const callId = `purge_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
   console.warn(JSON.stringify({
     event: "ADMIN_PURGE_CALLED",
