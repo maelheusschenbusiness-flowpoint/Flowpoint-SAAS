@@ -26,6 +26,18 @@ import { logger } from "../lib/logger.js";
  */
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+const ORG_BILLING_SELECT = `SELECT plan, subscription_status, stripe_customer_id, stripe_subscription_id,
+                trial_ends_at, trial_consumed_at, trial_started_at, current_period_end,
+                cancel_at_period_end, cancel_at, past_due_since,
+                addons, pending_plan, pending_plan_date,
+                owner_email, owner_first_name, name, is_internal_qa, created_at
+         FROM organizations WHERE id = $1 LIMIT 1`;
+
+/** Lecture degradee : meme forme, colonnes de facturation recentes remplacees par NULL / false. */
+const ORG_BILLING_SELECT_DEGRADED = ORG_BILLING_SELECT
+  .replace("current_period_end,", "NULL::timestamptz AS current_period_end,")
+  .replace("cancel_at_period_end, cancel_at, past_due_since,", "false AS cancel_at_period_end, NULL::timestamptz AS cancel_at, NULL::timestamptz AS past_due_since,");
+
 export interface OrgBillingData {
   /** Plan : 'standard' | 'pro' | 'ultra' */
   plan: string;
@@ -41,6 +53,18 @@ export interface OrgBillingData {
   trialConsumedAt: string | null;
   /** ISO timestamp quand le trial a démarré */
   trialStartedAt: string | null;
+  /** ISO timestamp de fin de la periode de facturation deja payee */
+  currentPeriodEnd: string | null;
+  /** true quand l'abonnement est programme pour s'arreter en fin de periode */
+  cancelAtPeriodEnd: boolean;
+  /** ISO timestamp de l'arret programme (Stripe: cancel_at) */
+  cancelAt: string | null;
+  /**
+   * ISO du PREMIER invoice.payment_failed de l'episode past_due en cours
+   * (organizations.past_due_since). NULL = pas past_due, ou past_due anterieur
+   * a la regle de grace (voir resolveAccessMode).
+   */
+  pastDueSince: string | null;
   /** Add-ons actifs (JSONB) */
   addons: Record<string, unknown>;
   /** Plan différé (scheduled downgrade) */
@@ -70,6 +94,9 @@ export type PersistOrgFields = {
   stripeSubscriptionId?: string | null;
   trialEndsAt?: string | null;
   trialConsumedAt?: string | null;
+  currentPeriodEnd?: string | null;
+  cancelAtPeriodEnd?: boolean;
+  cancelAt?: string | null;
   trialStartedAt?: string | null;
   addons?: Record<string, unknown>;
   pendingPlan?: string | null;
@@ -101,6 +128,10 @@ export async function loadOrgData(orgId: string): Promise<OrgBillingData | null>
         trial_ends_at: string | null;
         trial_consumed_at: string | null;
         trial_started_at: string | null;
+        current_period_end: string | null;
+        cancel_at_period_end: boolean | null;
+        cancel_at: string | null;
+        past_due_since: string | null;
         addons: Record<string, unknown> | null;
         pending_plan: string | null;
         pending_plan_date: string | null;
@@ -109,14 +140,14 @@ export async function loadOrgData(orgId: string): Promise<OrgBillingData | null>
         name: string | null;
         is_internal_qa: boolean;
         created_at: string | Date | null;
-      }>(
-        `SELECT plan, subscription_status, stripe_customer_id, stripe_subscription_id,
-                trial_ends_at, trial_consumed_at, trial_started_at,
-                addons, pending_plan, pending_plan_date,
-                owner_email, owner_first_name, name, is_internal_qa, created_at
-         FROM organizations WHERE id = $1 LIMIT 1`,
-        [orgId],
-      );
+      }>(ORG_BILLING_SELECT, [orgId]).catch((err: unknown) => {
+        // Colonne de facturation absente (base jamais completee par la migration de
+        // reconciliation / initDataTables) : relecture SANS ces colonnes (NULL / false),
+        // jamais d'echec total de la lecture d'etat de facturation.
+        if ((err as { code?: string })?.code !== "42703") throw err;
+        logger.error({ orgId }, "[OrgData] colonnes de facturation absentes (current_period_end / cancel_at_period_end / cancel_at / past_due_since) — lecture degradee (appliquer la migration de reconciliation)");
+        return client.query(ORG_BILLING_SELECT_DEGRADED, [orgId]) as never;
+      });
 
       if (r.rows.length > 0) {
         const row = r.rows[0];
@@ -179,6 +210,12 @@ export async function loadOrgData(orgId: string): Promise<OrgBillingData | null>
           trialStartedAt:       row.trial_started_at
                                   ? new Date(row.trial_started_at).toISOString()
                                   : _legacyTrialStartedAt,
+          currentPeriodEnd:     row.current_period_end
+                                  ? new Date(row.current_period_end).toISOString()
+                                  : null,
+          cancelAtPeriodEnd:    row.cancel_at_period_end === true,
+          cancelAt:             row.cancel_at ? new Date(row.cancel_at).toISOString() : null,
+          pastDueSince:         row.past_due_since ? new Date(row.past_due_since).toISOString() : null,
           addons:               (row.addons && typeof row.addons === "object") ? row.addons as Record<string, unknown> : {},
           pendingPlan:          row.pending_plan ?? null,
           pendingPlanDate:      row.pending_plan_date ?? null,
@@ -211,6 +248,10 @@ export async function loadOrgData(orgId: string): Promise<OrgBillingData | null>
       trialEndsAt:          legacy.trialEndsAt ?? null,
       trialConsumedAt:      legacy.trialConsumedAt ?? null,
       trialStartedAt:       null,
+      currentPeriodEnd:     null,
+      cancelAtPeriodEnd:    false,
+      cancelAt:             null,
+      pastDueSince:         null,
       addons:               (typeof legacy.addons === "object" && legacy.addons !== null) ? legacy.addons as Record<string, unknown> : {},
       pendingPlan:          legacy.pendingPlan ?? null,
       pendingPlanDate:      legacy.pendingPlanDate ?? null,
@@ -257,11 +298,19 @@ export async function persistOrgData(orgId: string, fields: PersistOrgFields): P
 
   if (fields.plan !== undefined)                { sets.push(`plan = $${n++}`);                   vals.push(fields.plan ? fields.plan.toLowerCase() : "standard"); }
   if (fields.subscriptionStatus !== undefined)   { sets.push(`subscription_status = $${n++}`);    vals.push(fields.subscriptionStatus); }
+  // Debut de l'episode past_due : pose UNE SEULE FOIS (COALESCE → une relance
+  // suivante ne repousse jamais la grace), remis a NULL au retour a
+  // active/trialing (paiement reussi ou abonnement retabli).
+  if (fields.subscriptionStatus === "past_due")  { sets.push(`past_due_since = COALESCE(past_due_since, NOW())`); }
+  if (fields.subscriptionStatus === "active" || fields.subscriptionStatus === "trialing") { sets.push(`past_due_since = NULL`); }
   if (fields.stripeCustomerId !== undefined)      { sets.push(`stripe_customer_id = $${n++}`);     vals.push(fields.stripeCustomerId || null); }
   if (fields.stripeSubscriptionId !== undefined)  { sets.push(`stripe_subscription_id = $${n++}`); vals.push(fields.stripeSubscriptionId || null); }
   if (fields.trialEndsAt !== undefined)           { sets.push(`trial_ends_at = $${n++}`);          vals.push(fields.trialEndsAt); }
   if (fields.trialConsumedAt !== undefined)       { sets.push(`trial_consumed_at = $${n++}`);      vals.push(fields.trialConsumedAt); }
   if (fields.trialStartedAt !== undefined)        { sets.push(`trial_started_at = $${n++}`);       vals.push(fields.trialStartedAt); }
+  if (fields.currentPeriodEnd !== undefined)      { sets.push(`current_period_end = $${n++}`);     vals.push(fields.currentPeriodEnd); }
+  if (fields.cancelAtPeriodEnd !== undefined)     { sets.push(`cancel_at_period_end = $${n++}`);   vals.push(fields.cancelAtPeriodEnd); }
+  if (fields.cancelAt !== undefined)              { sets.push(`cancel_at = $${n++}`);              vals.push(fields.cancelAt); }
   if (fields.pendingPlan !== undefined)           { sets.push(`pending_plan = $${n++}`);            vals.push(fields.pendingPlan); }
   if (fields.pendingPlanDate !== undefined)       { sets.push(`pending_plan_date = $${n++}`);      vals.push(fields.pendingPlanDate); }
   if (fields.ownerEmail !== undefined)            { sets.push(`owner_email = $${n++}`);            vals.push(fields.ownerEmail); }
@@ -280,10 +329,33 @@ export async function persistOrgData(orgId: string, fields: PersistOrgFields): P
         // function is called from billing/webhook paths, and a plain UPDATE avoids
         // spurious failures caused by NOT NULL defaults on the INSERT path (e.g.
         // RLS deny-all on a fresh INSERT attempt with only the id column filled).
-        const updateRes = await client.query(
-          `UPDATE organizations SET ${sets.join(", ")} WHERE id = $1::uuid`,
-          [orgId, ...vals],
-        );
+        let updateRes;
+        try {
+          updateRes = await client.query(
+            `UPDATE organizations SET ${sets.join(", ")} WHERE id = $1::uuid`,
+            [orgId, ...vals],
+          );
+        } catch (colErr) {
+          // Colonne de facturation absente (base jamais migree) : ne pas perdre le reste
+          // de l'ecriture de facturation — on la rejoue sans les colonnes optionnelles.
+          const optionalCols = /^(past_due_since|current_period_end|cancel_at_period_end|cancel_at) /;
+          if ((colErr as { code?: string })?.code !== "42703" || !sets.some(x => optionalCols.test(x))) throw colErr;
+          logger.error({ orgId }, "[OrgData] colonne de facturation absente (current_period_end / cancel_at_period_end / cancel_at / past_due_since) — ecriture rejouee sans elle (appliquer la migration de reconciliation)");
+          const keptSets: string[] = [];
+          const keptVals: unknown[] = [];
+          let k = 2;
+          let vi = 0;
+          for (const st of sets) {
+            const usesParam = /\$\d+/.test(st);
+            if (optionalCols.test(st)) { if (usesParam) vi++; continue; }
+            if (usesParam) { keptSets.push(st.replace(/\$\d+/, "$" + String(k++))); keptVals.push(vals[vi++]); }
+            else keptSets.push(st);
+          }
+          updateRes = await client.query(
+            `UPDATE organizations SET ${keptSets.join(", ")} WHERE id = $1::uuid`,
+            [orgId, ...keptVals],
+          );
+        }
         if ((updateRes.rowCount ?? 0) === 0) {
           // Org row doesn't exist yet (rare: new-account webhook race).
           // Fall back to INSERT ON CONFLICT to create it safely.

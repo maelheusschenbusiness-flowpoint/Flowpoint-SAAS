@@ -2,6 +2,7 @@ import type { Pool } from "pg";
 import { logger } from "../lib/logger.js";
 import { backgroundJobsDisabled, BACKGROUND_JOB_NAMES } from "../lib/background-jobs.js";
 import { startMonitorCron } from "./monitor-cron.js";
+import { purgeAbandonedSignups } from "./signup-cleanup.js";
 
 /**
  * Demarre les taches de fond du processus. Code deplace depuis index.ts sans
@@ -43,15 +44,12 @@ export function startBackgroundJobs(pool: Pick<Pool, "connect">): boolean {
   setInterval(async () => {
     const client = await pool.connect();
     try {
-      const ps = await client.query(
-        `DELETE FROM pending_signups WHERE expires_at < NOW() - INTERVAL '1 hour' RETURNING token`
-      );
-      const ct = await client.query(
-        `DELETE FROM checkout_post_tokens WHERE expires_at < NOW() - INTERVAL '1 hour' RETURNING stripe_session_id`
-      );
-      if (ps.rowCount || ct.rowCount) {
-        logger.info({ purgedPendingSignups: ps.rowCount, purgedPostTokens: ct.rowCount },
-          "[signup-cleanup] Purged expired signup records");
+      const purged = await purgeAbandonedSignups(client);
+      if (purged.pendingSignups || purged.checkoutPostTokens || purged.legacyPendingUsers || purged.legacyOrgSettingsShells) {
+        logger.info({
+          purgedPendingSignups: purged.pendingSignups, purgedPostTokens: purged.checkoutPostTokens,
+          purgedLegacyPendingUsers: purged.legacyPendingUsers, purgedLegacyOrgSettingsShells: purged.legacyOrgSettingsShells,
+        }, "[signup-cleanup] Purged expired signup records");
       }
     } catch (e) {
       logger.warn({ e }, "[signup-cleanup] Cleanup failed (non-fatal)");
