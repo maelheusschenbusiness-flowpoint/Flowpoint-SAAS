@@ -157,6 +157,8 @@ export default defineConfig({
       "src/services/url-fetcher-plages-speciales.test.ts",
       // Garde statique RLS : aucun nouvel acces pool.* dans routes/middlewares hors baseline versionnee.
       "src/tests/pool-access-guard.test.ts",
+      // Lot 3 : tentatives d'attaque reelles (cookies forges/expires, CSRF, CORS, role lecteur).
+      "src/tests/security-attaques-lot3-db.test.ts",
       "src/lib/security-config.test.ts",
       // C-14 + P1 : masquage central des secrets, e-mails et telephones dans les journaux.
       "src/lib/logger-redaction.test.ts",
