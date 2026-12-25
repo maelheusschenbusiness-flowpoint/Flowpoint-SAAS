@@ -1,6 +1,6 @@
 import { Router, type Request, type Response } from "express";
 import { db, connectorsTable, pool } from "@workspace/db";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { store } from "../services/store.js";
 import { requireAdmin } from "../middlewares/requireAdmin.js";
 import crypto from "crypto";
@@ -35,7 +35,7 @@ router.get("/connectors", async (req, res) => {
     const hasOrg = !!orgId && orgId !== "default";
 
     const [connectors, googleTok, ga4Prop, gscSite, gbpFlag, ga4Flag, gscFlag] = await Promise.allSettled([
-      db.select().from(connectorsTable).limit(100),
+      db.select().from(connectorsTable).where(eq(connectorsTable.orgId, orgId && orgId !== "" ? orgId : "default")).limit(100),
       hasOrg
         ? pool.query(`SELECT 1 FROM google_tokens WHERE org_id=$1 LIMIT 1`, [orgId])
         : Promise.resolve({ rows: [] }),
@@ -58,7 +58,13 @@ router.get("/connectors", async (req, res) => {
         : Promise.resolve({ rows: [] }),
     ]);
 
-    const connList = connectors.status === "fulfilled" ? connectors.value : SEED;
+    // Les lignes SEED appartiennent a l'organisation `default` : chaque organisation voit SES connecteurs,
+    // completes par les connecteurs systeme non encore connectes (jamais les lignes d'une autre organisation).
+    const ownRows = connectors.status === "fulfilled" ? connectors.value : [];
+    const ownProviders = new Set(ownRows.map((r) => r.provider));
+    const connList = connectors.status === "fulfilled"
+      ? [...ownRows, ...SEED.filter((sd) => !ownProviders.has(sd.provider)).map((sd) => ({ ...sd, orgId: orgId ?? "default" } as typeof ownRows[number]))]
+      : SEED as unknown as typeof ownRows;
     if (connectors.status === "rejected") {
       logger.warn({ err: connectors.reason }, "[connectors] GET /connectors: DB query failed, using seed");
     }
@@ -122,7 +128,8 @@ router.post("/connectors/:provider/connect", requireAdmin, async (req: Request, 
   const { webhookUrl, accessToken, config } = req.body as { webhookUrl?: string; accessToken?: string; config?: Record<string, unknown> };
 
   try {
-    const existing = await db.select().from(connectorsTable).where(eq(connectorsTable.provider, provider)).limit(1);
+    const orgId = (req as unknown as Record<string, string>)["orgId"] ?? "default";
+    const existing = await db.select().from(connectorsTable).where(and(eq(connectorsTable.provider, provider), eq(connectorsTable.orgId, orgId))).limit(1);
     const secret = crypto.randomBytes(32).toString("hex");
     const configStr = JSON.stringify({ webhookUrl, ...(config || {}) });
 
@@ -135,7 +142,7 @@ router.post("/connectors/:provider/connect", requireAdmin, async (req: Request, 
         config: configStr,
         lastSync: new Date().toISOString(),
         syncStatus: "ok",
-      }).where(eq(connectorsTable.provider, provider)).returning();
+      }).where(and(eq(connectorsTable.provider, provider), eq(connectorsTable.orgId, orgId))).returning();
       const _cCtx1 = (req as any).orgContext || {};
       store.logActivity({ type: "team", label: `Connecteur ${provider} connecté`, targetType: "connector", orgId: (req as unknown as Record<string, string>)["orgId"] ?? "default",
         actionKey: "activity.connector.connected", actionParams: { provider },
@@ -143,7 +150,8 @@ router.post("/connectors/:provider/connect", requireAdmin, async (req: Request, 
       res.json({ ok: true, connector: { ...updated, accessToken: "••••••", webhookSecret: null } });
     } else {
       const [created] = await db.insert(connectorsTable).values({
-        id: "conn-" + provider + "-" + Date.now(),
+        id: "conn-" + provider + "-" + crypto.randomBytes(6).toString("hex"),
+        orgId,
         provider,
         status: "connected",
         connected: true,
@@ -166,10 +174,11 @@ router.post("/connectors/:provider/connect", requireAdmin, async (req: Request, 
 
 router.post("/connectors/:provider/disconnect", requireAdmin, async (req: Request, res: Response) => {
   const provider = String(req.params["provider"]);
+  const discOrgId: string = (req as unknown as Record<string, string>)["orgId"] ?? "default";
   try {
     await db.update(connectorsTable).set({
       status: "disconnected", connected: false, accessToken: null, refreshToken: null, webhookSecret: null, syncStatus: "idle",
-    }).where(eq(connectorsTable.provider, provider));
+    }).where(and(eq(connectorsTable.provider, provider), eq(connectorsTable.orgId, discOrgId)));
     const _cCtxD = (req as any).orgContext || {};
     store.logActivity({ type: "team", label: `Connecteur ${provider} déconnecté`, targetType: "connector", orgId: (req as unknown as Record<string, string>)["orgId"] ?? "default",
       actionKey: "activity.connector.disconnected", actionParams: { provider },
@@ -186,7 +195,7 @@ router.post("/connectors/:provider/sync", requireAdmin, async (req: Request, res
   try {
     const [conn] = await db.update(connectorsTable).set({
       syncStatus: "ok", lastSync: new Date().toISOString(),
-    }).where(eq(connectorsTable.provider, provider)).returning();
+    }).where(and(eq(connectorsTable.provider, provider), eq(connectorsTable.orgId, syncOrgId))).returning();
     if (!conn) { res.status(404).json({ error: "Connector not found" }); return; }
     store.broadcast({ type: "connector:synced", provider, lastSync: conn.lastSync }, syncOrgId);
     res.json({ ok: true, lastSync: conn.lastSync });
@@ -204,11 +213,13 @@ router.post("/connectors/:provider/sync", requireAdmin, async (req: Request, res
 async function resolveConnectorOrg(provider: string): Promise<string> {
   try {
     const { pool: pgPool } = await import("@workspace/db");
+    // Webhook non signe : on ne rattache l'evenement a une organisation que si UNE SEULE
+    // organisation a ce fournisseur connecte (jamais un choix arbitraire parmi plusieurs).
     const row = await pgPool.query<{ org_id: string }>(
-      `SELECT org_id FROM connectors WHERE provider = $1 AND org_id IS NOT NULL LIMIT 1`,
+      `SELECT DISTINCT org_id FROM connectors WHERE provider = $1 AND connected = true AND org_id IS NOT NULL LIMIT 2`,
       [provider]
     );
-    return row.rows[0]?.org_id ?? "default";
+    return row.rows.length === 1 ? row.rows[0]!.org_id : "default";
   } catch {
     return "default";
   }
