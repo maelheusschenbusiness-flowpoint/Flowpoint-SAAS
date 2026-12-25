@@ -58,6 +58,7 @@ const IPV4_BLOCKED_CIDRS: [number, number][] = [
   [0xc0000000, 0xffffff00],  // 192.0.0.0/24    — IETF protocol assignments
   [0xc00000aa, 0xfffffffe],  // 192.0.0.170/31  — NAT64/DNS64 discovery
   [0xc0000200, 0xffffff00],  // 192.0.2.0/24    — TEST-NET-1 (documentation)
+  [0xc0586300, 0xffffff00],  // 192.88.99.0/24  — relais anycast 6to4 (RFC 7526), encapsulation
   [0xc0a80000, 0xffff0000],  // 192.168.0.0/16  — RFC 1918
   [0xc6120000, 0xfffe0000],  // 198.18.0.0/15   — benchmarking (RFC 2544)
   [0xc6336400, 0xffffff00],  // 198.51.100.0/24 — TEST-NET-2
@@ -183,6 +184,34 @@ export function isPrivateIpv6Address(addr: string): boolean {
   // Multicast: ff00::/8
   if (b0 === 0xff) return true;
 
+  // ── Plages speciales (16/12/2026) : traduction, encapsulation, documentation, discard ─────
+  // Fail-closed, comme le classifieur strict des webhooks : aucune n'est une destination
+  // publique legitime pour un serveur sans NAT64, et plusieurs encapsulent une IPv4 interne
+  // (NAT64 64:ff9b::a9fe:a9fe -> 169.254.169.254, 6to4 2002:a9fe:a9fe::, Teredo).
+  const w0 = (b0 << 8) | b1, w1 = (bytes[2]! << 8) | bytes[3]!;
+  const prefixe = (mots: number[], bits: number) => {
+    // compare les `bits` premiers bits de l'adresse aux mots de 16 bits donnes
+    for (let i = 0; i < mots.length; i++) {
+      const reste = bits - i * 16;
+      if (reste <= 0) break;
+      const masque = reste >= 16 ? 0xffff : (0xffff << (16 - reste)) & 0xffff;
+      const mot = (bytes[i * 2]! << 8) | bytes[i * 2 + 1]!;
+      if ((mot & masque) !== (mots[i]! & masque)) return false;
+    }
+    return true;
+  };
+  if (prefixe([0x0064, 0xff9b, 0, 0, 0, 0], 96)) return true;   // 64:ff9b::/96   NAT64 (RFC 6052)
+  if (prefixe([0x0064, 0xff9b, 0x0001], 48)) return true;       // 64:ff9b:1::/48 NAT64 local (RFC 8215)
+  if (w0 === 0x2002) return true;                                // 2002::/16      6to4
+  if (prefixe([0x2001, 0x0000], 32)) return true;                // 2001::/32      Teredo
+  if (prefixe([0x2001, 0x0db8], 32)) return true;                // 2001:db8::/32  documentation
+  if (prefixe([0x3fff, 0x0000], 20)) return true;                // 3fff::/20      documentation (RFC 9637)
+  if (prefixe([0x0100, 0, 0, 0], 64)) return true;               // 100::/64       discard-only
+  if (prefixe([0x2001, 0x0002, 0x0000], 48)) return true;        // 2001:2::/48    benchmarking
+  if (prefixe([0x2001, 0x0010], 28)) return true;                // 2001:10::/28   ORCHID
+  if (prefixe([0x2001, 0x0020], 28)) return true;                // 2001:20::/28   ORCHIDv2
+  void w1;
+
   // ── IPv4-mapped: ::ffff:0:0/96 ───────────────────────────────────────────
   // Matches BOTH dotted (::ffff:127.0.0.1) AND hexadecimal (::ffff:7f00:1)
   // forms that dns.lookup() may return.
@@ -265,9 +294,19 @@ interface PinnedResponse {
  * This eliminates the TOCTOU gap present when `fetch()` re-resolves the hostname
  * at connection time — the connected IP is always the one that passed validation.
  */
-async function pinnedRequest(
+export interface PinnedRequestInit {
+  method?: string;
+  /** En-têtes ajoutés/remplaçant les défauts. Host est toujours forcé à l'hôte de l'URL. */
+  headers?: Record<string, string>;
+  body?: string;
+  /** Résolveur injectable (tests) : par défaut dns.lookup(all). */
+  resolve?: (hostname: string) => Promise<Array<{ address: string; family: number }>>;
+}
+
+export async function pinnedRequest(
   rawUrl: string,
   signal: AbortSignal,
+  init?: PinnedRequestInit,
 ): Promise<PinnedResponse> {
   const parsed = new URL(rawUrl);
   const hostname = parsed.hostname;
@@ -289,7 +328,9 @@ async function pinnedRequest(
   //    complete in the OS but we no longer block on it past the deadline.
   let addresses: Array<{ address: string; family: number }>;
   try {
-    const dnsPromise = dns.lookup(hostname, { all: true }) as Promise<Array<{ address: string; family: number }>>;
+    const dnsPromise = (init?.resolve
+      ? init.resolve(hostname)
+      : dns.lookup(hostname, { all: true })) as Promise<Array<{ address: string; family: number }>>;
     const abortPromise = new Promise<never>((_, reject) => {
       if (signal.aborted) {
         reject(new Error("DNS annulé (timeout global)"));
@@ -343,12 +384,14 @@ async function pinnedRequest(
     hostname: pinnedIp,         // TCP/TLS connects here — fixed, validated IP
     port,
     path,
-    method: "GET",
+    method: init?.method ?? "GET",
     headers: {
-      Host: hostname,           // HTTP Host header → original hostname
       "User-Agent": USER_AGENT,
       Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
       "Accept-Language": "fr-FR,fr;q=0.9,en-US;q=0.8",
+      ...(init?.headers ?? {}),
+      ...(init?.body !== undefined ? { "Content-Length": String(Buffer.byteLength(init.body)) } : {}),
+      Host: parsed.host,        // HTTP Host header → original hostname (non surchargeable)
     },
     timeout: TOTAL_TIMEOUT_MS,
   };
@@ -378,6 +421,7 @@ async function pinnedRequest(
     // Clean up listener when the response arrives (to avoid a memory leak)
     req.once("response", () => signal.removeEventListener("abort", onAbort));
 
+    if (init?.body !== undefined) req.write(init.body);
     req.end();
   });
 }
@@ -435,6 +479,72 @@ async function readBodyBounded(
 }
 
 // ── Public API ────────────────────────────────────────────────────────────────
+
+export interface ProbeResult {
+  /** `true` quand la destination a ete atteinte (meme avec un statut HTTP d'erreur). */
+  reached: boolean;
+  statusCode: number;
+  /** `true` quand l'URL (ou une redirection) a ete refusee par la protection SSRF. */
+  blocked: boolean;
+  error: string | null;
+}
+
+/**
+ * Sonde HTTP (HEAD par defaut) SSRF-safe pour les monitors (C-16).
+ *
+ * L'ancien controle validait le DNS (`checkDnsResolution`) puis appelait
+ * `fetch()`, qui RE-RESOUT le nom : un DNS a TTL court pouvait repondre une IP
+ * publique a la validation puis une IP interne a la connexion (rebinding).
+ * Ici la resolution, la validation et la connexion utilisent la MEME adresse
+ * (`pinnedRequest`), a chaque saut de redirection.
+ *
+ * Ne leve jamais d'exception.
+ */
+export async function probeUrlPinned(
+  rawUrl: string,
+  opts?: { timeoutMs?: number; method?: "GET" | "HEAD" },
+): Promise<ProbeResult> {
+  let currentUrl = rawUrl;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), Math.min(opts?.timeoutMs ?? 8_000, TOTAL_TIMEOUT_MS));
+  const method = opts?.method ?? "HEAD";
+  try {
+    for (let hop = 0; hop <= MAX_HOPS; hop++) {
+      let parsed: URL;
+      try { parsed = new URL(currentUrl); } catch {
+        return { reached: false, statusCode: 0, blocked: true, error: "URL invalide" };
+      }
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+        return { reached: false, statusCode: 0, blocked: true, error: "Protocole non autorise" };
+      }
+      let resp: PinnedResponse;
+      try {
+        resp = await pinnedRequest(currentUrl, ctrl.signal, { method });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        const lo = msg.toLowerCase();
+        if (lo.includes("ssrf")) return { reached: false, statusCode: 0, blocked: true, error: msg };
+        if (lo.includes("annul") || lo.includes("abort") || lo.includes("timeout")) {
+          return { reached: false, statusCode: 0, blocked: false, error: "Timeout after 8s" };
+        }
+        return { reached: false, statusCode: 0, blocked: false, error: msg.slice(0, 200) };
+      }
+      resp.incomingMessage.destroy();
+      if (resp.statusCode >= 300 && resp.statusCode < 400) {
+        const location = (resp.headers["location"] as string | undefined)?.trim();
+        if (!location) return { reached: true, statusCode: resp.statusCode, blocked: false, error: null };
+        try { currentUrl = new URL(location, currentUrl).toString(); } catch {
+          return { reached: true, statusCode: resp.statusCode, blocked: false, error: null };
+        }
+        continue;
+      }
+      return { reached: true, statusCode: resp.statusCode, blocked: false, error: null };
+    }
+    return { reached: false, statusCode: 0, blocked: false, error: "Too many redirects" };
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /**
  * Fetch une URL externe de façon SSRF-safe (DNS pinned, redirects validés),
