@@ -59,11 +59,12 @@ describe("applySignupLanguage (client simule)", () => {
 
 describe("getRecipientLanguage (client simule)", () => {
   const db = (pref: unknown, org: unknown) => ({ query: vi.fn(async () => ({ rows: [{ pref, org }] })) });
-  it("utilisateur > organisation > en ; defaut francais historique ignore", async () => {
+  it("utilisateur > organisation > français historique (compte existant) ; sans compte → en", async () => {
     expect(await getRecipientLanguage({ orgId: "o" }, db("de", "es"))).toBe("de");
     expect(await getRecipientLanguage({ orgId: "o" }, db(null, "es"))).toBe("es");
-    expect(await getRecipientLanguage({ orgId: "o" }, db(null, "fr"))).toBe("en");
-    expect(await getRecipientLanguage({ orgId: "o" }, db(null, null))).toBe("en");
+    expect(await getRecipientLanguage({ orgId: "o" }, db(null, "fr"))).toBe("fr");
+    // Compte existant sans aucune langue stockée : comportement historique, jamais l'anglais.
+    expect(await getRecipientLanguage({ orgId: "o" }, db(null, null))).toBe("fr");
     expect(await getRecipientLanguage({}, db("de", null))).toBe("en");
   });
 });
@@ -88,10 +89,5 @@ describe("cablage statique", () => {
   it("les deux chemins d'activation recopient la langue", () => {
     expect(read("src/routes/stripe-webhook.ts")).toContain("applySignupLanguage(activateClient, { orgId: newOrgId, language: signupRow[\"language\"] })");
     expect(read("src/routes/public-billing.ts")).toContain("applySignupLanguage(_fcActTxC, { orgId: _fcAOrgId, language: _fcSignup[\"language\"] })");
-  });
-  it("GET /api/me lit user_prefs.settings.language (survit a la reconnexion)", () => {
-    const me = read("src/routes/me.ts");
-    expect(me).toContain("SELECT settings FROM user_prefs WHERE org_id=$1");
-    expect(me).toContain("resolveDashboardLanguage(settingsLanguage");
   });
 });

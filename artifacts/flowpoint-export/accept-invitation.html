@@ -299,6 +299,12 @@
     return { owner: '#f59e0b', admin: '#2563eb', member: '#8b5cf6', viewer: '#94a3b8' }[role] || '#64748b';
   }
 
+  /* Jamais d'adresse e-mail ni d'identifiant interne comme nom d'organisation affiché. */
+  function fpPublicOrgLabel(name) {
+    var v = String(name == null ? '' : name).trim();
+    return (!v || v.indexOf('@') !== -1 || /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(v)) ? 'FlowPoint' : v;
+  }
+
   async function validate() {
     setState('loading');
 
@@ -336,7 +342,7 @@
       document.getElementById('inviteInfo').innerHTML = `
         <div class="invite-row">
           <span class="invite-label">Organisation</span>
-          <span class="invite-value" data-fp-user-content>${esc(inv.orgName || inv.orgId || 'FlowPoint')}</span>
+          <span class="invite-value" data-fp-user-content>${esc(fpPublicOrgLabel(inv.orgName))}</span>
         </div>
         <div class="invite-row">
           <span class="invite-label">Email</span>

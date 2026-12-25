@@ -364,6 +364,24 @@
           <label for="email">Work email *</label>
           <input type="email" id="email" name="email" placeholder="jane@company.com" required autocomplete="email" />
         </div>
+
+        <div class="field">
+          <label for="language">Language *</label>
+          <select id="language" name="language" autocomplete="language" >
+            <option value="en">English</option>
+            <option value="fr">Français</option>
+            <option value="es">Español</option>
+            <option value="de">Deutsch</option>
+            <option value="it">Italiano</option>
+            <option value="pt">Português (Portugal)</option>
+            <option value="pt-br">Português (Brasil)</option>
+            <option value="nl">Nederlands</option>
+            <option value="pl">Polski</option>
+            <option value="sv">Svenska</option>
+            <option value="ro">Română</option>
+            <option value="cs">Čeština</option>
+          </select>
+        </div>
       </div>
 
       <div id="signup-msg" class="msg" role="alert"></div>
@@ -686,9 +704,41 @@
   /* Langue envoyee au serveur (pre-register et depart Google) : celle de
      l'interface publique (fp-locale.js), jamais le navigateur ni le pays. */
   function fpSignupLanguage() {
-    try { return window.fpResolveLanguage ? window.fpResolveLanguage() : 'en'; }
-    catch (_) { return 'en'; }
+    try {
+      var sel = document.getElementById('language');
+      if (sel && sel.value) return sel.value;
+      return window.fpResolveLanguage ? window.fpResolveLanguage() : 'en';
+    } catch (_) { return 'en'; }
   }
+  /* Sélecteur de langue explicite (4e champ) : anglais par défaut, ou la langue déjà choisie
+     (fp:language / ?lang=). Le choix est mémorisé ; les pages se traduisent en français, les
+     autres langues gardent l'anglais pour l'interface (la langue est stockée et sert aux e-mails). */
+  (function () {
+    var sel = document.getElementById('language');
+    if (!sel) return;
+    try { sel.value = window.fpResolveLanguage ? window.fpResolveLanguage() : 'en'; } catch (_) {}
+    if (!sel.value) sel.value = 'en';
+    var draft = null;
+    try { draft = JSON.parse(sessionStorage.getItem('fp_signup_draft') || 'null'); sessionStorage.removeItem('fp_signup_draft'); } catch (_) {}
+    if (draft) ['firstName', 'lastName', 'email'].forEach(function (k) { var el = document.getElementById(k); if (el && draft[k]) el.value = draft[k]; });
+    var initial = sel.value;
+    sel.addEventListener('change', function () {
+      try { localStorage.setItem('fp:language', sel.value); } catch (_) {}
+      var g = document.getElementById('btn-google-oauth');
+      if (g) g.href = g.href.replace(/([?&])language=[^&]*/, '$1language=' + encodeURIComponent(sel.value));
+      /* L'interface n'est traduite qu'en français : recharger seulement quand on entre ou sort du français. */
+      if ((initial === 'fr') !== (sel.value === 'fr')) {
+        try {
+          sessionStorage.setItem('fp_signup_draft', JSON.stringify({
+            firstName: document.getElementById('firstName').value,
+            lastName: document.getElementById('lastName').value,
+            email: document.getElementById('email').value
+          }));
+        } catch (_) {}
+        window.location.reload();
+      }
+    });
+  })();
   /* Lien Google : /api/auth/google/login?plan=…&seller_code=…&fp_lid=…
      Le plan choisi sur pricing.html (fp_cart) voyage avec le lien pour que le
      callback le renvoie ici (?plan=…) et que l'écran de choix soit sauté. */

@@ -29,7 +29,7 @@ describe("email locale resolution", () => {
     expect(locale.source).toBe("user-preference");
   });
 
-  it("uses organization language unless it is the legacy French default", () => {
+  it("uses the stored organization language, including French (existing accounts keep their language)", () => {
     expect(resolveEmailLocaleFromSources({
       organizationLanguage: "nl",
       country: "Germany",
@@ -38,8 +38,8 @@ describe("email locale resolution", () => {
       organizationLanguage: "fr-FR",
       country: "Germany",
     });
-    expect(legacyDefault.language).toBe("de");
-    expect(legacyDefault.source).toBe("country-region");
+    expect(legacyDefault.language).toBe("fr");
+    expect(legacyDefault.source).toBe("organization");
   });
 
   it("falls through an unsupported explicit language to an unambiguous region", () => {

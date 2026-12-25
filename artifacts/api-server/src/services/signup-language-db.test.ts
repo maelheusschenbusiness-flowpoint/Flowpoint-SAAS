@@ -74,8 +74,8 @@ describe.skipIf(!HAS_DB)("langue d'inscription (DB)", async () => {
     expect((await pool.query(`SELECT language FROM organizations WHERE id = $1`, [orgId])).rows[0].language).toBe("it");
   });
 
-  it("compte existant sans preference : resolution inchangee (org -> en)", async () => {
+  it("compte historique sans choix : français inchangé", async () => {
     const { orgId } = await seedOrg(null);
-    expect(await getRecipientLanguage({ orgId })).toBe("en");
+    expect(await getRecipientLanguage({ orgId })).toBe("fr");
   });
 });

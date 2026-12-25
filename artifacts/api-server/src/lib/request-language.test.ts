@@ -23,11 +23,12 @@ describe("resolveLanguageFromSources", () => {
     expect(resolveLanguageFromSources({ explicit: "es", userLanguage: "de", orgLanguage: "it" })).toBe("es");
     expect(resolveLanguageFromSources({ userLanguage: "de", orgLanguage: "it" })).toBe("de");
     expect(resolveLanguageFromSources({ orgLanguage: "it" })).toBe("it");
-    expect(resolveLanguageFromSources({})).toBe("en");
+    expect(resolveLanguageFromSources({})).toBe("fr"); // compte existant sans langue stockée : historique
   });
-  it("ignores the legacy fr org default but keeps an explicit user fr", () => {
-    expect(resolveLanguageFromSources({ orgLanguage: "fr" })).toBe("en");
-    expect(resolveLanguageFromSources({ orgLanguage: "fr-FR" })).toBe("en");
+  it("keeps the stored French of existing accounts and an explicit user choice", () => {
+    expect(resolveLanguageFromSources({ orgLanguage: "fr" })).toBe("fr");
+    expect(resolveLanguageFromSources({ orgLanguage: "fr-FR" })).toBe("fr");
+    expect(resolveLanguageFromSources({ userLanguage: "en", orgLanguage: "fr" })).toBe("en");
     expect(resolveLanguageFromSources({ userLanguage: "fr", orgLanguage: "fr" })).toBe("fr");
   });
   it("normalizes and rejects invalid values", () => {
@@ -40,7 +41,8 @@ describe("resolveLanguageFromSources", () => {
 describe("resolveRequestLanguage", () => {
   it("never uses Accept-Language, country or email", async () => {
     const req = fakeReq({ country: "DE", email: "x@example.de", userEmail: "x@example.de" });
-    expect(await resolveRequestLanguage(req, { loaders: loaders(null, null) })).toBe("en");
+    // Compte existant sans langue stockée : français historique (jamais déduit du pays ni de l'e-mail).
+    expect(await resolveRequestLanguage(req, { loaders: loaders(null, null) })).toBe("fr");
   });
   it("explicit value wins without DB access", async () => {
     const throwing: LanguageLoaders = { loadUserLanguage: async () => { throw new Error("no"); }, loadOrgLanguage: async () => { throw new Error("no"); } };
@@ -50,10 +52,12 @@ describe("resolveRequestLanguage", () => {
     expect(await resolveRequestLanguage(fakeReq(), { loaders: loaders("es", "de") })).toBe("es");
     expect(await resolveRequestLanguage(fakeReq(), { loaders: loaders(null, "de") })).toBe("de");
   });
-  it("is fail-safe on DB error → en (never throws)", async () => {
+  it("is fail-safe on DB error → historical fr for an existing account, en without account (never throws)", async () => {
     const throwing: LanguageLoaders = { loadUserLanguage: () => { throw new Error("db down"); }, loadOrgLanguage: async () => { throw new Error("db down"); } };
-    expect(await resolveRequestLanguage(fakeReq(), { loaders: throwing })).toBe("en");
-    expect(await resolveOrgLanguage("x", throwing)).toBe("en");
+    // Lecture impossible pour un compte existant : comportement historique (français), sans exception.
+    expect(await resolveRequestLanguage(fakeReq(), { loaders: throwing })).toBe("fr");
+    expect(await resolveOrgLanguage("x", throwing)).toBe("fr");
+    expect(await resolveOrgLanguage(null, throwing)).toBe("en");
   });
   it("caches per request", async () => {
     let calls = 0;

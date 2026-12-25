@@ -211,11 +211,6 @@ export function inferEmailLanguageFromCountry(
   return inferRegionLanguage(country, regionValue) ?? COUNTRY_LANGUAGE[country] ?? null;
 }
 
-function legacyFrenchDefault(value: unknown): boolean {
-  const normalized = normalizeLanguageCode(value);
-  return normalized === "fr";
-}
-
 export function resolveEmailLocaleFromSources(sources: EmailLocaleSources): EmailLocale {
   const country = normalizeCountry(sources.country);
   const region = typeof sources.region === "string" && sources.region.trim() ? sources.region.trim() : null;
@@ -226,9 +221,9 @@ export function resolveEmailLocaleFromSources(sources: EmailLocaleSources): Emai
   const userPreference = normalizeEmailLanguage(sources.userLanguage);
   if (userPreference) return makeLocale(userPreference, country, region, "user-preference");
 
-  const organizationPreference = legacyFrenchDefault(sources.organizationLanguage)
-    ? null
-    : normalizeEmailLanguage(sources.organizationLanguage);
+  // La langue stockée de l'organisation (y compris « fr ») est une préférence : les comptes existants
+  // gardent leur langue actuelle.
+  const organizationPreference = normalizeEmailLanguage(sources.organizationLanguage);
   if (organizationPreference) return makeLocale(organizationPreference, country, region, "organization");
 
   const inferred = inferEmailLanguageFromCountry(sources.country, sources.region);
@@ -300,6 +295,8 @@ export async function resolveEmailLocale(
         ]);
         userLanguage = languageSources?.userLanguage;
         organizationLanguage = languageSources?.organizationLanguage;
+        // Compte existant sans aucune langue stockée : comportement historique (français), jamais l'anglais.
+        if (!userLanguage && !organizationLanguage && languageSources) organizationLanguage = "fr";
         settings = loadedSettings as unknown as Record<string, unknown> | null;
       }
     } catch (err) {

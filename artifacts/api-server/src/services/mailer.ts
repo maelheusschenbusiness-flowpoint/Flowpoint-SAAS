@@ -253,6 +253,36 @@ export async function captureTestMail(opts: CaptureOptions): Promise<boolean> {
   return true;
 }
 
+/**
+ * Garde « aucun e-mail réel en test ».
+ *
+ * Quand NODE_ENV=test hors déploiement hébergé (ou FLOWPOINT_MAIL_TRANSPORT=test), le transport est
+ * EXCLUSIVEMENT local : la capture disque (TEST_MAIL_DIR + ENABLE_TEST_MAILER) ou un faux serveur
+ * en boucle locale (RESEND_BASE_URL / SMTP_HOST = 127.0.0.1, localhost, ::1). Des variables
+ * RESEND_API_KEY / SMTP_* injectées par la CI ne suffisent jamais à atteindre un fournisseur réel :
+ * l'envoi est refusé (TEST_MAIL_REAL_SEND_BLOCKED) avant toute connexion réseau.
+ * L'environnement TEST hébergé (Render, NODE_ENV=test pour Stripe TEST) n'est pas concerné.
+ */
+function isLoopbackHost(raw: string | undefined): boolean {
+  if (!raw) return false;
+  let host = raw.trim().toLowerCase();
+  try { host = new URL(/^[a-z]+:\/\//.test(host) ? host : `http://${host}`).hostname; } catch { /* garde la valeur brute */ }
+  host = host.replace(/^\[|\]$/g, "");
+  return host === "localhost" || host === "::1" || host === "127.0.0.1" || /^127\.\d+\.\d+\.\d+$/.test(host);
+}
+
+export function isMailTestTransportExclusive(): boolean {
+  const hosted = !!process.env["RENDER"] || !!process.env["FLY_APP_NAME"] || process.env["REPLIT_DEPLOYMENT"] === "1";
+  return process.env["FLOWPOINT_MAIL_TRANSPORT"] === "test" || (process.env["NODE_ENV"] === "test" && !hosted);
+}
+
+function realSendBlocked(kind: "resend" | "smtp"): boolean {
+  if (!isMailTestTransportExclusive()) return false;
+  return kind === "resend"
+    ? !isLoopbackHost(process.env["RESEND_BASE_URL"])
+    : !isLoopbackHost(process.env["SMTP_HOST"]);
+}
+
 async function send(opts: SendOptions): Promise<MailResult> {
   // Comportement de production conservé : aucun garde supplémentaire sur NODE_ENV=test (les suites qui
   // simulent Resend/SMTP en dépendent) ; la capture disque exige toujours ENABLE_TEST_MAILER=true.
@@ -289,7 +319,7 @@ async function send(opts: SendOptions): Promise<MailResult> {
     }
   }
 
-  const resend = getResend();
+  const resend = realSendBlocked("resend") ? null : getResend();
   if (resend) {
     try {
       const result = await resend.emails.send({
@@ -316,11 +346,16 @@ async function send(opts: SendOptions): Promise<MailResult> {
 
   const fallback = await sendViaSmtp(opts);
   if (fallback) return fallback;
+  if (isMailTestTransportExclusive() && (process.env["RESEND_API_KEY"] || process.env["SMTP_HOST"])) {
+    logger.warn({ to: opts.to, tag: opts.tag }, "[Mailer] test transport exclusive: real provider send blocked");
+    return { ok: false, error: "TEST_MAIL_REAL_SEND_BLOCKED" };
+  }
   logger.warn({ to: opts.to, tag: opts.tag }, "[Mailer] no email transport configured");
   return { ok: false, error: "NO_EMAIL_TRANSPORT" };
 }
 
 async function sendViaSmtp(opts: SendOptions): Promise<MailResult | null> {
+  if (realSendBlocked("smtp")) return null;
   const smtp = getSmtpTransport();
   if (!smtp) return null;
   try {

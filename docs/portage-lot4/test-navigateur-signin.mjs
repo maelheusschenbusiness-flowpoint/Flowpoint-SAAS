@@ -37,6 +37,9 @@ async function mk(opts) {
       if (/exists/.test(b.email)) return j({ error: "Un compte existe déjà avec cette adresse email. Veuillez vous connecter.", redirectTo: "/login.html" }, 409);
       return j({ ok: true, preRegisterToken: "tok_test_123" });
     }
+    if (u.pathname === "/api/team/invitations/validate") return j({ valid: true, invitation: { orgName: u.searchParams.get("token") === "leak" ? "jane@company.com" : "Acme Agency", email: "new@acme.test", role: "editor", expiresAt: "2027-01-31T00:00:00Z" } });
+    if (u.pathname === "/api/team/invitations/accept") return j({ ok: true, sessionToken: "tok", email: "new@acme.test" });
+    if (u.pathname === "/api/auth/login-request") return j({ ok: true, message: "neutre" });
     if (u.pathname === "/api/auth/providers") return j({ providers: [{ id: "google", configured: true }] });
     if (u.pathname === "/api/auth/session-restore") return j({ authenticated: false }, 401);
     if (u.pathname === "/api/plans/catalog") return j({ plans: [{ id: "standard", priceMinor: 2900 }, { id: "pro", priceMinor: 7900 }, { id: "ultra", priceMinor: 14900 }] });
@@ -55,8 +58,10 @@ async function fill(page, email = "jane@company.com") {
   const page = await ctx.newPage(); await page.goto(`${BASE}/signin.html`); await page.waitForLoadState("networkidle");
   check("desktop: titre anglais", (await page.textContent("h1")).trim() === "Create your account");
   check("desktop: html lang=en", (await page.getAttribute("html", "lang")) === "en");
-  const ids = await page.$$eval("#signup-form input:not([type=hidden])", els => els.filter(e => e.offsetParent && e.id !== "_hp").map(e => e.id));
-  check("desktop: quatre champs visibles (prénom, nom, e-mail)", JSON.stringify(ids) === JSON.stringify(["firstName", "lastName", "email"]), JSON.stringify(ids));
+  const ids = await page.$$eval("#signup-form input:not([type=hidden]), #signup-form select", els => els.filter(e => e.offsetParent && e.id !== "_hp").map(e => e.id));
+  check("desktop: quatre champs visibles (prénom, nom, e-mail, langue) ; le honeypot reste distinct et invisible", JSON.stringify(ids) === JSON.stringify(["firstName", "lastName", "email", "language"]), JSON.stringify(ids));
+  check("desktop: honeypot invisible (hors écran, opacité 0, aria-hidden)", await page.$eval("#_hp", e => { const b = e.getBoundingClientRect(); return b.right < 0 && getComputedStyle(e.parentElement).opacity === "0" && e.parentElement.getAttribute("aria-hidden") === "true"; }));
+  check("desktop: langue par défaut = English", (await page.inputValue("#language")) === "en");
   for (const id of ["companyName", "country", "address", "city", "postalCode", "vat", "phone"]) check(`desktop: aucun champ ${id}`, (await page.$(`#${id}`)) === null);
   check("desktop: thème sombre", (await page.getAttribute("html", "data-theme")) === "dark");
   await page.screenshot({ path: `${OUT}/signin-desktop-dark-en.png`, type: "png" });
@@ -113,6 +118,10 @@ async function fill(page, email = "jane@company.com") {
   check("français: pre-register envoie language=fr", ctx.__last.language === "fr");
   await ctx.close();
   const ctx2 = await mk({ viewport: { width: 1280, height: 800 } });
+  { const ctx3 = await mk({ viewport: { width: 1280, height: 800 } }); const pg = await ctx3.newPage(); await pg.goto(`${BASE}/signin.html`); await pg.waitForLoadState("networkidle");
+    await pg.selectOption("#language", "es"); await fill(pg); await pg.click("#signup-btn"); await pg.waitForSelector("#plan-screen", { state: "visible" });
+    check("sélecteur: choix « es » envoyé et mémorisé", ctx3.__last.language === "es" && (await pg.evaluate(() => localStorage.getItem("fp:language"))) === "es");
+    await pg.close(); }
   const p2 = await ctx2.newPage(); await p2.goto(`${BASE}/signin.html?lang=de`); await p2.waitForLoadState("networkidle");
   check("allemand: pages d'inscription restent en anglais", (await p2.textContent("h1")).trim() === "Create your account");
   await fill(p2); await p2.click("#signup-btn"); await p2.waitForSelector("#plan-screen", { state: "visible" });
@@ -127,6 +136,26 @@ async function fill(page, email = "jane@company.com") {
   await page.screenshot({ path: `${OUT}/login-desktop-dark-en.png`, type: "png" });
   await page.goto(`${BASE}/login.html?lang=fr`); await page.waitForLoadState("networkidle");
   check("login: français traduit", /Connexion|connecter/i.test(await page.textContent("body")));
+  await ctx.close();
+}
+// 6. Invitation (page publique) et libellé d'organisation
+{
+  const ctx = await mk({ viewport: { width: 1280, height: 800 }, colorScheme: "dark" });
+  for (const [lang, rx] of [["en", /Acme Agency/], ["fr", /Acme Agency/]]) {
+    const page = await ctx.newPage(); await page.goto(`${BASE}/accept-invitation.html?token=ok&email=new%40acme.test&lang=${lang}`); await page.waitForLoadState("networkidle");
+    await page.waitForSelector("#stateValid", { state: "visible" }).catch(() => {});
+    check(`invitation (${lang}): organisation affichée`, rx.test(await page.textContent("#inviteInfo")));
+    await page.close();
+  }
+  const leak = await ctx.newPage(); await leak.goto(`${BASE}/accept-invitation.html?token=leak&email=new%40acme.test`); await leak.waitForLoadState("networkidle");
+  const info = await leak.textContent("#inviteInfo");
+  check("invitation: une adresse e-mail n'est jamais affichée comme nom d'organisation", !/jane@company\.com/.test(info) && /FlowPoint/.test(info), info.replace(/\s+/g, " "));
+  await leak.screenshot({ path: `${OUT}/accept-invitation-en.jpg`, type: "jpeg", quality: 70 });
+  const lg = await ctx.newPage(); await lg.goto(`${BASE}/login.html`); await lg.waitForLoadState("networkidle");
+  await lg.fill("input[type=email]", "inconnu@example.test"); await lg.click("button[type=submit]");
+  await lg.waitForSelector("#fp-success", { state: "visible" });
+  check("login: réponse neutre + lien « Create your account » (sans redirection automatique)", (await lg.isVisible("#fp-success a[href='/signin.html']")) && lg.url().includes("login.html"));
+  await lg.screenshot({ path: `${OUT}/login-neutral-en.jpg`, type: "jpeg", quality: 70 });
   await ctx.close();
 }
 check("aucun appel réseau externe (Stripe/Google…)", !apiCalls.some(c => c.startsWith("EXTERNAL")), apiCalls.filter(c => c.startsWith("EXTERNAL")).join(","));

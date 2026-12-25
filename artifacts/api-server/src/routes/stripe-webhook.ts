@@ -1,5 +1,5 @@
 import { Router, type Request, type Response } from "express";
-import { applySignupLanguage } from "../services/signup-language.js";
+import { applySignupLanguage, defaultOrganizationName, normalizeSignupLanguage } from "../services/signup-language.js";
 import { createHash } from "crypto";
 
 function sha256hex(s: string): string {
@@ -614,7 +614,8 @@ export async function activateNewSignup(opts: {
   if (!_existing) {
     await upsertOrgSettings(orgId, {
       email,
-      orgName:            (signupRow["company_name"] as string | undefined) ?? "",
+      orgName:            String(signupRow["company_name"] ?? "").trim() || defaultOrganizationName(signupRow["language"]),
+      language:           normalizeSignupLanguage(signupRow["language"]),
       firstName,
       lastName:           (signupRow["last_name"] as string | undefined)    ?? "",
       country:            (signupRow["country"] as string | undefined)      ?? null,
@@ -633,7 +634,8 @@ export async function activateNewSignup(opts: {
     if (orgUUID !== orgId && (signupRow["address"] || signupRow["city"])) {
       await upsertOrgSettings(orgUUID, {
         email,
-        orgName:            (signupRow["company_name"] as string | undefined) ?? "",
+        orgName:            String(signupRow["company_name"] ?? "").trim() || defaultOrganizationName(signupRow["language"]),
+        language:           normalizeSignupLanguage(signupRow["language"]),
         firstName,
         lastName:           (signupRow["last_name"] as string | undefined)    ?? "",
         country:            (signupRow["country"] as string | undefined)      ?? null,
@@ -688,7 +690,9 @@ export async function activateNewSignup(opts: {
 
     // orgUUID is a proper UUID — either the existing org's UUID or a freshly generated one.
     // Email (orgId) is stored only in owner_email; never used as the primary key.
-    const newOrgSlug = (String(signupRow["company_name"] ?? "").trim() || email).replace(/[^a-z0-9]/gi, "-").toLowerCase().slice(0, 60);
+    // Sans société : nom neutre localisé et slug opaque (jamais l'e-mail dans un nom ou une URL publics).
+    const _hasCompany = !!String(signupRow["company_name"] ?? "").trim();
+    const newOrgSlug = (_hasCompany ? String(signupRow["company_name"]).trim() : `org-${orgUUID.slice(0, 8)}`).replace(/[^a-z0-9]/gi, "-").toLowerCase().slice(0, 60);
     // Seller attribution: propagate seller_id from pending_signup → organization.
     // Pure data propagation — does not affect plan, trial, customer, or billing logic.
     const _wbSellerId = (signupRow["seller_id"] as string | null) ?? null;
@@ -711,7 +715,7 @@ export async function activateNewSignup(opts: {
        RETURNING id`,
       [
         orgUUID,
-        String(signupRow["company_name"] ?? "").trim() || email,
+        String(signupRow["company_name"] ?? "").trim() || defaultOrganizationName(signupRow["language"]),
         newOrgSlug,
         userId,
         selectedPlan,

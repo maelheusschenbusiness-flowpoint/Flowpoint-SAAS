@@ -676,6 +676,7 @@
 
   var PUBLIC_FRENCH_EXPLICIT = {
     // signin.html
+    "Language *": "Langue *",
     // login.html — erreurs SSO SAML (add-on ssoEnterprise)
     "Enterprise SSO sign-in (SAML)": "Connexion SSO entreprise (SAML)",
     "Enter your work e-mail address for SSO.": "Saisissez votre adresse e-mail professionnelle pour le SSO.",

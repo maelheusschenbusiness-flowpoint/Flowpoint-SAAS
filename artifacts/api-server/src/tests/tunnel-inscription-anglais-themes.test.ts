@@ -29,7 +29,9 @@ function texteVisible(html: string): string[] {
   const corps = html
     .replace(/<!--[\s\S]*?-->/g, " ")
     .replace(/<script\b[\s\S]*?<\/script>/gi, " ")
-    .replace(/<style\b[\s\S]*?<\/style>/gi, " ");
+    .replace(/<style\b[\s\S]*?<\/style>/gi, " ")
+    // Les noms de langues du sélecteur sont volontairement écrits dans leur propre langue.
+    .replace(/<select\b[\s\S]*?<\/select>/gi, " ");
   const textes = corps.split(/<[^>]+>/).map((t) => t.replace(/&[a-z#0-9]+;/gi, " ").trim()).filter(Boolean);
   const attrs = [...corps.matchAll(/\s(?:placeholder|title|aria-label|alt|content)="([^"]*)"/gi)].map((m) => m[1]);
   return [...textes, ...attrs];

@@ -17,6 +17,7 @@ import express from "express";
 import cookieParser from "cookie-parser";
 import request from "supertest";
 import { randomUUID } from "node:crypto";
+import { defaultOrganizationName } from "../services/signup-language.js";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -159,7 +160,14 @@ describe.skipIf(!HAS_DB)("lot 4 — inscription 4 champs (PostgreSQL réel)", as
         const org = (await pool.query(`SELECT id::text AS id, name, language FROM organizations WHERE lower(owner_email)=lower($1)`, [email])).rows[0];
         expect(org).toBeTruthy();
         expect(org.language).toBe(lang);
-        expect(org.name).toBe(email); // sans société : l'organisation porte l'e-mail
+        // Sans société : libellé neutre localisé, JAMAIS l'e-mail personnel (nom public / invitations / portails).
+        expect(org.name).toBe(defaultOrganizationName(lang));
+        expect(org.name).not.toContain("@");
+        const slug = (await pool.query(`SELECT slug FROM organizations WHERE id::text=$1`, [org.id])).rows[0].slug;
+        expect(slug).toMatch(/^org-[0-9a-f]{8}$/);
+        const os = (await pool.query(`SELECT org_name, language FROM org_settings WHERE org_id IN ($1,$2)`, [email, org.id])).rows;
+        expect(os.length).toBeGreaterThan(0);
+        for (const r of os) { expect(r.language).toBe(lang); expect(r.org_name).toBe(defaultOrganizationName(lang)); }
         const pref = await pool.query(`SELECT settings->>'language' AS l FROM user_prefs WHERE org_id=$1`, [org.id]);
         expect(pref.rows[0]?.l).toBe(lang);
         const consumed = await pool.query(`SELECT consumed_at FROM pending_signups WHERE token=$1`, [token]);
@@ -169,6 +177,7 @@ describe.skipIf(!HAS_DB)("lot 4 — inscription 4 champs (PostgreSQL réel)", as
         expect(subjects.length).toBeGreaterThan(0);
         expect(subjects[0]).toMatch(rx);
         seen.set(lang, subjects[0]!);
+        await pool.query(`DELETE FROM org_settings WHERE org_id IN ($1,$2)`, [email, org.id]);
         await pool.query(`DELETE FROM user_prefs WHERE org_id=$1`, [org.id]);
         await pool.query(`DELETE FROM organization_members WHERE organization_id::text=$1`, [org.id]);
         await pool.query(`DELETE FROM organizations WHERE id::text=$1`, [org.id]);
@@ -178,6 +187,61 @@ describe.skipIf(!HAS_DB)("lot 4 — inscription 4 champs (PostgreSQL réel)", as
   it("les e-mails d'activation des quatre langues sont tous distincts", () => {
     expect(seen.size).toBe(4);
     expect(new Set(seen.values()).size).toBe(4);
+  });
+
+  describe("G — langue : comptes historiques inchangés, nouveaux comptes en anglais, choix préservé", () => {
+    it("nouveau compte sans choix (ancien contrat) → anglais stocké partout ; choix explicite préservé", async () => {
+      const email = mail("g1"); emails.push(email);
+      const r = await post({ firstName: "Old", lastName: "Client", email, companyName: "Société Ancienne SARL", country: "FR", address: "1 rue X", city: "Paris", postalCode: "75001" });
+      const { activateNewSignup } = await import("../routes/stripe-webhook.js");
+      await activateNewSignup({ preRegToken: r.body.preRegisterToken, orgId: email, selectedPlan: "standard", isTrial: false });
+      const org = (await pool.query(`SELECT id::text AS id, name, language FROM organizations WHERE lower(owner_email)=lower($1)`, [email])).rows[0];
+      expect(org.language).toBe("en");
+      expect(org.name).toBe("Société Ancienne SARL"); // société fournie : conservée
+      const os = await pool.query(`SELECT language, org_name FROM org_settings WHERE org_id=$1`, [org.id]);
+      expect(os.rows[0]?.language ?? "en").toBe("en");
+      // Un choix explicite postérieur n'est jamais écrasé par la langue d'inscription.
+      await pool.query(`UPDATE user_prefs SET settings = settings || '{"language":"it"}'::jsonb WHERE org_id=$1`, [org.id]);
+      const { getRecipientLanguage } = await import("../services/signup-language.js");
+      expect(await getRecipientLanguage({ orgId: org.id })).toBe("it");
+      await pool.query(`DELETE FROM org_settings WHERE org_id IN ($1,$2)`, [email, org.id]);
+      await pool.query(`DELETE FROM user_prefs WHERE org_id=$1`, [org.id]);
+      await pool.query(`DELETE FROM organization_members WHERE organization_id::text=$1`, [org.id]);
+      await pool.query(`DELETE FROM organizations WHERE id::text=$1`, [org.id]);
+    });
+    it("compte historique sans langue stockée : français pour l'interface (org_settings) et pour les e-mails", async () => {
+      const { resolveEmailLocale } = await import("../services/email-localization.js");
+      const { getRecipientLanguage } = await import("../services/signup-language.js");
+      const userId = randomUUID(); const orgId = randomUUID(); const email = mail("g2"); emails.push(email);
+      await pool.query(`INSERT INTO users (id, email, status) VALUES ($1,$2,'active')`, [userId, email]);
+      await pool.query(`INSERT INTO organizations (id,name,slug,owner_user_id,status,plan,owner_email) VALUES ($1,'Historique',$2,$3,'active','standard',$4)`, [orgId, `h-${orgId}`, userId, email]);
+      await pool.query(`INSERT INTO organization_members (organization_id,user_id,role,status) VALUES ($1,$2,'owner','active')`, [orgId, userId]);
+      expect(await getRecipientLanguage({ orgId })).toBe("fr");
+      const loc = await resolveEmailLocale(email, { lookupByEmail: true });
+      expect(loc.language).toBe("fr");
+      // Destinataire inconnu : anglais.
+      expect((await resolveEmailLocale(mail("inconnu"), { lookupByEmail: true })).language).toBe("en");
+      await pool.query(`DELETE FROM organization_members WHERE organization_id=$1`, [orgId]);
+      await pool.query(`DELETE FROM organizations WHERE id=$1`, [orgId]);
+    });
+    it("connexion d'un compte historique sans langue : e-mail du lien magique en français", async () => {
+      const userId = randomUUID(); const orgId = randomUUID(); const email = mail("g3"); emails.push(email);
+      await pool.query(`INSERT INTO users (id, email, status) VALUES ($1,$2,'active')`, [userId, email]);
+      await pool.query(`INSERT INTO organizations (id,name,slug,owner_user_id,status,plan,owner_email) VALUES ($1,'Historique',$2,$3,'active','standard',$4)`, [orgId, `h-${orgId}`, userId, email]);
+      await pool.query(`INSERT INTO organization_members (organization_id,user_id,role,status) VALUES ($1,$2,'owner','active')`, [orgId, userId]);
+      process.env["TEST_MAIL_DIR"] = MAIL_DIR; process.env["ENABLE_TEST_MAILER"] = "true";
+      const before = new Set(readdirSync(MAIL_DIR));
+      const { mailer } = await import("../services/mailer.js");
+      const frRef = await mailer.sendLoginLink({ to: "ref-fr@x.test", magicLinkUrl: "https://x/y", expiresMinutes: 15, language: "fr", lookupByEmail: false });
+      await new Promise((r) => setTimeout(r, 3));
+      const res = await mailer.sendLoginLink({ to: email, magicLinkUrl: "https://x/y", expiresMinutes: 15, lookupByEmail: true });
+      expect(frRef.ok && res.ok).toBe(true);
+      const mails = readdirSync(MAIL_DIR).filter(f => !before.has(f) && f.includes("login_link")).map(f => JSON.parse(readFileSync(join(MAIL_DIR, f), "utf8")));
+      const ref = mails.find(m => m.to === "ref-fr@x.test")!.subject; const got = mails.find(m => m.to === email)!.subject;
+      expect(got).toBe(ref);
+      await pool.query(`DELETE FROM organization_members WHERE organization_id=$1`, [orgId]);
+      await pool.query(`DELETE FROM organizations WHERE id=$1`, [orgId]);
+    });
   });
 
   describe("F — limitation de débit", () => {

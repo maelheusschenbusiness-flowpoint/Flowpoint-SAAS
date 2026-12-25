@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { applySignupLanguage } from "../services/signup-language.js";
+import { applySignupLanguage, defaultOrganizationName, normalizeSignupLanguage } from "../services/signup-language.js";
 import { Router, type Request, type Response } from "express";
 import { logger } from "../lib/logger.js";
 import { FLAG_ADDONS, QTY_ADDONS, PLAN_INCLUDED_ADDONS, ADDON_DEFINITIONS, getAddonPriceId, getPlanPriceId, isPriceNotConfiguredError, type PriceNotConfiguredError } from "../lib/plans.js";
@@ -2835,9 +2835,12 @@ router.post("/public/finalize-checkout", publicCheckoutRateLimit, async (req: Re
                      fp_lid=COALESCE(organizations.fp_lid,EXCLUDED.fp_lid),
                      updated_at=NOW()`,
               [
-                // Formulaire à quatre champs : sans société, l'organisation prend l'e-mail pour nom.
-                _fcAOrgId, String(_fcSignup["company_name"] ?? "").trim() || _fcAEmail,
-                _fcAOrgId.replace(/[^a-z0-9]/gi,"-").toLowerCase().slice(0,60),
+                // Formulaire à quatre champs : sans société, nom neutre localisé et slug opaque
+                // (jamais l'e-mail personnel dans un nom ou une URL publics).
+                _fcAOrgId, String(_fcSignup["company_name"] ?? "").trim() || defaultOrganizationName(_fcSignup["language"]),
+                String(_fcSignup["company_name"] ?? "").trim()
+                  ? _fcAOrgId.replace(/[^a-z0-9]/gi,"-").toLowerCase().slice(0,60)
+                  : `org-${String(_fcAOrgId).slice(0, 8)}`,
                 _fcUserId, planKey, grantTrial ? "trialing" : "active",
                 _fcAEmail, customerId ?? null,
                 trialEndUnix !== undefined ? new Date(trialEndUnix * 1000).toISOString() : null,
@@ -2884,7 +2887,8 @@ router.post("/public/finalize-checkout", publicCheckoutRateLimit, async (req: Re
               if (!_fcOsExisting) {
                 await _fcUpsertOs(_fcAOrgId, {
                   email:              _fcAEmail,
-                  orgName:            _fcSignup["company_name"] ?? "",
+                  orgName:            String(_fcSignup["company_name"] ?? "").trim() || defaultOrganizationName(_fcSignup["language"]),
+                  language:           normalizeSignupLanguage(_fcSignup["language"]),
                   firstName:          _fcSignup["first_name"]   ?? "",
                   lastName:           _fcSignup["last_name"]    ?? "",
                   country:            _fcSignup["country"]      ?? null,

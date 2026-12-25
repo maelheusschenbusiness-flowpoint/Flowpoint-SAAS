@@ -416,7 +416,7 @@
         setLoading(false);
         if (r.ok) {
           form.style.display = 'none';
-          showSuccess('\u2709\uFE0F If this address matches an authorized account, a sign-in link may be sent.<br>Please also check your spam folder.');
+          showSuccess('\u2709\uFE0F If this address matches an authorized account, a sign-in link may be sent.<br>Please also check your spam folder.<br>No account yet? <a href="/signin.html" style="font-weight:700;text-decoration:underline;color:inherit">Create your account</a>');
         } else if (r.status === 503) {
           showError('Email service unavailable. Please continue with Google.');
         } else {

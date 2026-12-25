@@ -5,7 +5,7 @@ import { resolveDashboardLanguage } from "./default-language.js";
  * Customer-visible language resolution (user rule):
  *   explicit per-request option → user preference → organization language → "en".
  * NEVER derived from Accept-Language, the country or the email address.
- * Organization language ignores the legacy "fr" DB default (see resolveDashboardLanguage).
+ * Account without stored language keeps the historical French (see resolveDashboardLanguage).
  */
 
 const LANG_RE = /^[a-zA-Z]{2,3}(?:[-_][a-zA-Z0-9]{2,8})?$/;

@@ -21,6 +21,20 @@ export const SUPPORTED_SIGNUP_LANGUAGES: readonly string[] = [
 ];
 const SUPPORTED = new Set(SUPPORTED_SIGNUP_LANGUAGES);
 
+/**
+ * Libellé neutre d'une organisation créée sans société (formulaire à quatre champs) : jamais l'e-mail
+ * personnel du propriétaire (le nom d'organisation apparaît dans les invitations, les portails, les
+ * rapports partagés et les e-mails). Modifiable ensuite dans le profil.
+ */
+const DEFAULT_ORG_NAME: Record<string, string> = {
+  en: "My organization", fr: "Mon organisation", es: "Mi organización", de: "Meine Organisation",
+  it: "La mia organizzazione", pt: "A minha organização", "pt-br": "Minha organização",
+  nl: "Mijn organisatie", pl: "Moja organizacja", sv: "Min organisation", ro: "Organizația mea", cs: "Moje organizace",
+};
+export function defaultOrganizationName(language: unknown): string {
+  return DEFAULT_ORG_NAME[normalizeSignupLanguage(language)] ?? "My organization";
+}
+
 /** Cookie court (httpOnly, /api/auth) qui porte la langue du depart Google au callback. */
 export const SIGNUP_LANGUAGE_COOKIE = "fp_signup_lang";
 
@@ -135,6 +149,8 @@ export async function getRecipientLanguage(
   opts: { orgId?: string | null; userId?: string | null },
   db?: Queryable,
 ): Promise<string> {
+  // Aucun compte identifiable : anglais (nouveau visiteur). Compte existant sans langue : français historique.
+  if (!opts.orgId && !opts.userId) return "en";
   const sources = await getRecipientLanguageSources(opts, db);
   return normalizeSignupLanguage(
     resolveDashboardLanguage(sources.userLanguage, sources.organizationLanguage),
