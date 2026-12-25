@@ -37,6 +37,7 @@ import { discoverAndStoreSites } from "../services/gsc-service.js";
 import { store } from "../services/store.js";
 import { logger } from "../lib/logger.js";
 import { resolveOrgId } from "../lib/resolve-org-id.js";
+import { orgScopedDb } from "../lib/org-scoped-queryable.js";
 
 // ── OAuth state store (DB-backed — multi-instance safe) ──────────────────────
 // States are persisted in `google_oauth_states` so any server instance can
@@ -44,16 +45,24 @@ import { resolveOrgId } from "../lib/resolve-org-id.js";
 // Each state is single-use and expires after 10 minutes.
 
 async function registerOAuthState(state: string, orgId: string): Promise<void> {
-  await pool.query(
+  // Ecriture propre a l'organisation authentifiee : sous RLS.
+  await orgScopedDb(orgId).query(
     `INSERT INTO google_oauth_states (state, org_id, expires_at)
      VALUES ($1, $2, now() + interval '10 minutes')
      ON CONFLICT (state) DO NOTHING`,
     [state, orgId]
   );
-  // Opportunistically prune expired states (best-effort)
+  // Opportunistically prune expired states (best-effort).
+  // PRIVILEGIE (legitime) : purge transverse de TOUTES les organisations (etats expires), sans
+  // donnee tenant lue ni renvoyee ; sous `app_user` elle ne verrait que l'organisation courante.
   pool.query(`DELETE FROM google_oauth_states WHERE expires_at < now()`).catch(() => {});
 }
 
+// PRIVILEGIE (legitime) : le callback OAuth Google arrive SANS session ni contexte d'organisation ;
+// l'`state` aleatoire a usage unique (DELETE ... RETURNING, expire en 10 min, enregistre par une
+// requete authentifiee) est la seule preuve qui permet de RESOUDRE l'organisation. Cette resolution
+// ne peut pas etre sous RLS (l'organisation n'est pas encore connue). Toute la suite (jetons,
+// connecteurs, synchronisations) repasse sous `orgScopedDb(orgId)`.
 async function consumeOAuthState(state: string): Promise<{ orgId: string } | null> {
   const r = await pool.query(
     `DELETE FROM google_oauth_states
@@ -95,6 +104,7 @@ async function handleGoogleCallback(req: Request, res: Response): Promise<void> 
   }
 
   const { orgId } = stateData;
+  const db = orgScopedDb(orgId);
 
   try {
     // Exchange code for tokens — returns camelCase GoogleTokens
@@ -107,12 +117,11 @@ async function handleGoogleCallback(req: Request, res: Response): Promise<void> 
     }).then(r => r.json()) as { sub?: string; email?: string; name?: string };
 
     // Primary token storage (read by getValidToken)
-    await saveTokens(orgId, { ...tokens, email: userInfo.email, name: userInfo.name });
+    await saveTokens(orgId, { ...tokens, email: userInfo.email, name: userInfo.name }, db);
 
     // Also persist to google_accounts for profile/email display
-    const client = await pool.connect();
-    try {
-      await client.query(
+    {
+      await db.query(
         `INSERT INTO google_accounts (id, org_id, google_id, email, access_token, refresh_token, token_expiry, scopes, connected_at)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,now())
          ON CONFLICT (org_id) DO UPDATE SET
@@ -129,8 +138,6 @@ async function handleGoogleCallback(req: Request, res: Response): Promise<void> 
           JSON.stringify(tokens.scope?.split(" ") ?? []),
         ]
       );
-    } finally {
-      client.release();
     }
 
     store.logActivity({
@@ -144,7 +151,7 @@ async function handleGoogleCallback(req: Request, res: Response): Promise<void> 
     });
 
     // Reflect Google connection in the connectors table (used by the Connectors UI)
-    pool.query(
+    db.query(
       `INSERT INTO connectors (id, org_id, provider, status, connected, last_sync, sync_status, created_at)
        VALUES ($1, $2, 'google', 'connected', true, NOW(), 'ok', NOW())
        ON CONFLICT (id) DO UPDATE
@@ -154,7 +161,7 @@ async function handleGoogleCallback(req: Request, res: Response): Promise<void> 
 
     // Clear any stale per-product disconnect flags so reconnecting Google
     // restores all product connections to connected=true.
-    pool.query(
+    db.query(
       `INSERT INTO google_product_connections (org_id, product, connected, updated_at)
          VALUES ($1, 'gbp', true, NOW()), ($1, 'ga4', true, NOW()), ($1, 'gsc', true, NOW())
        ON CONFLICT (org_id, product) DO UPDATE SET connected = true, updated_at = NOW()`,
@@ -162,9 +169,9 @@ async function handleGoogleCallback(req: Request, res: Response): Promise<void> 
     ).catch(e => logger.warn({ e }, "[google] Failed to clear stale product disconnect flags"));
 
     // Kick off background syncs (non-blocking)
-    syncAll(orgId).catch(e => logger.warn({ e }, "[google] Background GBP sync failed"));
-    discoverAndStoreProperties(orgId).catch(e => logger.warn({ e }, "[google] GA4 property discovery failed"));
-    discoverAndStoreSites(orgId).catch(e => logger.warn({ e }, "[google] GSC site discovery failed"));
+    syncAll(orgId, db).catch(e => logger.warn({ e }, "[google] Background GBP sync failed"));
+    discoverAndStoreProperties(orgId, db).catch(e => logger.warn({ e }, "[google] GA4 property discovery failed"));
+    discoverAndStoreSites(orgId, db).catch(e => logger.warn({ e }, "[google] GSC site discovery failed"));
 
     res.redirect(`${frontendUrl}/dashboard?google_connected=1`);
   } catch (e) {
@@ -236,9 +243,10 @@ router.get("/google/status", async (req: Request, res: Response) => {
   let orgId: string;
   try { orgId = getOrgId(req); } catch { res.status(401).json({ ok: false, error: "Unauthorized" }); return; }
   try {
-    const status = await getGBPStatus(orgId);
+    const db = orgScopedDb(orgId);
+    const status = await getGBPStatus(orgId, db);
     // Respect per-product disconnect flag
-    const productRow = await pool.query(
+    const productRow = await db.query(
       `SELECT connected FROM google_product_connections WHERE org_id=$1 AND product='gbp' LIMIT 1`,
       [orgId]
     ).catch(() => ({ rows: [] as Array<{ connected: boolean }> }));
@@ -257,7 +265,7 @@ router.post("/google/disconnect", async (req: Request, res: Response) => {
   let orgId: string;
   try { orgId = getOrgId(req); } catch { res.status(401).json({ ok: false, error: "Unauthorized" }); return; }
 
-  const client = await pool.connect();
+  const client = orgScopedDb(orgId);
   try {
     // Remove shared OAuth tokens → GBP, GA4, and GSC all lose their connection
     await client.query(`DELETE FROM google_accounts WHERE org_id=$1`, [orgId]);
@@ -290,8 +298,6 @@ router.post("/google/disconnect", async (req: Request, res: Response) => {
   } catch (e) {
     logger.error({ e, orgId }, "[google] disconnect failed");
     res.status(500).json({ error: "Failed to disconnect" });
-  } finally {
-    client.release();
   }
 });
 
@@ -309,7 +315,7 @@ function sendGoogleError(res: Response, e: unknown, fallback: string): void {
 
 router.get("/google/accounts", async (req: Request, res: Response) => {
   try {
-    const accounts = await getAccounts(getOrgId(req));
+    const accounts = await getAccounts(getOrgId(req), orgScopedDb(getOrgId(req)));
     res.json({ ok: true, accounts });
   } catch (e: any) {
     sendGoogleError(res, e, "Failed to get accounts");
@@ -317,9 +323,8 @@ router.get("/google/accounts", async (req: Request, res: Response) => {
 });
 
 router.get("/google/locations", async (req: Request, res: Response) => {
-  const client = await pool.connect();
   try {
-    const rows = await client.query(
+    const rows = await orgScopedDb(getOrgId(req)).query(
       `SELECT id, name, primary_category, rating, reviews_count, phone, website, lat, lng, last_sync_at
        FROM google_locations WHERE org_id=$1 ORDER BY name`,
       [getOrgId(req)]
@@ -327,15 +332,18 @@ router.get("/google/locations", async (req: Request, res: Response) => {
     res.json({ ok: true, locations: rows.rows });
   } catch {
     res.status(500).json({ error: "Failed to get locations" });
-  } finally {
-    client.release();
   }
 });
 
+async function ensureGoogleReviewColumns(): Promise<void> {
+  await pool.query(`ALTER TABLE google_reviews ADD COLUMN IF NOT EXISTS sentiment TEXT`).catch(() => {});
+  await pool.query(`ALTER TABLE google_reviews ADD COLUMN IF NOT EXISTS ai_reply TEXT`).catch(() => {});
+  await pool.query(`ALTER TABLE google_reviews ADD COLUMN IF NOT EXISTS source TEXT`).catch(() => {});
+}
+
 router.get("/google/reviews/:locationId", async (req: Request, res: Response) => {
-  const client = await pool.connect();
   try {
-    const rows = await client.query(
+    const rows = await orgScopedDb(getOrgId(req)).query(
       `SELECT id, reviewer_name, reviewer_photo, rating, comment, create_time, update_time, reply_comment, reply_updated_at
        FROM google_reviews WHERE org_id=$1 AND location_id=$2 ORDER BY create_time DESC LIMIT 50`,
       [getOrgId(req), req.params["locationId"]]
@@ -343,20 +351,17 @@ router.get("/google/reviews/:locationId", async (req: Request, res: Response) =>
     res.json({ ok: true, reviews: rows.rows });
   } catch {
     res.status(500).json({ error: "Failed to get reviews" });
-  } finally {
-    client.release();
   }
 });
 
 router.get("/google/reviews", async (req: Request, res: Response) => {
-  const client = await pool.connect();
   try {
     // Meme auto-reparation que POST /google/reviews : ces colonnes n'existent qu'apres une premiere analyse manuelle,
     // sans quoi le SELECT ci-dessous echouait (500) pour toute organisation non connectee a Google.
-    await client.query(`ALTER TABLE google_reviews ADD COLUMN IF NOT EXISTS sentiment TEXT`).catch(() => {});
-    await client.query(`ALTER TABLE google_reviews ADD COLUMN IF NOT EXISTS ai_reply TEXT`).catch(() => {});
-    await client.query(`ALTER TABLE google_reviews ADD COLUMN IF NOT EXISTS source TEXT`).catch(() => {});
-    const rows = await client.query(
+    // PRIVILEGIE (legitime) : DDL d'auto-reparation de schema (`app_user` n'est pas proprietaire de
+    // la table : ALTER TABLE y est refuse). Aucune donnee tenant n'est lue ni ecrite par ces trois ordres.
+    await ensureGoogleReviewColumns();
+    const rows = await orgScopedDb(getOrgId(req)).query(
       `SELECT id, location_id, reviewer_name, reviewer_photo, rating, comment, create_time, update_time, reply_comment,
               COALESCE(sentiment,'') AS sentiment, COALESCE(ai_reply,'') AS ai_reply, COALESCE(source,'') AS source
        FROM google_reviews WHERE org_id=$1 ORDER BY create_time DESC LIMIT 50`,
@@ -366,8 +371,6 @@ router.get("/google/reviews", async (req: Request, res: Response) => {
   } catch (e) {
     logger.error({ e }, "[GBP] GET /google/reviews failed");
     res.status(500).json({ error: "Failed to get reviews" });
-  } finally {
-    client.release();
   }
 });
 
@@ -376,6 +379,7 @@ router.get("/google/reviews", async (req: Request, res: Response) => {
 // API is not enabled / has quota 0 / lacks scope. Never writes; never returns tokens.
 router.get("/google/gbp/diagnostics", async (req: Request, res: Response) => {
   const orgId = getOrgId(req);
+  const db = orgScopedDb(orgId);
   type Step = { ok: boolean; count?: number; error?: string; code?: string; googleStatus?: number; reason?: string };
   const run = async (fn: () => Promise<number>): Promise<Step> => {
     try { return { ok: true, count: await fn() }; }
@@ -388,33 +392,32 @@ router.get("/google/gbp/diagnostics", async (req: Request, res: Response) => {
   let accountName = "";
   let locationName = "";
   steps["accounts"] = await run(async () => {
-    const accs = await getAccounts(orgId) as Array<{ name?: string }>;
+    const accs = await getAccounts(orgId, db) as Array<{ name?: string }>;
     accountName = accs[0]?.name ?? "";
     return accs.length;
   });
   if (accountName) {
     steps["locations"] = await run(async () => {
-      const locs = await getLocations(orgId, accountName) as Array<{ name?: string }>;
+      const locs = await getLocations(orgId, accountName, db) as Array<{ name?: string }>;
       locationName = locs[0]?.name ?? "";
       return locs.length;
     });
   }
   if (locationName) {
-    steps["reviews"] = await run(async () => (await getLocationReviews(orgId, `${accountName}/${locationName}`)).reviews.length);
+    steps["reviews"] = await run(async () => (await getLocationReviews(orgId, `${accountName}/${locationName}`, db)).reviews.length);
     const end = new Date(Date.now() - 3 * 86400_000);
     steps["performance"] = await run(async () =>
-      (await getPerformance(orgId, locationName, { startTime: new Date(end.getTime() - 6 * 86400_000).toISOString(), endTime: end.toISOString() })).length);
+      (await getPerformance(orgId, locationName, { startTime: new Date(end.getTime() - 6 * 86400_000).toISOString(), endTime: end.toISOString() }, db)).length);
   }
-  const client = await pool.connect();
-  let db = { locations: 0, reviews: 0 };
+  let counts = { locations: 0, reviews: 0 };
   try {
     const [l, r] = await Promise.all([
-      client.query(`SELECT COUNT(*)::int AS c FROM google_locations WHERE org_id=$1`, [orgId]),
-      client.query(`SELECT COUNT(*)::int AS c FROM google_reviews WHERE org_id=$1`, [orgId]),
+      db.query(`SELECT COUNT(*)::int AS c FROM google_locations WHERE org_id=$1`, [orgId]),
+      db.query(`SELECT COUNT(*)::int AS c FROM google_reviews WHERE org_id=$1`, [orgId]),
     ]);
-    db = { locations: Number(l.rows[0]?.c ?? 0), reviews: Number(r.rows[0]?.c ?? 0) };
-  } catch { /* tables optional in diagnostics */ } finally { client.release(); }
-  res.json({ ok: Object.values(steps).every(x => x.ok), steps, db });
+    counts = { locations: Number(l.rows[0]?.c ?? 0), reviews: Number(r.rows[0]?.c ?? 0) };
+  } catch { /* tables optional in diagnostics */ }
+  res.json({ ok: Object.values(steps).every(x => x.ok), steps, db: counts });
 });
 
 // ── GBP — sync ────────────────────────────────────────────────────────────────
@@ -423,7 +426,7 @@ router.post("/google/sync", async (req: Request, res: Response) => {
   try {
     const orgId = getOrgId(req);
     store.broadcast({ type: "gbp:sync_started" }, orgId);
-    const result = await syncAll(orgId);
+    const result = await syncAll(orgId, orgScopedDb(orgId));
     store.broadcast({ type: "gbp:sync_complete", accounts: result.accounts, locations: result.locations, reviews: result.reviews, errors: result.errors.length }, orgId);
     // Nothing synced and Google refused: report the real reason (API not enabled, quota 0, ...).
     const blocking = result.locations === 0 ? result.errors[0] : undefined;
@@ -445,24 +448,20 @@ router.get("/google/performance", async (req: Request, res: Response) => {
   const orgId = getOrgId(req);
   const { locationId } = req.query as { locationId?: string };
 
-  const token = await getValidToken(orgId).catch(() => null);
+  const db = orgScopedDb(orgId);
+  const token = await getValidToken(orgId, db).catch(() => null);
   if (!token) {
     res.status(401).json({ ok: false, error: "Google account not connected" });
     return;
   }
 
   try {
-    const client = await pool.connect();
     let locationName = locationId ?? "";
-    try {
-      if (!locationName) {
-        const locs = await client.query(
-          `SELECT raw_data FROM google_locations WHERE org_id=$1 LIMIT 1`, [orgId]
-        );
-        locationName = (locs.rows[0]?.raw_data as { name?: string })?.name ?? "";
-      }
-    } finally {
-      client.release();
+    if (!locationName) {
+      const locs = await db.query(
+        `SELECT raw_data FROM google_locations WHERE org_id=$1 LIMIT 1`, [orgId]
+      );
+      locationName = (locs.rows[0]?.raw_data as { name?: string })?.name ?? "";
     }
 
     if (!locationName) {
@@ -473,7 +472,7 @@ router.get("/google/performance", async (req: Request, res: Response) => {
     const metrics = await getPerformance(orgId, locationName, {
       startTime: new Date(Date.now() - 30 * 86400 * 1000).toISOString(),
       endTime: new Date().toISOString(),
-    });
+    }, db);
 
     const summary: Record<string, number> = {};
     for (const serie of metrics as Array<{
@@ -504,15 +503,13 @@ router.post("/google/post", async (req: Request, res: Response) => {
     return;
   }
 
+  const db = orgScopedDb(orgId);
   let locationName = locationId ?? "";
   if (!locationName) {
-    const client = await pool.connect();
-    try {
-      const locs = await client.query(
-        `SELECT raw_data FROM google_locations WHERE org_id=$1 LIMIT 1`, [orgId]
-      );
-      locationName = (locs.rows[0]?.raw_data as { name?: string })?.name ?? "";
-    } finally { client.release(); }
+    const locs = await db.query(
+      `SELECT raw_data FROM google_locations WHERE org_id=$1 LIMIT 1`, [orgId]
+    );
+    locationName = (locs.rows[0]?.raw_data as { name?: string })?.name ?? "";
   }
 
   if (!locationName) {
@@ -526,7 +523,7 @@ router.post("/google/post", async (req: Request, res: Response) => {
       callToAction: callToActionType && callToActionUrl
         ? { actionType: callToActionType, url: callToActionUrl }
         : undefined,
-    });
+    }, db);
     store.logActivity({ type: "ai", label: `Post GBP publié : "${text.slice(0, 60)}…"`, targetType: "google_business", orgId,
       userId: (req as any).orgContext?.userId || (req as any).orgContext?.email || null,
       userName: (req as any).orgContext?.name || (req as any).orgContext?.email || null });
@@ -551,10 +548,8 @@ router.post("/google/reviews", async (req: Request, res: Response) => {
     // google_reviews real schema: reviewer_name, comment, owner_reply, reply_comment
     // We store sentiment + ai_reply in reply_comment (json) and source in reply_updated_at as marker
     // Self-heal: add columns if not exist
-    await pool.query(`ALTER TABLE google_reviews ADD COLUMN IF NOT EXISTS sentiment TEXT`).catch(()=>{});
-    await pool.query(`ALTER TABLE google_reviews ADD COLUMN IF NOT EXISTS ai_reply TEXT`).catch(()=>{});
-    await pool.query(`ALTER TABLE google_reviews ADD COLUMN IF NOT EXISTS source TEXT`).catch(()=>{});
-    await pool.query(`
+    await ensureGoogleReviewColumns();
+    await orgScopedDb(orgId).query(`
       INSERT INTO google_reviews
         (id, org_id, review_id, location_id, reviewer_name, rating, comment, create_time, sentiment, ai_reply, source)
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
@@ -576,10 +571,8 @@ router.delete("/google/reviews/:id", async (req: Request, res: Response) => {
   const { id } = req.params;
   const orgId = (req as Request & { orgId?: string }).orgId;
   if (!id) { res.status(400).json({ ok: false, error: "id required" }); return; }
-  const { pool } = await import("@workspace/db");
-  const client = await pool.connect();
   try {
-    const r = await client.query(
+    const r = await orgScopedDb(orgId ?? "").query(
       `DELETE FROM google_reviews WHERE org_id=$1 AND (id::text=$2 OR review_id=$2)`,
       [orgId, id]
     );
@@ -590,8 +583,6 @@ router.delete("/google/reviews/:id", async (req: Request, res: Response) => {
     }
   } catch {
     res.status(500).json({ ok: false, error: "Failed to delete review" });
-  } finally {
-    client.release();
   }
 });
 
@@ -606,7 +597,7 @@ router.post("/google/reply", async (req: Request, res: Response) => {
     return;
   }
 
-  const client = await pool.connect();
+  const client = orgScopedDb(orgId);
   try {
     let finalComment = comment ?? "";
 
@@ -640,7 +631,7 @@ router.post("/google/reply", async (req: Request, res: Response) => {
       return;
     }
 
-    await replyToReview(orgId, locationName, reviewId, finalComment);
+    await replyToReview(orgId, locationName, reviewId, finalComment, client);
 
     await client.query(
       `UPDATE google_reviews SET reply_comment=$1, reply_updated_at=now()
@@ -654,8 +645,6 @@ router.post("/google/reply", async (req: Request, res: Response) => {
   } catch (e: any) {
     logger.error({ e }, "[GBP] reply failed");
     res.status(500).json({ ok: false, error: e.message ?? "Failed to reply" });
-  } finally {
-    client.release();
   }
 });
 
@@ -665,23 +654,18 @@ router.post("/google/ai-reply-preview", async (req: Request, res: Response) => {
     res.status(400).json({ ok: false, error: "reviewId required" });
     return;
   }
-  const client = await pool.connect();
-  try {
-    const rev = await client.query(
-      `SELECT reviewer_name, rating, comment FROM google_reviews
-       WHERE review_id=$1 AND org_id=$2 LIMIT 1`,
-      [reviewId, getOrgId(req)]
-    );
-    if (rev.rows.length === 0) {
-      res.status(404).json({ ok: false, error: "Review not found" });
-      return;
-    }
-    const row = rev.rows[0] as { reviewer_name: string; rating: number; comment: string };
-    const reply = await generateAIReply(row.reviewer_name, row.rating, row.comment);
-    res.json({ ok: true, reply });
-  } finally {
-    client.release();
+  const rev = await orgScopedDb(getOrgId(req)).query(
+    `SELECT reviewer_name, rating, comment FROM google_reviews
+     WHERE review_id=$1 AND org_id=$2 LIMIT 1`,
+    [reviewId, getOrgId(req)]
+  );
+  if (rev.rows.length === 0) {
+    res.status(404).json({ ok: false, error: "Review not found" });
+    return;
   }
+  const row = rev.rows[0] as { reviewer_name: string; rating: number; comment: string };
+  const reply = await generateAIReply(row.reviewer_name, row.rating, row.comment);
+  res.json({ ok: true, reply });
 });
 
 // Alias: POST /google/posts (plural) — same handler as /google/post
@@ -696,15 +680,13 @@ router.post("/google/posts", async (req: Request, res: Response) => {
     res.status(400).json({ ok: false, error: "text is required" });
     return;
   }
+  const db = orgScopedDb(orgId);
   let locationName = locationId ?? "";
   if (!locationName) {
-    const client = await pool.connect();
-    try {
-      const locs = await client.query(
-        `SELECT raw_data FROM google_locations WHERE org_id=$1 LIMIT 1`, [orgId]
-      );
-      locationName = (locs.rows[0]?.raw_data as { name?: string })?.name ?? "";
-    } finally { client.release(); }
+    const locs = await db.query(
+      `SELECT raw_data FROM google_locations WHERE org_id=$1 LIMIT 1`, [orgId]
+    );
+    locationName = (locs.rows[0]?.raw_data as { name?: string })?.name ?? "";
   }
   if (!locationName) {
     res.status(400).json({ ok: false, error: "No GBP location found — sync GBP first." });
@@ -716,7 +698,7 @@ router.post("/google/posts", async (req: Request, res: Response) => {
       callToAction: callToActionType && callToActionUrl
         ? { actionType: callToActionType, url: callToActionUrl }
         : undefined,
-    });
+    }, db);
     store.logActivity({ type: "ai", label: `Post GBP : "${postText.slice(0, 60)}"`, targetType: "google_business", orgId,
       userId: (req as any).orgContext?.userId || (req as any).orgContext?.email || null,
       userName: (req as any).orgContext?.name || (req as any).orgContext?.email || null });

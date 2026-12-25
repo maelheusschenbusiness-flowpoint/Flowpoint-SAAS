@@ -15,7 +15,7 @@ import {
   getSyncLogs,
 } from "../services/gsc-service.js";
 import { hasGoogleConnection } from "../services/google-service.js";
-import { pool } from "@workspace/db";
+import { orgScopedDb } from "../lib/org-scoped-queryable.js";
 import { logger } from "../lib/logger.js";
 import { resolveOrgId } from "../lib/resolve-org-id.js";
 
@@ -43,14 +43,14 @@ function getOrgId(req: Request): string {
  * activation gate existed are live-verified, and quarantined (deactivated)
  * if the token cannot access them.
  */
-async function resolveSiteForOrg(orgId: string, requested?: string): Promise<
+async function resolveSiteForOrg(orgId: string, requested?: string, db = orgScopedDb(orgId)): Promise<
   { ok: true; siteUrl: string | null } | { ok: false; error: "forbidden" }
 > {
   const override = requested?.trim() || null;
-  const target = override ?? (await getActiveSite(orgId));
+  const target = override ?? (await getActiveSite(orgId, db));
   if (!target) return { ok: true, siteUrl: null };
 
-  const r = await pool.query(
+  const r = await db.query(
     `SELECT permission_level FROM gsc_sites WHERE org_id=$1 AND site_url=$2 LIMIT 1`,
     [orgId, target]
   ).catch(() => ({ rows: [] as Array<{ permission_level: string | null }> }));
@@ -64,11 +64,11 @@ async function resolveSiteForOrg(orgId: string, requested?: string): Promise<
   if (verifiedProvenance) return { ok: true, siteUrl: target };
 
   // Legacy/unverified row: live-verify against Google's site list for this org's token.
-  const owned = await verifySiteOwnership(orgId, target);
+  const owned = await verifySiteOwnership(orgId, target, db);
   if (owned) return { ok: true, siteUrl: target };
 
   // Quarantine: deactivate so it stops being the silent default, then reject.
-  await pool.query(
+  await db.query(
     `UPDATE gsc_sites SET is_active=false WHERE org_id=$1 AND site_url=$2`,
     [orgId, target]
   ).catch(() => {});
@@ -80,11 +80,12 @@ router.get("/gsc/status", async (req: Request, res: Response) => {
   let orgId: string;
   try { orgId = getOrgId(req); } catch { res.status(401).json({ ok: false, error: "Unauthorized" }); return; }
   try {
-    const status = await getGSCStatus(orgId);
-    const hasToken = await hasGoogleConnection(orgId);
+    const db = orgScopedDb(orgId);
+    const status = await getGSCStatus(orgId, db);
+    const hasToken = await hasGoogleConnection(orgId, db);
 
     // Check per-product disconnect flag
-    const productRow = await pool.query(
+    const productRow = await db.query(
       `SELECT connected FROM google_product_connections WHERE org_id=$1 AND product='gsc' LIMIT 1`,
       [orgId]
     ).catch(() => ({ rows: [] as Array<{ connected: boolean }> }));
@@ -105,8 +106,9 @@ router.get("/gsc/status", async (req: Request, res: Response) => {
 router.get("/gsc/sites", async (req: Request, res: Response) => {
   try {
     const orgId = getOrgId(req);
-    const sites = await listGSCSites(orgId);
-    const activeSite = await getActiveSite(orgId);
+    const db = orgScopedDb(orgId);
+    const sites = await listGSCSites(orgId, db);
+    const activeSite = await getActiveSite(orgId, db);
     res.json({ ok: true, sites, activeSite });
   } catch (e: any) {
     if (e?.status === 401) { res.status(401).json({ ok: false, error: "Unauthorized" }); return; }
@@ -127,20 +129,21 @@ router.post("/gsc/site", async (req: Request, res: Response) => {
     // Ownership gate: the site must be verified against this org's Google
     // token (discovered list or live sites/list check) before it can be
     // persisted or activated. Prevents poisoning gsc_sites with foreign sites.
-    const owned = await verifySiteOwnership(orgId, siteUrl.trim());
+    const db = orgScopedDb(orgId);
+    const owned = await verifySiteOwnership(orgId, siteUrl.trim(), db);
     if (!owned) {
       res.status(403).json({ ok: false, error: "siteUrl is not accessible with this organization's Google account" });
       return;
     }
-    await setActiveSite(orgId, siteUrl.trim(), displayName);
+    await setActiveSite(orgId, siteUrl.trim(), displayName, db);
     // Re-enable product flag when user explicitly sets a site
-    pool.query(
+    db.query(
       `INSERT INTO google_product_connections (org_id, product, connected, updated_at)
        VALUES ($1,'gsc',true,NOW())
        ON CONFLICT (org_id, product) DO UPDATE SET connected=true, updated_at=NOW()`,
       [orgId]
     ).catch(() => {});
-    syncGSCData(orgId).catch(e => logger.warn({ e }, "[GSC] Background sync failed"));
+    syncGSCData(orgId, db).catch(e => logger.warn({ e }, "[GSC] Background sync failed"));
     res.json({ ok: true, siteUrl: siteUrl.trim() });
   } catch (e) {
     res.status(500).json({ ok: false, error: String(e) });
@@ -154,7 +157,8 @@ router.get("/gsc/analytics", async (req: Request, res: Response) => {
   const { siteUrl: qSiteUrl } = req.query as { siteUrl?: string };
 
   try {
-    const resolved = await resolveSiteForOrg(orgId, qSiteUrl);
+    const db = orgScopedDb(orgId);
+    const resolved = await resolveSiteForOrg(orgId, qSiteUrl, db);
     if (!resolved.ok) { res.status(403).json({ ok: false, error: "siteUrl does not belong to this organization" }); return; }
     const siteUrl = resolved.siteUrl;
     if (!siteUrl) {
@@ -166,9 +170,9 @@ router.get("/gsc/analytics", async (req: Request, res: Response) => {
     const startDate = new Date(Date.now() - days * 24 * 3_600_000).toISOString().split("T")[0]!;
 
     const [overview, byDevice, byCountry] = await Promise.all([
-      querySearchAnalytics(orgId, siteUrl, { startDate, endDate, dimensions: ["date"],    rowLimit: 200 }),
-      querySearchAnalytics(orgId, siteUrl, { startDate, endDate, dimensions: ["device"],  rowLimit: 10 }),
-      querySearchAnalytics(orgId, siteUrl, { startDate, endDate, dimensions: ["country"], rowLimit: 20 }),
+      querySearchAnalytics(orgId, siteUrl, { startDate, endDate, dimensions: ["date"],    rowLimit: 200 }, db),
+      querySearchAnalytics(orgId, siteUrl, { startDate, endDate, dimensions: ["device"],  rowLimit: 10 }, db),
+      querySearchAnalytics(orgId, siteUrl, { startDate, endDate, dimensions: ["country"], rowLimit: 20 }, db),
     ]);
 
     let totClicks = 0, totImpressions = 0, totPos = 0, posCount = 0;
@@ -204,14 +208,15 @@ router.get("/gsc/keywords", async (req: Request, res: Response) => {
   const { siteUrl: qSiteUrl } = req.query as { siteUrl?: string };
 
   try {
-    const resolved = await resolveSiteForOrg(orgId, qSiteUrl);
+    const db = orgScopedDb(orgId);
+    const resolved = await resolveSiteForOrg(orgId, qSiteUrl, db);
     if (!resolved.ok) { res.status(403).json({ ok: false, error: "siteUrl does not belong to this organization" }); return; }
     const siteUrl = resolved.siteUrl;
     if (!siteUrl) {
       res.status(400).json({ ok: false, error: "No GSC site selected." });
       return;
     }
-    const keywords = await getTopKeywords(orgId, siteUrl, days, limit);
+    const keywords = await getTopKeywords(orgId, siteUrl, days, limit, db);
     res.json({ ok: true, siteUrl, days, keywords });
   } catch (e) {
     logger.error({ e }, "[GSC] /keywords failed");
@@ -227,14 +232,15 @@ router.get("/gsc/pages", async (req: Request, res: Response) => {
   const { siteUrl: qSiteUrl } = req.query as { siteUrl?: string };
 
   try {
-    const resolved = await resolveSiteForOrg(orgId, qSiteUrl);
+    const db = orgScopedDb(orgId);
+    const resolved = await resolveSiteForOrg(orgId, qSiteUrl, db);
     if (!resolved.ok) { res.status(403).json({ ok: false, error: "siteUrl does not belong to this organization" }); return; }
     const siteUrl = resolved.siteUrl;
     if (!siteUrl) {
       res.status(400).json({ ok: false, error: "No GSC site selected." });
       return;
     }
-    const pages = await getTopPages(orgId, siteUrl, days, limit);
+    const pages = await getTopPages(orgId, siteUrl, days, limit, db);
     res.json({ ok: true, siteUrl, days, pages });
   } catch (e) {
     logger.error({ e }, "[GSC] /pages failed");
@@ -249,14 +255,15 @@ router.get("/gsc/impressions", async (req: Request, res: Response) => {
   const { siteUrl: qSiteUrl } = req.query as { siteUrl?: string };
 
   try {
-    const resolved = await resolveSiteForOrg(orgId, qSiteUrl);
+    const db = orgScopedDb(orgId);
+    const resolved = await resolveSiteForOrg(orgId, qSiteUrl, db);
     if (!resolved.ok) { res.status(403).json({ ok: false, error: "siteUrl does not belong to this organization" }); return; }
     const siteUrl = resolved.siteUrl;
     if (!siteUrl) {
       res.status(400).json({ ok: false, error: "No GSC site selected." });
       return;
     }
-    const timeSeries = await getImpressionsOverTime(orgId, siteUrl, days);
+    const timeSeries = await getImpressionsOverTime(orgId, siteUrl, days, db);
     res.json({ ok: true, siteUrl, days, timeSeries });
   } catch (e) {
     logger.error({ e }, "[GSC] /impressions failed");
@@ -273,14 +280,15 @@ router.post("/gsc/indexing", async (req: Request, res: Response) => {
     return;
   }
   try {
-    const resolvedIdx = await resolveSiteForOrg(orgId, reqSiteUrl);
+    const db = orgScopedDb(orgId);
+    const resolvedIdx = await resolveSiteForOrg(orgId, reqSiteUrl, db);
     if (!resolvedIdx.ok) { res.status(403).json({ ok: false, error: "siteUrl does not belong to this organization" }); return; }
     const siteUrl = resolvedIdx.siteUrl;
     if (!siteUrl) {
       res.status(400).json({ ok: false, error: "No GSC site selected." });
       return;
     }
-    const result = await getIndexingStatus(orgId, siteUrl, inspectionUrl);
+    const result = await getIndexingStatus(orgId, siteUrl, inspectionUrl, db);
     res.json({ ok: true, result });
   } catch (e) {
     logger.error({ e }, "[GSC] /indexing failed");
@@ -293,14 +301,15 @@ router.get("/gsc/sitemaps", async (req: Request, res: Response) => {
   try { orgId = getOrgId(req); } catch { res.status(401).json({ ok: false, error: "Unauthorized" }); return; }
   const { siteUrl: qSiteUrl } = req.query as { siteUrl?: string };
   try {
-    const resolved = await resolveSiteForOrg(orgId, qSiteUrl);
+    const db = orgScopedDb(orgId);
+    const resolved = await resolveSiteForOrg(orgId, qSiteUrl, db);
     if (!resolved.ok) { res.status(403).json({ ok: false, error: "siteUrl does not belong to this organization" }); return; }
     const siteUrl = resolved.siteUrl;
     if (!siteUrl) {
       res.status(400).json({ ok: false, error: "No GSC site selected." });
       return;
     }
-    const sitemaps = await getSitemaps(orgId, siteUrl);
+    const sitemaps = await getSitemaps(orgId, siteUrl, db);
     res.json({ ok: true, siteUrl, sitemaps });
   } catch (e) {
     res.status(500).json({ ok: false, error: String(e) });
@@ -311,7 +320,7 @@ router.post("/gsc/sync", async (req: Request, res: Response) => {
   let orgId: string;
   try { orgId = getOrgId(req); } catch { res.status(401).json({ ok: false, error: "Unauthorized" }); return; }
   try {
-    const result = await syncGSCData(orgId);
+    const result = await syncGSCData(orgId, orgScopedDb(orgId));
     res.json({ ok: true, count: result });
   } catch (e) {
     logger.error({ e }, "[GSC] Manual sync failed");
@@ -322,7 +331,7 @@ router.post("/gsc/sync", async (req: Request, res: Response) => {
 router.post("/gsc/disconnect", async (req: Request, res: Response) => {
   let orgId: string;
   try { orgId = getOrgId(req); } catch { res.status(401).json({ ok: false, error: "Unauthorized" }); return; }
-  const client = await pool.connect();
+  const client = orgScopedDb(orgId);
   try {
     await client.query(`UPDATE gsc_sites SET is_active=false WHERE org_id=$1`, [orgId]);
     // Mark per-product flag so status endpoint reports disconnected even if shared token remains
@@ -336,8 +345,6 @@ router.post("/gsc/disconnect", async (req: Request, res: Response) => {
   } catch (e) {
     logger.error({ e, orgId }, "[GSC] disconnect failed");
     res.status(500).json({ ok: false, error: String(e) });
-  } finally {
-    client.release();
   }
 });
 
@@ -346,7 +353,7 @@ router.get("/gsc/logs", async (req: Request, res: Response) => {
   try { orgId = getOrgId(req); } catch { res.status(401).json({ ok: false, error: "Unauthorized" }); return; }
   const limit = Math.min(parseInt(req.query["limit"] as string || "20"), 100);
   try {
-    const logs = await getSyncLogs(orgId, limit);
+    const logs = await getSyncLogs(orgId, limit, orgScopedDb(orgId));
     res.json({ ok: true, logs });
   } catch (e) {
     res.status(500).json({ ok: false, error: String(e) });

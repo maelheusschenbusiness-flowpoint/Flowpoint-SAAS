@@ -392,6 +392,8 @@ export default defineConfig({
       "src/routes/team-me-security-rls-db.test.ts",
       "src/services/rls-isolation-security-db.test.ts",
       "src/routes/connectors-isolation-db.test.ts",
+      // Lot RLS Google / GSC / GA4 / Local Maps / SEO local / keyword-engine : isolation sur base reelle sous app_user.
+      "src/routes/google-lot-rls-db.test.ts",
       "src/services/withorgdb-connection-reuse-db.test.ts",
       "src/lib/keyword-limit.test.ts",
       "src/services/pg-pool-concurrency-db.test.ts",

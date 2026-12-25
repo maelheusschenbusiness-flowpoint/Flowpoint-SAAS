@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ connect: vi.fn() }));
-vi.mock("@workspace/db", () => ({ pool: { connect: mocks.connect, query: vi.fn() } }));
+const mocks = vi.hoisted(() => ({ query: vi.fn() }));
+// Les services lisent/ecrivent via `db: Queryable = pool` (defaut prive) : on simule `pool.query`.
+vi.mock("@workspace/db", () => ({ pool: { query: mocks.query } }));
 
 import {
   GoogleApiError, buildPerformanceUrl, buildV4LocationName, encryptToken, getAccounts, getLocations,
@@ -23,9 +24,8 @@ function mockDb(opts: { connected?: boolean } = {}) {
       writes.push({ sql, params });
       return { rows: [] };
     }),
-    release: vi.fn(),
   };
-  mocks.connect.mockResolvedValue(client);
+  mocks.query.mockImplementation(client.query);
 }
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });

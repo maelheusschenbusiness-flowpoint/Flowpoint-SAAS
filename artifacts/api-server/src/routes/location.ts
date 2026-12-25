@@ -1,6 +1,7 @@
 import { Router, type Request, type Response } from "express";
 import { loadOrgSettings, upsertOrgSettings } from "../services/org-settings.js";
 import { logger } from "../lib/logger.js";
+import { orgScopedDb } from "../lib/org-scoped-queryable.js";
 
 const router = Router();
 
@@ -226,18 +227,12 @@ router.post("/org/geocode", async (req: Request, res: Response): Promise<void> =
 router.post("/org/location/sync-gbp", async (req: Request, res: Response): Promise<void> => {
   const orgId = req.orgContext?.orgId ?? "default";
   try {
-    const { pool } = await import("@workspace/db");
-    const client = await pool.connect();
-    let tokenRow: Record<string, unknown> | null = null;
-    try {
-      const r = await client.query(
-        `SELECT account_id FROM google_tokens WHERE org_id = $1 LIMIT 1`,
-        [orgId]
-      );
-      tokenRow = r.rows[0] ?? null;
-    } finally {
-      client.release();
-    }
+    const db = orgScopedDb(orgId);
+    const tokenResult = await db.query(
+      `SELECT account_id FROM google_tokens WHERE org_id = $1 LIMIT 1`,
+      [orgId]
+    );
+    const tokenRow: Record<string, unknown> | null = tokenResult.rows[0] ?? null;
     if (!tokenRow) {
       res.status(404).json({ ok: false, error: "Google Business Profile non connecté" });
       return;
@@ -247,9 +242,9 @@ router.post("/org/location/sync-gbp", async (req: Request, res: Response): Promi
     let locations: Record<string, unknown>[] = [];
     try {
       // google_tokens.account_id is the placeholder "primary", not a GBP account: list real accounts.
-      for (const acc of await getAccounts(orgId) as Array<{ name?: string }>) {
+      for (const acc of await getAccounts(orgId, db) as Array<{ name?: string }>) {
         if (!acc.name) continue;
-        locations = await getLocations(orgId, acc.name) as Record<string, unknown>[];
+        locations = await getLocations(orgId, acc.name, db) as Record<string, unknown>[];
         if (locations.length) break;
       }
     } catch (e) {

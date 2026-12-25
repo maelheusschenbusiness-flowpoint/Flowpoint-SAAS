@@ -18,6 +18,22 @@ vi.mock("@workspace/db", () => ({
     query: (...args: unknown[]) => mocks.poolQuery(...args),
     connect: (...args: unknown[]) => mocks.poolConnect(...args),
   },
+  // Les routes executent leurs requetes sous RLS via withOrgDb : meme comportement transactionnel que le
+  // vrai (BEGIN / callback / COMMIT, ROLLBACK sur erreur, release) sur le client simule par `poolConnect`.
+  withOrgDb: async (_orgId: string, cb: (c: unknown) => Promise<unknown>) => {
+    const client = await mocks.poolConnect() as { query: (s: string) => Promise<unknown>; release: () => void };
+    try {
+      await client.query("BEGIN");
+      const out = await cb(client);
+      await client.query("COMMIT");
+      return out;
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+  },
   getDBMode: vi.fn(() => "postgres"),
   getOrgDb: vi.fn(() => vi.fn()),
   queryWithRetry: vi.fn(),
@@ -110,10 +126,11 @@ describe("Local SEO ranking route — durable history and quota", () => {
     expect(mocks.clientQuery.mock.invocationCallOrder[insertIndex]).toBeLessThan(
       mocks.getGoogleMapsResults.mock.invocationCallOrder[0]!,
     );
-    expect(mocks.poolQuery.mock.calls.some((call) =>
+    expect(mocks.clientQuery.mock.calls.some((call) =>
       String(call[0]).includes("UPDATE local_seo_ranking_history"),
     )).toBe(true);
-    expect(mocks.clientRelease).toHaveBeenCalledOnce();
+    // Chaque connexion obtenue (reservation, usage, finalisation) est rendue au pool.
+    expect(mocks.clientRelease).toHaveBeenCalledTimes(mocks.poolConnect.mock.calls.length);
   });
 
   it("returns persist_error without calling the provider when reservation insert fails", async () => {
@@ -135,7 +152,12 @@ describe("Local SEO ranking route — durable history and quota", () => {
   });
 
   it("keeps the durable reservation counted when provider data cannot be finalized", async () => {
-    mocks.poolQuery.mockRejectedValue(new Error("finalize failed"));
+    mocks.clientQuery.mockImplementation(async (sql: unknown) => {
+      const text = String(sql);
+      if (text.includes("COUNT(*)")) return { rows: [{ n: "0" }], rowCount: 1 };
+      if (text.includes("UPDATE local_seo_ranking_history")) throw new Error("finalize failed");
+      return { rows: [], rowCount: 1 };
+    });
 
     const res = await request(makeApp())
       .post("/api/local-seo/rankings")
@@ -158,7 +180,7 @@ describe("Local SEO ranking route — durable history and quota", () => {
 
     expect(res.status).toBe(502);
     expect(res.body).toMatchObject({ ok: false, reason: "provider_error" });
-    const cleanupCall = mocks.poolQuery.mock.calls.find((call) =>
+    const cleanupCall = mocks.clientQuery.mock.calls.find((call) =>
       String(call[0]).includes("DELETE FROM local_seo_ranking_history"),
     );
     expect(cleanupCall).toBeDefined();
@@ -230,7 +252,10 @@ describe("Local SEO ranking route — durable history and quota", () => {
   });
 
   it("returns history_unavailable instead of a false empty history on DB failure", async () => {
-    mocks.poolQuery.mockRejectedValue(new Error("read failed"));
+    mocks.clientQuery.mockImplementation(async (sql: unknown) => {
+      if (String(sql).includes("SELECT id, keyword")) throw new Error("read failed");
+      return { rows: [], rowCount: 1 };
+    });
 
     const res = await request(makeApp()).get("/api/local-seo/rankings/history");
 
