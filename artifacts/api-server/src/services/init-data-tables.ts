@@ -2125,6 +2125,10 @@ export async function initDataTables(): Promise<void> {
     await run(client, `ALTER TABLE pending_signups ADD COLUMN IF NOT EXISTS stripe_customer_id TEXT`);
     // Conversion B: opaque lead id carried from the outreach email to the organization.
     await run(client, `ALTER TABLE pending_signups ADD COLUMN IF NOT EXISTS fp_lid TEXT`);
+    // Langue choisie à l'inscription (liste fermée de fp-locale.js), recopiée à l'activation dans
+    // user_prefs.settings.language. Nullable et additive : les lignes existantes restent intactes.
+    // (À reprendre dans une migration numérotée par la branche claude/mig-reconcile ; garde IF NOT EXISTS.)
+    await run(client, `ALTER TABLE pending_signups ADD COLUMN IF NOT EXISTS language TEXT`);
     await run(client, `ALTER TABLE organizations   ADD COLUMN IF NOT EXISTS fp_lid TEXT`);
 
     // ── Deduplicate & purge before creating unique index ──────────────────────

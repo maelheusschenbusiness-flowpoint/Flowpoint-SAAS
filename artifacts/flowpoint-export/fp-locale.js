@@ -340,6 +340,7 @@
     "La ville est requise.": "City is required.",
     "Le code postal est requis.": "Postal code is required.",
     "Une erreur est survenue.": "An error occurred.",
+    "Un compte existe déjà avec cette adresse e-mail. Connectez-vous pour gérer votre abonnement.": "An account already exists with this email address. Sign in to manage your subscription.",
     "Impossible de joindre le serveur. Vérifiez votre connexion.": "Unable to reach the server. Check your connection.",
     "→ Me connecter": "→ Sign in",
     "Échec de la connexion Google. Réessayez.": "Google sign-in failed. Please try again.",
@@ -665,13 +666,28 @@
   // EN -> FR at runtime with PUBLIC_FRENCH (inverse of PUBLIC_ENGLISH, keeping
   // only unambiguous entries, plus explicit funnel strings) and a few patterns
   // for strings that embed dynamic numbers or prices.
-  // Sur la branche Flowpoint (production), TOUTES les pages publiques sont rédigées en FRANÇAIS et
-  // traduites en anglais à l'affichage (anglais par défaut) : aucune n'est « rédigée en anglais ».
-  // La liste est donc vide ici ; elle ne se remplit que lorsqu'une page est réécrite en anglais.
-  var FUNNEL_PAGES = {};
+  // Pages d'inscription / de connexion : rédigées en ANGLAIS (langue par défaut), traduites en
+  // français à l'affichage pour les visiteurs ayant choisi le français. Les autres pages publiques
+  // (tarifs, paiement, retour de paiement…) restent rédigées en français et traduites en anglais ;
+  // une page n'est ajoutée ici que lorsqu'elle est réécrite en anglais (lot paiement).
+  var FUNNEL_PAGES = {
+    "signin.html": true, "login.html": true, "login-verify.html": true
+  };
 
   var PUBLIC_FRENCH_EXPLICIT = {
     // signin.html
+    "Language *": "Langue *",
+    // login.html — erreurs SSO SAML (add-on ssoEnterprise)
+    "Enterprise SSO sign-in (SAML)": "Connexion SSO entreprise (SAML)",
+    "Enter your work e-mail address for SSO.": "Saisissez votre adresse e-mail professionnelle pour le SSO.",
+    "SSO is not available for this address. Use the e-mail sign-in link.": "SSO indisponible pour cette adresse. Utilisez le lien de connexion par e-mail.",
+    "The SSO response is invalid or has expired. Please sign in again.": "Réponse SSO invalide ou expirée. Recommencez la connexion.",
+    "Your SSO session has expired. Please sign in again.": "Session SSO expirée. Recommencez la connexion.",
+    "This account is not a member of the organization. Ask an administrator for an invitation.": "Ce compte n’est pas membre de l’organisation. Demandez une invitation à un administrateur.",
+    "Unknown account. Ask an administrator for an invitation.": "Compte inconnu. Demandez une invitation à un administrateur.",
+    "E-mail address outside the organization domain.": "Adresse e-mail hors du domaine de l’organisation.",
+    "The seat limit has been reached for this organization.": "Nombre de sièges atteint pour cette organisation.",
+    "Account inactive or suspended.": "Compte inactif ou suspendu.",
     "FlowPoint — Create your account": "FlowPoint — Créer votre compte",
     "Create your account": "Créer votre compte",
     "Enter your details to create your FlowPoint account.": "Renseignez vos informations pour créer votre compte FlowPoint.",
@@ -1246,7 +1262,8 @@
       graceBody: 'Le dernier paiement a \u00e9chou\u00e9. Votre acc\u00e8s reste complet jusqu\u2019au {date}, puis l\u2019espace passera en lecture seule.',
       cancelTitle: 'Abonnement annul\u00e9',
       cancelBody: 'Votre acc\u00e8s reste complet jusqu\u2019au {date}, puis l\u2019espace passera en lecture seule (donn\u00e9es conserv\u00e9es).',
-      action: 'G\u00e9rer mon abonnement'
+      action: 'G\u00e9rer mon abonnement',
+      accountExists: 'Un compte existe d\u00e9j\u00e0 avec cette adresse e-mail. Connectez-vous pour g\u00e9rer votre abonnement.'
     },
     en: {
       readOnlyTitle: 'Workspace is read-only',
@@ -1256,7 +1273,8 @@
       graceBody: 'The last payment failed. You keep full access until {date}, after which the workspace becomes read-only.',
       cancelTitle: 'Subscription canceled',
       cancelBody: 'You keep full access until {date}, after which the workspace becomes read-only (your data is kept).',
-      action: 'Manage my subscription'
+      action: 'Manage my subscription',
+      accountExists: 'An account already exists with this email address. Sign in to manage your subscription.'
     }
   };
   window.fpAccessText = function (key, vars) {
