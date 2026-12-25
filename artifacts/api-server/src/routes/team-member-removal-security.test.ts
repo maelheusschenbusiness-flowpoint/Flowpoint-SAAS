@@ -54,14 +54,6 @@ vi.mock("@workspace/db", () => ({
         }
         return { rows: [] };
       }
-      // organizations owner lookup — ownership authority for removal protection
-      if (/SELECT o\.owner_email, u\.id::text AS owner_user_id/.test(sql)) {
-        const [scopedOrgId] = values as [string];
-        if (scopedOrgId === ORG_A) {
-          return { rows: [{ owner_email: OWNER_EMAIL, owner_user_id: OWNER_UUID }] };
-        }
-        return { rows: [] };
-      }
       throw new Error(`Unexpected pool SQL in member-removal test: ${sql}`);
     }),
     connect: vi.fn(),
@@ -115,12 +107,26 @@ vi.mock("@workspace/db", () => ({
 import teamRouter from "./team.js";
 import { requireAuth } from "../middlewares/requireAuth.js";
 
+// organizations owner lookup — ownership authority for removal protection. Lue SOUS RLS (req.orgDb) :
+// la requete ne doit JAMAIS passer par le `pool` privilegie (le mock de `pool` la refuse).
+async function orgScopedQuery(sql: string, values: unknown[] = []) {
+  if (/SELECT o\.owner_email, u\.id::text AS owner_user_id/.test(sql)) {
+    const [scopedOrgId] = values as [string];
+    if (scopedOrgId === ORG_A) {
+      return { rows: [{ owner_email: OWNER_EMAIL, owner_user_id: OWNER_UUID }] };
+    }
+    return { rows: [] };
+  }
+  throw new Error(`Unexpected org-scoped SQL in member-removal test: ${sql}`);
+}
+
 function removalApp(caller: { email: string; role: string } = { email: OWNER_EMAIL, role: "owner" }) {
   const app = express();
   app.use(express.json());
   app.use((req: Request, _res: Response, next: NextFunction) => {
     req.orgId = ORG_A;
     req.orgContext = { orgId: ORG_A, email: caller.email, role: caller.role };
+    (req as unknown as { orgDb: typeof orgScopedQuery }).orgDb = orgScopedQuery;
     next();
   });
   app.use("/api", teamRouter);

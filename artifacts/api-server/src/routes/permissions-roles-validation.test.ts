@@ -7,6 +7,8 @@ const st = vi.hoisted(() => ({ plan: "pro" }));
 vi.mock("../lib/logger.js", () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
 vi.mock("@workspace/db", () => ({
   pool: { connect: async () => ({ query: async (sql: string) => (/SELECT plan FROM organizations/.test(sql) ? { rows: [{ plan: st.plan }] } : { rows: [] }), release: () => {} }) },
+  // Les operations du routeur s'executent SOUS RLS : le service recoit l'executeur lie a l'organisation.
+  withOrgDb: async (_orgId: string, cb: (c: { query: () => Promise<{ rows: unknown[] }> }) => unknown) => cb({ query: async () => ({ rows: [] }) }),
 }));
 vi.mock("../middlewares/requireAdmin.js", () => ({ requireAdmin: (_r: unknown, _s: unknown, n: () => void) => n() }));
 const svc = vi.hoisted(() => ({
@@ -27,7 +29,7 @@ describe("POST /roles/create", () => {
   it("transmet permissions normalisees et couleur au service", async () => {
     const r = await request(app).post("/roles/create").send({ name: " SEO Junior ", color: "#AABBCC", permissions: { audits: ["view", "view", "create"] } });
     expect(r.status).toBe(201);
-    expect(svc.createRole).toHaveBeenCalledWith(expect.any(String), "Pro", expect.objectContaining({ name: "SEO Junior", color: "#aabbcc", permissions: { audits: ["view", "create"] } }));
+    expect(svc.createRole).toHaveBeenCalledWith(expect.any(String), "Pro", expect.objectContaining({ name: "SEO Junior", color: "#aabbcc", permissions: { audits: ["view", "create"] } }), expect.anything());
   });
   it.each([
     [{ name: "A", permissions: { nope: ["view"] } }],
@@ -53,7 +55,7 @@ describe("PATCH /roles/update/:id", () => {
     const r = await request(app).patch("/roles/update/r1").send({ color: "#112233", permissions: { reports: ["view"] } });
     expect(r.status).toBe(200);
     expect(r.body.role).toEqual({ id: "r1" });
-    expect(svc.updateRole).toHaveBeenCalledWith(expect.any(String), "r1", { color: "#112233", permissions: { reports: ["view"] } });
+    expect(svc.updateRole).toHaveBeenCalledWith(expect.any(String), "r1", { color: "#112233", permissions: { reports: ["view"] } }, expect.anything());
   });
   it("400 sur ressource inconnue ou couleur invalide, sans ecriture", async () => {
     expect((await request(app).patch("/roles/update/r1").send({ permissions: { x: ["view"] } })).status).toBe(400);

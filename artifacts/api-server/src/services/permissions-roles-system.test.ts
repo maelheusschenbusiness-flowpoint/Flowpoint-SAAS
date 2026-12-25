@@ -3,14 +3,14 @@ import { describe, expect, it, vi } from "vitest";
 const st = vi.hoisted(() => ({ rows: [] as Array<Record<string, unknown>> }));
 vi.mock("../lib/logger.js", () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
 vi.mock("@workspace/db", () => ({
-  pool: { connect: async () => ({
+  // Le service interroge `db.query` (defaut : pool ; sous requete : client lie a l'organisation).
+  pool: {
     query: async (sql: string) => {
       if (/FROM roles/.test(sql)) return { rows: st.rows };
       if (/FROM team_members/.test(sql)) return { rows: [{ role_id: "role_admin", n: 2 }] };
       return { rows: [{ c: 0 }] };
     },
-    release: () => {},
-  }) },
+  },
 }));
 import { getRoles } from "./permissions-service.js";
 
