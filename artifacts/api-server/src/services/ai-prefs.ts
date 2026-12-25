@@ -8,7 +8,7 @@
  *   L'intensité ne modifie que le modèle à l'intérieur du provider fixé.
  */
 
-import { pool } from "@workspace/db";
+import { pool, type Queryable } from "@workspace/db";
 import { logger } from "../lib/logger.js";
 import { resolveTaskProvider, type AITaskType } from "./ai-providers/task-router.js";
 import { PROVIDER_CAPABILITIES, type AIProviderId } from "./ai-providers/capabilities.js";
@@ -46,10 +46,14 @@ export interface ResolvedAIConfig {
   costPer1kTokens: number;
 }
 
-export async function loadOrgAIPrefs(orgId: string): Promise<OrgAIPrefs> {
-  const client = await pool.connect();
+/**
+ * `db` : executeur de la requete HTTP liee a l'organisation (`req.orgDb`, sous RLS). Les workers / cron
+ * (automation-service, mission-engine, keyword-engine...) laissent le defaut `pool` (privilegie) tant
+ * qu'ils ne resolvent pas l'organisation via `withOrgDb`. Le filtre `org_id` reste explicite.
+ */
+export async function loadOrgAIPrefs(orgId: string, db: Queryable = pool): Promise<OrgAIPrefs> {
   try {
-    const r = await client.query<{ settings: Record<string, unknown> }>(
+    const r = await db.query<{ settings: Record<string, unknown> }>(
       `SELECT settings FROM user_prefs WHERE org_id = $1 LIMIT 1`,
       [orgId]
     );
@@ -66,8 +70,6 @@ export async function loadOrgAIPrefs(orgId: string): Promise<OrgAIPrefs> {
   } catch (err) {
     logger.warn({ err, orgId }, "[AI Prefs] load failed — defaults");
     return { aiIntensity: "Équilibré", aiModules: {} };
-  } finally {
-    client.release();
   }
 }
 
@@ -155,12 +157,13 @@ export function resolveAIModelForModule(
  */
 export async function selectOptimalModel(
   feature: string,
-  orgId?: string
+  orgId?: string,
+  db: Queryable = pool,
 ): Promise<{ model: string; provider: AIProviderId; maxTokens: number }> {
   if (!orgId) {
     return { model: "gpt-5-mini", provider: "openai", maxTokens: 800 };
   }
-  const prefs = await loadOrgAIPrefs(orgId);
+  const prefs = await loadOrgAIPrefs(orgId, db);
   const task: AITaskType =
     (Object.entries(MODULE_TO_TASK).find(([, t]) => t === feature)?.[1] as AITaskType)
     ?? (feature as AITaskType)
