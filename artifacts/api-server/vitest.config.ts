@@ -78,6 +78,23 @@ export default defineConfig({
       "src/tests/pdf_white_label.test.ts",
       "src/tests/session_restore_precedence.test.ts",
       "src/tests/signup-session-dashboard-refresh.test.ts",
+      // P0 anti-double-facturation : un checkout = un abonnement.
+      // Tables pre-compte : RLS forcee sans policy, et pourquoi rien ne casse (18/10/2026).
+      // Garde de cible : un service ne modifie que la base qu'il declare (18/10/2026).
+      // Fuite reelle d'un identifiant dans le journal de la garde (18/10/2026).
+      // Ordre du durcissement RLS au demarrage, mesure sur base neuve (18/10/2026).
+      // ALTER sur une table que rien ne cree — defaut mesure le 18/10/2026.
+      // Mesure du tunnel commercial (18/10/2026).
+      // File durable des jalons Conversion B : service endormi (21/10/2026).
+      "src/lib/conversion-outbox-db.test.ts",
+      // Enumeration de comptes sur login-request (18/10/2026).
+      // C-07 — OAuth : state lie au cookie, e-mail verifie, nonce Apple.
+      "src/routes/oauth-login-security.test.ts",
+      // Mesure du tunnel posee sur la page d'inscription (18/10/2026).
+      // Verification TLS : racine Supabase epinglee, verification active (18/10/2026).
+      "../../lib/db/src/ssl-supabase.test.ts",
+      // Taille du pool face au plafond du pooler Supabase (18/10/2026).
+      "../../lib/db/src/pool-taille.test.ts",
       "src/services/ai-economy.test.ts",
       "src/services/ai-engine.credit-calc.test.ts",
       "src/services/ai-economy-db.test.ts",
