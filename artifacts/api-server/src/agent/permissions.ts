@@ -5,7 +5,7 @@
  * resolveEffectivePermissions() : bundle du rôle + grants − revokes lus dans
  * org_member_permissions. Aucun code agent ne doit jamais tester un rôle.
  */
-import { pool } from "@workspace/db";
+import { orgQueryable } from "./org-db.js";
 import { logger } from "../lib/logger.js";
 
 /** Catalogue exhaustif des permissions connues — Phase 1 à 6. */
@@ -103,7 +103,7 @@ export async function resolveEffectivePermissions(
 ): Promise<Set<string>> {
   const bundle = new Set<string>(ROLE_BUNDLES[role ?? "viewer"] ?? ROLE_BUNDLES["viewer"]);
   try {
-    const { rows } = await pool.query<{ permission: string; mode: string }>(
+    const { rows } = await orgQueryable(orgId).query<{ permission: string; mode: string }>(
       `SELECT permission, mode FROM org_member_permissions WHERE org_id = $1 AND user_id = $2`,
       [orgId, userId]
     );

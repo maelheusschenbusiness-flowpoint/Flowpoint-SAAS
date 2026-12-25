@@ -1,4 +1,4 @@
-import { pool } from "@workspace/db";
+import { withOrgDb } from "@workspace/db";
 import { logger } from "../lib/logger.js";
 
 export interface ActivityLog {
@@ -86,23 +86,22 @@ class Store {
     this.broadcast({ type: "billing:plan_updated", plan }, orgId);
 
     // Persist to DB so plan survives server restarts — fire-and-forget
-    pool.connect().then(client =>
+    // Sous RLS : l'organisation est explicite (webhook Stripe signe, session) ; la ligne ecrite est la sienne.
+    withOrgDb(orgId, (client) =>
       client.query(
         `INSERT INTO org_settings (org_id, plan)
          VALUES ($1, $2)
          ON CONFLICT (org_id) DO UPDATE SET plan = EXCLUDED.plan, updated_at = NOW()`,
         [orgId, plan]
       )
-        .then(() => { logger.info({ plan, orgId }, "[Store] Plan persisted to org_settings"); })
-        .catch(err => { logger.error({ err, plan, orgId }, "[Store] Failed to persist plan to org_settings"); })
-        .finally(() => client.release())
-    ).catch(err => { logger.error({ err }, "[Store] Pool connect failed for plan persist"); });
+    )
+      .then(() => { logger.info({ plan, orgId }, "[Store] Plan persisted to org_settings"); })
+      .catch(err => { logger.error({ err, plan, orgId }, "[Store] Failed to persist plan to org_settings"); });
   }
 
   async refresh(orgId = "default"): Promise<void> {
     try {
-      const client = await pool.connect();
-      try {
+      await withOrgDb(orgId, async (client) => {
         const row = await client.query(
           `SELECT plan, email, name, trial_ends_at, subscription_status, stripe_customer_id
            FROM org_settings WHERE org_id = $1 LIMIT 1`,
@@ -121,9 +120,7 @@ class Store {
           [orgId]
         );
         this.me.addons = Object.fromEntries(addons.rows.map((r: { addon_key: string }) => [r.addon_key, true]));
-      } finally {
-        client.release();
-      }
+      });
     } catch { /* non-fatal */ }
   }
 
@@ -140,14 +137,13 @@ class Store {
   }): Promise<ActivityLog[]> {
     const { limit, offset, type, orgId } = opts;
     try {
-      const client = await pool.connect();
-      try {
-        await client.query("BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
+      // Always filter by org_id — tenants must only see their own events
+      const resolvedOrg = orgId && orgId !== "default" ? orgId : "default";
+      // Lecture sous RLS (organisation resolue) : withOrgDb ouvre la transaction et le contexte.
+      return await withOrgDb(resolvedOrg, async (client) => {
         const values: unknown[] = [limit, offset];
         const conditions: string[] = [];
 
-        // Always filter by org_id — tenants must only see their own events
-        const resolvedOrg = orgId && orgId !== "default" ? orgId : "default";
         values.push(resolvedOrg);
         conditions.push(`org_id = $${values.length}`);
 
@@ -175,10 +171,8 @@ class Store {
            LIMIT $1 OFFSET $2`,
           values
         );
-        return r.rows;
-      } finally {
-        client.release();
-      }
+        return r.rows as ActivityLog[];
+      });
     } catch {
       return [];
     }
@@ -214,13 +208,12 @@ class Store {
   }> {
     const { limit, offset, type, orgId } = opts;
     try {
-      const client = await pool.connect();
-      try {
+      // Always filter by org_id — tenants must only see their own events
+      const resolvedOrg = orgId && orgId !== "default" ? orgId : "default";
+      return await withOrgDb(resolvedOrg, async (client) => {
         const values: unknown[] = [limit, offset];
         const conditions: string[] = [];
 
-        // Always filter by org_id — tenants must only see their own events
-        const resolvedOrg = orgId && orgId !== "default" ? orgId : "default";
         values.push(resolvedOrg);
         conditions.push(`org_id = $${values.length}`);
 
@@ -263,7 +256,6 @@ class Store {
           // $1/$2 explicit types while optional filters continue at $3+.
           values
         );
-        await client.query("COMMIT");
 
         const events = pageRes.rows as ActivityLog[];
         const total = Number(countRes.rows[0]?.total ?? 0);
@@ -275,12 +267,7 @@ class Store {
           offset,
           error: false,
         };
-      } catch (err) {
-        await client.query("ROLLBACK").catch(() => {});
-        throw err;
-      } finally {
-        client.release();
-      }
+      });
     } catch (err) {
       logger.error({ err }, "[store] getFilteredActivityPage failed");
       // Genuine query error — signal it explicitly rather than masquerading as
@@ -296,8 +283,7 @@ class Store {
 
   async logActivity(opts: ActivityLog): Promise<void> {
     try {
-      const client = await pool.connect();
-      try {
+      await withOrgDb(opts.orgId ?? "default", async (client) => {
         const id = `act_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
         await client.query(
           `INSERT INTO activity_logs (id, org_id, type, label, target_id, target_type, metadata, action_key, action_params, user_id, user_name, created_at)
@@ -305,9 +291,7 @@ class Store {
            ON CONFLICT (id) DO NOTHING`,
           [id, opts.orgId ?? "default", opts.type, opts.label, opts.targetId ?? null, opts.targetType ?? null, JSON.stringify(opts.metadata ?? {}), opts.actionKey ?? null, opts.actionParams ? JSON.stringify(opts.actionParams) : null, opts.userId ?? null, opts.userName ?? null]
         );
-      } finally {
-        client.release();
-      }
+      });
     } catch (err) {
       logger.debug({ err }, "[store] logActivity failed (non-fatal)");
     }

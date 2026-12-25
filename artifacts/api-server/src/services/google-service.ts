@@ -7,7 +7,7 @@
  * Encryption: AES-256-GCM keyed from JWT_SECRET so tokens at rest are opaque.
  */
 
-import { pool } from "@workspace/db";
+import { pool, type Queryable } from "@workspace/db";
 import { createCipheriv, createDecipheriv, randomBytes, createHash } from "crypto";
 import { logger } from "../lib/logger.js";
 
@@ -138,10 +138,9 @@ async function refreshAccessToken(refreshToken: string): Promise<GoogleTokens> {
 
 // ── Token storage (primary: google_tokens) ────────────────────────────────────
 
-export async function saveTokens(orgId: string, tokens: GoogleTokens): Promise<void> {
-  const client = await pool.connect();
-  try {
-    await client.query(
+export async function saveTokens(orgId: string, tokens: GoogleTokens, db: Queryable = pool): Promise<void> {
+  {
+    await db.query(
       `INSERT INTO google_tokens (org_id, account_id, access_token, refresh_token, expires_at, created_at)
        VALUES ($1, 'primary', $2, $3, $4, NOW())
        ON CONFLICT (org_id, account_id) DO UPDATE SET
@@ -156,8 +155,6 @@ export async function saveTokens(orgId: string, tokens: GoogleTokens): Promise<v
         new Date(tokens.expiresAt),
       ]
     );
-  } finally {
-    client.release();
   }
 }
 
@@ -166,16 +163,15 @@ export async function saveTokens(orgId: string, tokens: GoogleTokens): Promise<v
  * Checks google_tokens first, then falls back to google_accounts (legacy rows).
  * Throws if no connection exists.
  */
-export async function getValidToken(orgId: string): Promise<string> {
-  const client = await pool.connect();
-  try {
+export async function getValidToken(orgId: string, db: Queryable = pool): Promise<string> {
+  {
     // Les tables Google sont creees a la premiere connexion : tant qu'aucune organisation ne s'est
     // connectee, elles n'existent pas (42P01). C'est « jamais connecte », pas un echec d'autorisation.
     const missingTable = (e: unknown) => (e as { code?: string })?.code === "42P01";
     // Primary: google_tokens
     let row: Record<string, unknown> | undefined;
     try {
-      const r1 = await client.query(
+      const r1 = await db.query(
         `SELECT access_token, refresh_token, expires_at FROM google_tokens WHERE org_id=$1 LIMIT 1`,
         [orgId]
       );
@@ -186,7 +182,7 @@ export async function getValidToken(orgId: string): Promise<string> {
     if (!row) {
       // Fallback: google_accounts (pre-migration rows)
       try {
-        const r2 = await client.query(
+        const r2 = await db.query(
           `SELECT access_token, refresh_token, token_expiry AS expires_at
            FROM google_accounts WHERE org_id=$1 LIMIT 1`,
           [orgId]
@@ -208,10 +204,8 @@ export async function getValidToken(orgId: string): Promise<string> {
     // Refresh
     if (!row["refresh_token"]) throw new Error("Token expired and no refresh token");
     const fresh = await refreshAccessToken(decryptToken(row["refresh_token"] as string));
-    await saveTokens(orgId, fresh);
+    await saveTokens(orgId, fresh, db);
     return fresh.accessToken;
-  } finally {
-    client.release();
   }
 }
 
@@ -221,25 +215,23 @@ export async function getValidToken(orgId: string): Promise<string> {
  * Fast token-only connection check — true as soon as OAuth tokens are saved,
  * even before GA4/GSC property discovery has run.
  */
-export async function hasGoogleConnection(orgId: string): Promise<boolean> {
-  const client = await pool.connect();
+export async function hasGoogleConnection(orgId: string, db: Queryable = pool): Promise<boolean> {
   try {
-    const r = await client.query(
+    const r = await db.query(
       `SELECT 1 FROM google_tokens WHERE org_id=$1 LIMIT 1`, [orgId]
     );
     return r.rows.length > 0;
-  } catch { return false; } finally { client.release(); }
+  } catch { return false; }
 }
 
-export async function getGBPStatus(orgId: string): Promise<{
+export async function getGBPStatus(orgId: string, db: Queryable = pool): Promise<{
   connected: boolean; accountsCount: number; locationsCount: number; email?: string;
 }> {
-  const client = await pool.connect();
   try {
     const [tokens, account, locs] = await Promise.all([
-      client.query(`SELECT 1 FROM google_tokens WHERE org_id=$1 LIMIT 1`, [orgId]),
-      client.query(`SELECT email FROM google_accounts WHERE org_id=$1 LIMIT 1`, [orgId]),
-      client.query(`SELECT COUNT(*)::int AS c FROM google_locations WHERE org_id=$1`, [orgId]),
+      db.query(`SELECT 1 FROM google_tokens WHERE org_id=$1 LIMIT 1`, [orgId]),
+      db.query(`SELECT email FROM google_accounts WHERE org_id=$1 LIMIT 1`, [orgId]),
+      db.query(`SELECT COUNT(*)::int AS c FROM google_locations WHERE org_id=$1`, [orgId]),
     ]);
     const connected = tokens.rows.length > 0;
     return {
@@ -250,8 +242,6 @@ export async function getGBPStatus(orgId: string): Promise<{
     };
   } catch {
     return { connected: false, accountsCount: 0, locationsCount: 0 };
-  } finally {
-    client.release();
   }
 }
 
@@ -349,9 +339,9 @@ async function googleGet<T>(token: string, url: string, api: string, timeoutMs =
   return res.json() as Promise<T>;
 }
 
-async function requireToken(orgId: string): Promise<string> {
+async function requireToken(orgId: string, db: Queryable = pool): Promise<string> {
   try {
-    return await getValidToken(orgId);
+    return await getValidToken(orgId, db);
   } catch (e) {
     throw new GoogleApiError({ code: "NOT_CONNECTED", status: 401, api: "oauth", message: (e as Error).message });
   }
@@ -373,8 +363,8 @@ export function gbpLocationId(locationName: string): string {
   return /^[^/]+$/.test(String(locationName ?? "")) ? String(locationName) : "";
 }
 
-export async function getAccounts(orgId: string): Promise<unknown[]> {
-  const token = await requireToken(orgId);
+export async function getAccounts(orgId: string, db: Queryable = pool): Promise<unknown[]> {
+  const token = await requireToken(orgId, db);
   const out: unknown[] = [];
   let pageToken = "";
   for (let page = 0; page < 20; page++) {
@@ -394,9 +384,9 @@ export async function getAccounts(orgId: string): Promise<unknown[]> {
  * (`accounts.locations.list`). The Account Management API has no `/locations` endpoint.
  * Follows `nextPageToken`; throws GoogleApiError on failure (never returns a silent []).
  */
-export async function getLocations(orgId: string, accountId: string): Promise<unknown[]> {
+export async function getLocations(orgId: string, accountId: string, db: Queryable = pool): Promise<unknown[]> {
   const accId = normalizeGbpAccountId(accountId);
-  const token = await requireToken(orgId);
+  const token = await requireToken(orgId, db);
   const out: unknown[] = [];
   let pageToken = "";
   for (let page = 0; page < 50; page++) {
@@ -456,29 +446,26 @@ export function mapLocationToRow(
 }
 
 /** Resolves a location name to the v4 `accounts/{a}/locations/{l}` form via google_locations. */
-async function resolveV4LocationName(orgId: string, locationName: string): Promise<string> {
+async function resolveV4LocationName(orgId: string, locationName: string, db: Queryable = pool): Promise<string> {
   if (/^accounts\/[^/]+\/locations\/[^/]+/.test(locationName)) return locationName;
   const locId = gbpLocationId(locationName);
-  const client = await pool.connect();
-  try {
-    const r = await client.query(
+  {
+    const r = await db.query(
       `SELECT raw_data->>'v4Name' AS v4 FROM google_locations
        WHERE org_id=$1 AND (raw_data->>'name' = $2 OR location_id = $3) LIMIT 1`,
       [orgId, `locations/${locId}`, locId],
     );
     const v4 = (r.rows[0] as { v4?: string } | undefined)?.v4;
     if (v4) return v4;
-  } finally {
-    client.release();
   }
   throw new GoogleApiError({ code: "BAD_REQUEST", status: 400, api: "gbp-v4", message: "Unknown Google account for this location — run a Google Business Profile sync first" });
 }
 
 export async function getLocationReviews(
-  orgId: string, locationName: string,
+  orgId: string, locationName: string, db: Queryable = pool,
 ): Promise<{ reviews: unknown[]; averageRating?: number; totalReviewCount?: number }> {
-  const token = await requireToken(orgId);
-  const v4 = await resolveV4LocationName(orgId, locationName);
+  const token = await requireToken(orgId, db);
+  const v4 = await resolveV4LocationName(orgId, locationName, db);
   const reviews: unknown[] = [];
   let averageRating: number | undefined;
   let totalReviewCount: number | undefined;
@@ -525,9 +512,10 @@ const DEFAULT_PERFORMANCE_METRICS = [
 export async function getPerformance(
   orgId: string,
   locationName: string,
-  opts: { startTime: string; endTime: string; metrics?: readonly string[] }
+  opts: { startTime: string; endTime: string; metrics?: readonly string[] },
+  db: Queryable = pool,
 ): Promise<unknown[]> {
-  const token = await requireToken(orgId);
+  const token = await requireToken(orgId, db);
   const url = buildPerformanceUrl(locationName, opts.startTime, opts.endTime, opts.metrics ?? DEFAULT_PERFORMANCE_METRICS);
   const data = await googleGet<{
     multiDailyMetricTimeSeries?: Array<{ dailyMetricTimeSeries?: unknown[] }>;
@@ -551,11 +539,12 @@ export async function publishGBPPost(
       endTime: { hours: number; minutes: number };
     }};
     offer?: { couponCode?: string; redeemOnlineUrl?: string; termsConditions?: string };
-  }
+  },
+  db: Queryable = pool,
 ): Promise<{ ok: boolean; error?: string; postName?: string; code?: string }> {
   let token: string;
   try {
-    token = await getValidToken(orgId);
+    token = await getValidToken(orgId, db);
   } catch (e: any) {
     const msg = String(e?.message ?? "");
     // Jamais connecté / jeton expiré sans refresh : action utilisateur requise (reconnecter Google).
@@ -566,7 +555,7 @@ export async function publishGBPPost(
   // convertis en nom v4 (« accounts/A/locations/ID ») ; un nom v4 est utilise tel quel.
   let v4Name: string;
   try {
-    v4Name = await resolveV4LocationName(orgId, locationName);
+    v4Name = await resolveV4LocationName(orgId, locationName, db);
   } catch (e: any) {
     return { ok: false, error: e?.message, code: "GBP_API_REJECTED" };
   }
@@ -602,12 +591,13 @@ export async function replyToReview(
   orgId: string,
   locationName: string,
   reviewName: string,
-  comment: string
+  comment: string,
+  db: Queryable = pool,
 ): Promise<void> {
-  const token = await requireToken(orgId);
+  const token = await requireToken(orgId, db);
   const reviewPath = reviewName.includes("/reviews/")
     ? reviewName.replace(/^.*?(accounts\/)/, "$1")
-    : `${await resolveV4LocationName(orgId, locationName)}/reviews/${reviewName.replace(/^reviews\//, "")}`;
+    : `${await resolveV4LocationName(orgId, locationName, db)}/reviews/${reviewName.replace(/^reviews\//, "")}`;
   const res = await fetch(`${GBP_V4_URL}/${reviewPath}/reply`, {
     method:  "PUT",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
@@ -653,11 +643,11 @@ function toSyncError(step: string, e: unknown): GbpSyncError {
  * google_locations / google_reviews. Failures are logged and returned in `errors`
  * (a Google failure is never reported as "0 locations" without a reason).
  */
-export async function syncAll(orgId: string): Promise<GbpSyncResult> {
+export async function syncAll(orgId: string, db: Queryable = pool): Promise<GbpSyncResult> {
   const result: GbpSyncResult = { accounts: 0, locations: 0, reviews: 0, errors: [] };
   let accounts: unknown[];
   try {
-    accounts = await getAccounts(orgId);
+    accounts = await getAccounts(orgId, db);
   } catch (e) {
     const err = toSyncError("accounts", e);
     logger.warn({ orgId, ...err }, "[google] syncAll: accounts failed");
@@ -667,14 +657,13 @@ export async function syncAll(orgId: string): Promise<GbpSyncResult> {
   result.accounts = accounts.length;
   if (!accounts.length) return result;
 
-  const client = await pool.connect();
-  try {
+  {
     for (const acc of accounts.slice(0, 3)) {
       const accountName = String((acc as Record<string, unknown>)["name"] ?? "");
       if (!accountName.startsWith("accounts/")) continue;
       let locs: Array<Record<string, unknown>>;
       try {
-        locs = await getLocations(orgId, accountName) as Array<Record<string, unknown>>;
+        locs = await getLocations(orgId, accountName, db) as Array<Record<string, unknown>>;
       } catch (e) {
         const err = toSyncError(`locations:${accountName}`, e);
         logger.warn({ orgId, ...err }, "[google] syncAll: locations failed");
@@ -689,7 +678,7 @@ export async function syncAll(orgId: string): Promise<GbpSyncResult> {
         let reviews: Array<Record<string, unknown>> = [];
         let stats: { averageRating?: number; totalReviewCount?: number } = {};
         try {
-          const r = await getLocationReviews(orgId, buildV4LocationName(accountName, locName));
+          const r = await getLocationReviews(orgId, buildV4LocationName(accountName, locName), db);
           reviews = r.reviews as Array<Record<string, unknown>>;
           stats = r;
           result.reviews += reviews.length;
@@ -702,7 +691,7 @@ export async function syncAll(orgId: string): Promise<GbpSyncResult> {
 
         const row = mapLocationToRow(orgId, accountName, loc, stats);
         try {
-          await client.query(
+          await db.query(
             `INSERT INTO google_locations
                (id, org_id, location_id, name, primary_category, rating, reviews_count, phone, website, lat, lng, raw_data, last_sync_at)
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,NOW())
@@ -723,7 +712,7 @@ export async function syncAll(orgId: string): Promise<GbpSyncResult> {
 
         for (const rev of reviews.slice(0, 200)) {
           try {
-            await client.query(
+            await db.query(
               `INSERT INTO google_reviews
                  (id, org_id, location_id, review_id, reviewer_name, rating, comment, create_time, update_time, reply_comment)
                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
@@ -747,8 +736,6 @@ export async function syncAll(orgId: string): Promise<GbpSyncResult> {
         }
       }
     }
-  } finally {
-    client.release();
   }
   return result;
 }

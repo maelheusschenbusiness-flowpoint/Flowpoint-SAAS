@@ -8,7 +8,7 @@
  * No Math.random() — empty/zero structures when not connected.
  */
 
-import { pool } from "@workspace/db";
+import { pool, type Queryable } from "@workspace/db";
 import { getValidToken } from "./google-service.js";
 import { logger } from "../lib/logger.js";
 
@@ -60,10 +60,10 @@ async function ga4AdminGet<T>(token: string, path: string): Promise<T> {
   return res.json() as Promise<T>;
 }
 
-async function getGA4Context(orgId: string): Promise<{ token: string; propertyId: string } | null> {
+async function getGA4Context(orgId: string, db: Queryable = pool): Promise<{ token: string; propertyId: string } | null> {
   const [stored, token] = await Promise.all([
-    getStoredProperty(orgId),
-    getValidToken(orgId).catch(() => null),
+    getStoredProperty(orgId, db),
+    getValidToken(orgId, db).catch(() => null),
   ]);
   if (!stored || !token) return null;
   return { token, propertyId: stored.propertyId };
@@ -84,8 +84,8 @@ function prevPeriod(startDate: string, endDate: string): { startDate: string; en
 // ── Stored property management ────────────────────────────────────────────────
 
 /** Lists GA4 accounts live from the Google Admin API (not DB). */
-export async function listGA4Accounts(orgId: string): Promise<unknown[]> {
-  const token = await getValidToken(orgId).catch(() => null);
+export async function listGA4Accounts(orgId: string, db: Queryable = pool): Promise<unknown[]> {
+  const token = await getValidToken(orgId, db).catch(() => null);
   if (!token) return [];
   try {
     const data = await ga4AdminGet<{
@@ -103,9 +103,9 @@ export async function listGA4Accounts(orgId: string): Promise<unknown[]> {
 }
 
 /** Lists GA4 properties for an account live from the Google Admin API (not DB). */
-export async function listGA4Properties(accountId: string, orgId?: string): Promise<unknown[]> {
+export async function listGA4Properties(accountId: string, orgId?: string, db: Queryable = pool): Promise<unknown[]> {
   const resolvedOrgId = orgId ?? "default";
-  const token = await getValidToken(resolvedOrgId).catch(() => null);
+  const token = await getValidToken(resolvedOrgId, db).catch(() => null);
   if (!token || !accountId) return [];
   try {
     const data = await ga4AdminGet<{
@@ -129,20 +129,20 @@ export async function listGA4Properties(accountId: string, orgId?: string): Prom
  * OAuth tokens mean the product is connected while property discovery is
  * still in progress. An explicit per-product disconnect always wins.
  */
-export async function getGA4ConnectionStatus(orgId: string): Promise<{
+export async function getGA4ConnectionStatus(orgId: string, db: Queryable = pool): Promise<{
   connected: boolean;
   discovering: boolean;
 }> {
   const [propertyResult, tokenResult, productResult] = await Promise.all([
-    pool.query(
+    db.query(
       `SELECT 1 FROM ga4_properties WHERE org_id=$1 AND is_active=true LIMIT 1`,
       [orgId],
     ).catch(() => ({ rows: [] as unknown[] })),
-    pool.query(
+    db.query(
       `SELECT 1 FROM google_tokens WHERE org_id=$1 LIMIT 1`,
       [orgId],
     ).catch(() => ({ rows: [] as unknown[] })),
-    pool.query(
+    db.query(
       `SELECT connected FROM google_product_connections
        WHERE org_id=$1 AND product='ga4' LIMIT 1`,
       [orgId],
@@ -168,36 +168,34 @@ export async function getGA4ConnectionStatus(orgId: string): Promise<{
  * UI shows "connected". Surfaces that want to show a "connecting…"
  * state should use getGA4ConnectionStatus().discovering instead.
  */
-export async function isGA4Connected(orgId: string): Promise<boolean> {
-  const { connected, discovering } = await getGA4ConnectionStatus(orgId);
+export async function isGA4Connected(orgId: string, db: Queryable = pool): Promise<boolean> {
+  const { connected, discovering } = await getGA4ConnectionStatus(orgId, db);
   return connected && !discovering;
 }
 
-export async function getStoredProperty(orgId: string): Promise<{ propertyId: string; displayName: string } | null> {
-  const client = await pool.connect();
+export async function getStoredProperty(orgId: string, db: Queryable = pool): Promise<{ propertyId: string; displayName: string } | null> {
   try {
-    const res = await client.query(
+    const res = await db.query(
       `SELECT property_id, property_name FROM ga4_properties WHERE org_id=$1 AND is_active=true LIMIT 1`,
       [orgId]
     );
     if (!res.rows[0]) return null;
     const r = res.rows[0] as Record<string, string>;
     return { propertyId: r["property_id"]!, displayName: r["property_name"] ?? "" };
-  } catch { return null; } finally { client.release(); }
+  } catch { return null; }
 }
 
-export async function setStoredProperty(orgId: string, propertyId: string, displayName: string): Promise<void> {
-  const client = await pool.connect();
-  try {
+export async function setStoredProperty(orgId: string, propertyId: string, displayName: string, db: Queryable = pool): Promise<void> {
+  {
     // ga4_properties has UNIQUE(org_id) — one active property per org
-    await client.query(
+    await db.query(
       `INSERT INTO ga4_properties (id, org_id, property_id, property_name, is_active, created_at)
        VALUES ($1, $2, $3, $4, true, NOW())
        ON CONFLICT (org_id) DO UPDATE
          SET property_id=$3, property_name=$4, is_active=true, updated_at=NOW()`,
       [`ga4prop_${orgId}`, orgId, propertyId, displayName]
     );
-  } finally { client.release(); }
+  }
 }
 
 // ── Discover from Google APIs (called after OAuth connect) ───────────────────
@@ -212,12 +210,12 @@ export async function setStoredProperty(orgId: string, propertyId: string, displ
  *
  * Returns the count of properties found.
  */
-export async function discoverAndStoreProperties(orgId: string): Promise<number> {
-  const token = await getValidToken(orgId).catch(() => null);
+export async function discoverAndStoreProperties(orgId: string, db: Queryable = pool): Promise<number> {
+  const token = await getValidToken(orgId, db).catch(() => null);
   if (!token) return 0;
 
   // Skip auto-discovery if the org already has an active property chosen.
-  const existing = await getStoredProperty(orgId);
+  const existing = await getStoredProperty(orgId, db);
   if (existing) return 1; // already set, nothing to do
 
   try {
@@ -237,7 +235,7 @@ export async function discoverAndStoreProperties(orgId: string): Promise<number>
     // Auto-activate the first discovered property (user can change later via POST /ga4/property)
     if (firstProperty) {
       const propertyId = firstProperty.name.split("/")[1] ?? firstProperty.name;
-      await setStoredProperty(orgId, propertyId, firstProperty.displayName ?? propertyId);
+      await setStoredProperty(orgId, propertyId, firstProperty.displayName ?? propertyId, db);
       logger.info({ orgId, propertyId }, "[ga4] auto-activated first discovered property");
     }
 
@@ -261,10 +259,11 @@ export async function discoverAndStoreProperties(orgId: string): Promise<number>
  *   5=averageSessionDuration  6=screenPageViews  7=conversions
  */
 export async function getGA4Overview(
-  orgId: string, startDate: string, endDate: string
+  orgId: string, startDate: string, endDate: string,
+  db: Queryable = pool,
 ): Promise<{ rows: GA4Row[]; totals: Array<{ metricValues: MetricValue[] }> }> {
   const EMPTY = { rows: [], totals: [] };
-  const ctx = await getGA4Context(orgId);
+  const ctx = await getGA4Context(orgId, db);
   if (!ctx) return EMPTY;
 
   const metrics = [
@@ -330,9 +329,10 @@ export async function getGA4Overview(
  * Metric  order:   [0]=activeUsers  [1]=screenPageViews
  */
 export async function getGA4Realtime(
-  orgId: string
+  orgId: string,
+  db: Queryable = pool,
 ): Promise<{ rows: GA4Row[]; activeUsers: number }> {
-  const ctx = await getGA4Context(orgId);
+  const ctx = await getGA4Context(orgId, db);
   if (!ctx) return { rows: [], activeUsers: 0 };
 
   try {
@@ -363,9 +363,10 @@ export async function getGA4Realtime(
  * Metric  order:   [0]=sessions  [1]=totalUsers  [2]=bounceRate  [3]=conversions
  */
 export async function getGA4Sources(
-  orgId: string, startDate: string, endDate: string
+  orgId: string, startDate: string, endDate: string,
+  db: Queryable = pool,
 ): Promise<{ rows: GA4Row[] }> {
-  const ctx = await getGA4Context(orgId);
+  const ctx = await getGA4Context(orgId, db);
   if (!ctx) return { rows: [] };
 
   try {
@@ -397,9 +398,10 @@ export async function getGA4Sources(
  * Metric  order:   [0]=screenPageViews  [1]=totalUsers  [2]=averageSessionDuration  [3]=bounceRate
  */
 export async function getGA4Pages(
-  orgId: string, startDate: string, endDate: string
+  orgId: string, startDate: string, endDate: string,
+  db: Queryable = pool,
 ): Promise<{ rows: GA4Row[] }> {
-  const ctx = await getGA4Context(orgId);
+  const ctx = await getGA4Context(orgId, db);
   if (!ctx) return { rows: [] };
 
   try {
@@ -427,10 +429,11 @@ export async function getGA4Pages(
  * conversionPaths.rows: [0]=source/medium, [1]=campaign, metrics: [0]=conversions, [1]=totalRevenue
  */
 export async function getGA4Funnels(
-  orgId: string
+  orgId: string,
+  db: Queryable = pool,
 ): Promise<{ landingPages: { rows: GA4Row[] }; conversionPaths: { rows: GA4Row[] } }> {
   const EMPTY = { landingPages: { rows: [] }, conversionPaths: { rows: [] } };
-  const ctx = await getGA4Context(orgId);
+  const ctx = await getGA4Context(orgId, db);
   if (!ctx) return EMPTY;
 
   try {
@@ -467,9 +470,10 @@ export async function getGA4Funnels(
  * Metric  order:   [0]=eventCount  [1]=totalRevenue
  */
 export async function getGA4Conversions(
-  orgId: string, startDate: string, endDate: string
+  orgId: string, startDate: string, endDate: string,
+  db: Queryable = pool,
 ): Promise<{ rows: GA4Row[] }> {
-  const ctx = await getGA4Context(orgId);
+  const ctx = await getGA4Context(orgId, db);
   if (!ctx) return { rows: [] };
 
   try {
@@ -498,14 +502,15 @@ export async function getGA4Conversions(
  * newVsReturn.rows: [0]=newVsReturning, metrics: [0]=totalUsers
  */
 export async function getGA4Audience(
-  orgId: string, startDate: string, endDate: string
+  orgId: string, startDate: string, endDate: string,
+  db: Queryable = pool,
 ): Promise<{
   devices:     { rows: GA4Row[] };
   geo:         { rows: GA4Row[] };
   newVsReturn: { rows: GA4Row[] };
 }> {
   const EMPTY = { devices: { rows: [] }, geo: { rows: [] }, newVsReturn: { rows: [] } };
-  const ctx = await getGA4Context(orgId);
+  const ctx = await getGA4Context(orgId, db);
   if (!ctx) return EMPTY;
 
   try {
@@ -549,10 +554,11 @@ export async function getGA4Audience(
  *                  [3]=bounceRate  [4]=averageSessionDuration  [5]=sessionConversionRate
  */
 export async function getGA4Campaigns(
-  orgId: string, startDate: string, endDate: string
+  orgId: string, startDate: string, endDate: string,
+  db: Queryable = pool,
 ): Promise<{ rows: GA4Row[]; totals: Array<{ metricValues: MetricValue[] }> }> {
   const EMPTY = { rows: [], totals: [] };
-  const ctx = await getGA4Context(orgId);
+  const ctx = await getGA4Context(orgId, db);
   if (!ctx) return EMPTY;
 
   try {
@@ -589,13 +595,14 @@ export async function getGA4Campaigns(
  * dim[0]=landingPage  met[0]=sessions  met[1]=totalUsers  met[2]=conversions  met[3]=totalRevenue
  */
 export async function getGA4ConversionPages(
-  orgId: string, startDate: string, endDate: string
+  orgId: string, startDate: string, endDate: string,
+  db: Queryable = pool,
 ): Promise<{
   rows: GA4Row[];
   totals?: Array<{ metricValues?: MetricValue[] }>;
   currencyCode?: string | null;
 }> {
-  const ctx = await getGA4Context(orgId);
+  const ctx = await getGA4Context(orgId, db);
   if (!ctx) return { rows: [], totals: [], currencyCode: null };
   try {
     const data = await ga4Post<GA4ReportResponse>(ctx.token, ctx.propertyId, ":runReport", {
@@ -625,9 +632,10 @@ export async function getGA4ConversionPages(
  * dim[0]=deviceCategory  met[0]=sessions  met[1]=conversions  met[2]=totalRevenue  met[3]=sessionConversionRate
  */
 export async function getGA4ConversionDevices(
-  orgId: string, startDate: string, endDate: string
+  orgId: string, startDate: string, endDate: string,
+  db: Queryable = pool,
 ): Promise<{ rows: GA4Row[] }> {
-  const ctx = await getGA4Context(orgId);
+  const ctx = await getGA4Context(orgId, db);
   if (!ctx) return { rows: [] };
   try {
     const data = await ga4Post<GA4ReportResponse>(ctx.token, ctx.propertyId, ":runReport", {
@@ -652,9 +660,10 @@ export async function getGA4ConversionDevices(
  * Uses an independent lightweight runReport call (only sessions + conversions).
  */
 export async function getGA4ConversionHistory(
-  orgId: string, startDate: string, endDate: string
+  orgId: string, startDate: string, endDate: string,
+  db: Queryable = pool,
 ): Promise<Array<{ date: string; sessions: number; conversions: number; conversionRate: number | null }> | null> {
-  const ctx = await getGA4Context(orgId);
+  const ctx = await getGA4Context(orgId, db);
   if (!ctx) return null;
   try {
     const data = await ga4Post<GA4ReportResponse>(ctx.token, ctx.propertyId, ":runReport", {
@@ -682,9 +691,10 @@ export async function getGA4ConversionHistory(
 }
 
 export async function getGA4ForecastHistory(
-  orgId: string, startDate: string, endDate: string
+  orgId: string, startDate: string, endDate: string,
+  db: Queryable = pool,
 ): Promise<Array<{ date: string; sessions: number | null; conversions: number | null; revenue: number | null }> | null> {
-  const ctx = await getGA4Context(orgId);
+  const ctx = await getGA4Context(orgId, db);
   if (!ctx) return null;
   try {
     const data = await ga4Post<GA4ReportResponse>(ctx.token, ctx.propertyId, ":runReport", {
@@ -722,9 +732,10 @@ export async function getGA4ForecastHistory(
  * dim[0]=country  dim[1]=city  met[0]=sessions  met[1]=conversions  met[2]=totalRevenue
  */
 export async function getGA4ConversionGeo(
-  orgId: string, startDate: string, endDate: string
+  orgId: string, startDate: string, endDate: string,
+  db: Queryable = pool,
 ): Promise<{ rows: GA4Row[] }> {
-  const ctx = await getGA4Context(orgId);
+  const ctx = await getGA4Context(orgId, db);
   if (!ctx) return { rows: [] };
   try {
     const data = await ga4Post<GA4ReportResponse>(ctx.token, ctx.propertyId, ":runReport", {

@@ -10,7 +10,7 @@
  * Intégration : uniquement POST /api/ai/chat dans cette étape.
  */
 
-import { pool } from "@workspace/db";
+import { pool, type Queryable } from "@workspace/db";
 import { logger } from "../lib/logger.js";
 import { getOrCreateMonthlyUsage } from "./ai-engine.js";
 import type { AIProviderId } from "./ai-providers/capabilities.js";
@@ -306,18 +306,13 @@ export function computeContextLimits(contextFactor: number): ContextLimits {
  * Load org-specific economy thresholds from user_prefs.settings.aiEconomyThresholds.
  * Falls back to DEFAULT_THRESHOLDS if absent or invalid.
  */
-export async function loadOrgEconomyThresholds(orgId: string): Promise<EconomyThresholds> {
+export async function loadOrgEconomyThresholds(orgId: string, db: Queryable = pool): Promise<EconomyThresholds> {
   try {
-    const client = await pool.connect();
-    try {
-      const { rows } = await client.query<{ settings: Record<string, unknown> }>(
-        `SELECT settings FROM user_prefs WHERE org_id = $1 LIMIT 1`,
-        [orgId]
-      );
-      return parseEconomyThresholds(rows[0]?.settings?.["aiEconomyThresholds"]);
-    } finally {
-      client.release();
-    }
+    const { rows } = await db.query<{ settings: Record<string, unknown> }>(
+      `SELECT settings FROM user_prefs WHERE org_id = $1 LIMIT 1`,
+      [orgId]
+    );
+    return parseEconomyThresholds(rows[0]?.settings?.["aiEconomyThresholds"]);
   } catch {
     return DEFAULT_THRESHOLDS;
   }

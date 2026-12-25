@@ -59,7 +59,7 @@ function runOrgScoped<T>(
     : withOrgDb(orgId, callback);
 }
 
-async function getPlanForOrg(orgId: string, existingClient?: PoolClient): Promise<string> {
+export async function getPlanForOrg(orgId: string, existingClient?: PoolClient): Promise<string> {
   if (orgId === "default") return (store.me?.plan || "standard").toLowerCase();
   try {
     return await runOrgScoped(orgId, existingClient, async (client) => {

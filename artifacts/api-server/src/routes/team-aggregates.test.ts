@@ -66,6 +66,9 @@ function makeApp(orgId = ORG_ID) {
     (req as unknown as { orgContext: { email: string; role: string } }).orgContext = {
       email: "owner@example.com", role: "owner",
     };
+    // Les lectures propres a l'organisation passent par req.orgDb (SOUS RLS) : meme routeur SQL simule que `pool`.
+    (req as unknown as { orgDb: (sql: string, v?: unknown[]) => Promise<{ rows: Row[] }> }).orgDb =
+      (sql, v) => queryHandler(sql, v);
     next();
   });
   app.use("/api", teamRouter);

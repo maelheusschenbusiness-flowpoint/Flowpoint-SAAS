@@ -136,7 +136,8 @@ router.get("/me", async (req: Request, res: Response): Promise<void> => {
     // org_addons is loaded fail-closed too, so quantity-addon limits are never undercounted.
     const { billingData, dbData, addonRows: _entitlementAddonRows } = await loadMeEntitlement(orgId, {
       loadOrgData,
-      loadOrgSettings,
+      // Lecture de org_settings SOUS RLS (requete authentifiee de l'organisation courante).
+      loadOrgSettings: (id: string) => withOrgDb(id, (c) => loadOrgSettings(id, c)),
       loadAddons: async (id) => {
         // org_addons.org_id is UUID-typed in production.
         // A legacy (email-shaped) orgId would throw "invalid input syntax for type uuid"
@@ -449,7 +450,7 @@ router.patch("/me", async (req: Request, res: Response): Promise<void> => {
   };
 
   // Load current org data from DB (isolated per org)
-  let current = await loadOrgSettings(orgId);
+  let current = await withOrgDb(orgId, (c) => loadOrgSettings(orgId, c));
 
   // If no row yet, seed with defaults so upsert has a base
   const toSave: Parameters<typeof upsertOrgSettings>[1] = {};
@@ -466,7 +467,7 @@ router.patch("/me", async (req: Request, res: Response): Promise<void> => {
   }
 
   try {
-    current = await upsertOrgSettings(orgId, toSave);
+    current = await withOrgDb(orgId, (c) => upsertOrgSettings(orgId, toSave, c));
   } catch (err) {
     logger.error({ err, orgId }, "[PATCH /api/me] upsertOrgSettings failed");
     res.status(500).json({ error: "Failed to save profile" });
@@ -564,12 +565,12 @@ router.put("/me/addons", ownerOnly, async (req: Request, res: Response): Promise
   if (typeof body.monitorsPack50  === "number" && body.monitorsPack50 >= 0) currentAddons.monitorsPack50 = Math.floor(body.monitorsPack50);
 
   try {
-    await upsertOrgSettings(orgId, { addons: currentAddons });
+    await withOrgDb(orgId, (c) => upsertOrgSettings(orgId, { addons: currentAddons }, c));
   } catch {
     res.status(500).json({ ok: false, error: "Failed to persist addons — try again" }); return;
   }
 
-  const current = await loadOrgSettings(orgId);
+  const current = await withOrgDb(orgId, (c) => loadOrgSettings(orgId, c));
   const limits = PLAN_LIMITS[(current?.plan ?? "standard").toLowerCase()] ?? PLAN_LIMITS["standard"];
   res.json({ ok: true, addons: currentAddons, limits });
 });
@@ -745,7 +746,7 @@ router.patch("/me/settings", canAdmin, async (req: Request, res: Response): Prom
 
 // ── DataForSEO credentials — server-only org-scoped storage ───────────────────────────────────
 
-import { pool } from "@workspace/db";
+import { withOrgDb } from "@workspace/db";
 import { isDataForSEOConfigured } from "../services/dataforseo-service.js";
 
 /** GET /api/me/dataforseo/status — return configured status (never exposes password) */
@@ -756,7 +757,7 @@ router.get("/me/dataforseo/status", async (req: Request, res: Response): Promise
     const configured = await isDataForSEOConfigured(orgId);
     let login = "";
     if (configured) {
-      const r = await pool.query(
+      const r = await orgDb(req)(
         `SELECT value FROM org_secrets WHERE org_id = $1 AND key = 'dataforseo_login'`, [orgId]
       );
       login = r.rows[0]?.value ?? "";
@@ -777,7 +778,7 @@ router.post("/me/dataforseo/credentials", canAdmin, async (req: Request, res: Re
     return;
   }
   try {
-    await pool.query(
+    await orgDb(req)(
       `INSERT INTO org_secrets (org_id, key, value, created_at)
        VALUES ($1, 'dataforseo_login',    $2, NOW()),
               ($1, 'dataforseo_password', $3, NOW())
@@ -795,7 +796,7 @@ router.delete("/me/dataforseo/credentials", canAdmin, async (req: Request, res: 
   const orgId = requireOrgId(req, res);
   if (!orgId) return;
   try {
-    await pool.query(
+    await orgDb(req)(
       `DELETE FROM org_secrets WHERE org_id = $1 AND key IN ('dataforseo_login','dataforseo_password')`,
       [orgId]
     );
@@ -805,28 +806,42 @@ router.delete("/me/dataforseo/credentials", canAdmin, async (req: Request, res: 
   }
 });
 
+/**
+ * Comptes par table de l'organisation, SOUS RLS, sur UNE connexion/transaction. Chaque comptage est protege par
+ * un SAVEPOINT : une table absente ou illisible vaut 0 (comportement historique `.catch(() => 0)`) sans faire
+ * echouer les comptages suivants. Les noms de table viennent d'une liste constante (jamais d'une entree client).
+ */
+async function countOrgTables(orgId: string, tables: readonly string[]): Promise<number[]> {
+  return withOrgDb(orgId, async (client) => {
+    const out: number[] = [];
+    for (const [i, table] of tables.entries()) {
+      const sp = `cnt_${i}`;
+      await client.query(`SAVEPOINT ${sp}`);
+      try {
+        const r = await client.query(`SELECT COUNT(*)::int AS n FROM ${table} WHERE org_id=$1`, [orgId]);
+        out.push(Number(r.rows[0]?.n ?? 0));
+        await client.query(`RELEASE SAVEPOINT ${sp}`);
+      } catch {
+        await client.query(`ROLLBACK TO SAVEPOINT ${sp}`);
+        out.push(0);
+      }
+    }
+    return out;
+  });
+}
+
 // ── GET /api/me/storage — real DB volume counts ─────────────────────────────
 router.get("/me/storage", async (req: Request, res: Response): Promise<void> => {
   const orgId = requireOrgId(req, res);
   if (!orgId) return;
   try {
-    const client = await (await import("@workspace/db")).pool.connect();
-    try {
-      // Count rows per table + estimate total size
-      const counts = await Promise.all([
-        client.query(`SELECT COUNT(*)::int AS n FROM audits WHERE org_id=$1`, [orgId]).catch(() => ({ rows: [{ n: 0 }] })),
-        client.query(`SELECT COUNT(*)::int AS n FROM reports WHERE org_id=$1`, [orgId]).catch(() => ({ rows: [{ n: 0 }] })),
-        client.query(`SELECT COUNT(*)::int AS n FROM monitors WHERE org_id=$1`, [orgId]).catch(() => ({ rows: [{ n: 0 }] })),
-        client.query(`SELECT COUNT(*)::int AS n FROM tracked_keywords WHERE org_id=$1`, [orgId]).catch(() => ({ rows: [{ n: 0 }] })),
-        client.query(`SELECT COUNT(*)::int AS n FROM team_files WHERE org_id=$1`, [orgId]).catch(() => ({ rows: [{ n: 0 }] })),
-        client.query(`SELECT COUNT(*)::int AS n FROM automation_integrations WHERE org_id=$1`, [orgId]).catch(() => ({ rows: [{ n: 0 }] })),
-        client.query(`SELECT COUNT(*)::int AS n FROM automation_logs WHERE org_id=$1`, [orgId]).catch(() => ({ rows: [{ n: 0 }] })),
-        client.query(`SELECT COUNT(*)::int AS n FROM psi_cache WHERE org_id=$1`, [orgId]).catch(() => ({ rows: [{ n: 0 }] })),
-      ]);
-
+    {
+      // Count rows per table + estimate total size (SOUS RLS, une connexion)
       const [
         audits, reports, monitors, keywords, uploads, integrations, logs, psiCache
-      ] = counts.map(r => (r.rows[0] as { n: number }).n);
+      ] = await countOrgTables(orgId, [
+        "audits", "reports", "monitors", "tracked_keywords", "team_files", "automation_integrations", "automation_logs", "psi_cache",
+      ]);
 
       const totalItems = audits + reports + monitors + keywords + uploads + integrations + logs + psiCache;
 
@@ -850,8 +865,6 @@ router.get("/me/storage", async (req: Request, res: Response): Promise<void> => 
           note: "Estimation par org basée sur le nombre de lignes",
         },
       });
-    } finally {
-      client.release();
     }
   } catch (err) {
     logger.error({ err }, "[me/storage] failed");
