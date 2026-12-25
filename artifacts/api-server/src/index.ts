@@ -12,6 +12,7 @@ import { initContentStrategistTables } from "./services/init-content-strategist-
 import { initRlsSetup } from "./services/init-rls-setup.js";
 import { runRlsMigrationIfNeeded } from "./services/init-rls-migration.js";
 import { ensureOrganizationsTenantPolicy } from "./services/init-organizations-rls-policy.js";
+import { ensureRlsCoveragePolicies } from "./services/init-rls-coverage-policies.js";
 import { ensureBsOwnershipSchema } from "./services/init-bs-ownership.js";
 import { initAiMigration } from "./services/init-ai-migration.js";
 import { initPhase1Users } from "./services/init-phase1-users.js";
@@ -153,6 +154,9 @@ async function main() {
     // Non critique : sans cette politique l'etat reste celui d'avant (mode GUC seul).
     await ensureOrganizationsTenantPolicy(pool).catch((err) =>
       logger.warn({ err }, "[startup] organizations RLS policy not applied (non-fatal)"));
+    await ensureRlsCoveragePolicies(pool).then((r) => {
+      if (r.applied.length || r.errors.length) logger.info({ applied: r.applied, errors: r.errors }, "[startup] RLS coverage policies");
+    }).catch((err) => logger.warn({ err }, "[startup] RLS coverage policies not applied (non-fatal)"));
     // Always run phase1-users on fast-path: adds first_name/last_name/status columns.
     // NEVER fatal — a warning is enough; the inline self-heal in finalize-checkout is the real gate.
     try { await initPhase1Users(); } catch (_p1Err) {
@@ -406,6 +410,9 @@ async function main() {
     // Non critique : sans cette politique l'etat reste celui d'avant (mode GUC seul).
     await ensureOrganizationsTenantPolicy(pool).catch((err) =>
       logger.warn({ err }, "[startup] organizations RLS policy not applied (non-fatal)"));
+    await ensureRlsCoveragePolicies(pool).then((r) => {
+      if (r.applied.length || r.errors.length) logger.info({ applied: r.applied, errors: r.errors }, "[startup] RLS coverage policies");
+    }).catch((err) => logger.warn({ err }, "[startup] RLS coverage policies not applied (non-fatal)"));
     await runCriticalStartupStep("rls-migration", runRlsMigrationIfNeeded);
     // init-data-tables MUST run first: creates organizations, users, org_settings
     // and all core tables that init-missions/automation/monitors depend on.
