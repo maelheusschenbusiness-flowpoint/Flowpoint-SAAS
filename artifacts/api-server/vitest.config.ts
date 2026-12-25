@@ -90,6 +90,7 @@ export default defineConfig({
       // Enumeration de comptes sur login-request (18/10/2026).
       // C-07 — OAuth : state lie au cookie, e-mail verifie, nonce Apple.
       "src/routes/oauth-login-security.test.ts",
+      "src/routes/login-request-behavior.test.ts",
       // Mesure du tunnel posee sur la page d'inscription (18/10/2026).
       // Verification TLS : racine Supabase epinglee, verification active (18/10/2026).
       "../../lib/db/src/ssl-supabase.test.ts",
