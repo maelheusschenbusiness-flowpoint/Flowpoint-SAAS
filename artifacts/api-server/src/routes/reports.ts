@@ -6,7 +6,7 @@ import { reportRateLimit } from "../middlewares/rateLimiter.js";
 import { canWrite, canAdmin } from "../middlewares/requireRole.js";
 import { logger } from "../lib/logger.js";
 import { requireAddon } from "../middlewares/planGate.js";
-import { pool } from "@workspace/db";
+import { withOrgDb } from "@workspace/db";
 import { aiChat, isAnyAIProviderConfigured } from "../services/ai-provider.js";
 import { loadOrgAIPrefs, resolveAIModel } from "../services/ai-prefs.js";
 import { checkAIQuota, recordCompletedUsageDeferred, type AIModel } from "../services/ai-engine.js";
@@ -122,43 +122,37 @@ router.post("/reports/agency-packs/generate", requireAddon("agencyPacks", "Agenc
     res.status(503).json({ error: "Impossible de vérifier l’audit sélectionné." });
     return;
   }
-  const { pool: reportPool } = await import("@workspace/db");
-  const client = await reportPool.connect();
-  let txActive = false;
   try {
-    await client.query("BEGIN");
-    txActive = true;
-    await client.query("SELECT pg_advisory_xact_lock(hashtext($1)::bigint)", [orgId + ":reports"]);
-    const { checkQuota } = await import("../services/billing-service.js");
-    const quota = await checkQuota("reports", orgId);
-    if (!quota.allowed || Number(quota.limit) - Number(quota.used) < templates.length) {
-      await client.query("ROLLBACK");
-      txActive = false;
-      res.status(402).json({ error: "Le pack complet nécessite trois rapports disponibles.", code: "QUOTA_EXCEEDED", resource: "reports", used: quota.used, limit: quota.limit, required: templates.length });
-      return;
-    }
-    const ids: string[] = [];
-    for (const template of templates) {
-      const id = "r_" + randomBytes(12).toString("hex");
-      await client.query(
-        "INSERT INTO reports (id, org_id, name, type, template_key, date, pages, shared, audit_id, white_label, pdf_ready, meeting_notes_json, date_start, date_end, created_by) VALUES ($1,$2,$3,'PDF',$4,$5,0,false,$6,false,true,'[]',$7,$8,$9)",
-        [id, orgId, clientName + " — " + template.label, template.key, new Date().toISOString(), selectedAuditId, typeof dateStart === "string" ? dateStart.slice(0, 40) : "", typeof dateEnd === "string" ? dateEnd.slice(0, 40) : "", (req as any).orgContext?.userId || (req as any).orgContext?.email || null]
-      );
-      ids.push(id);
-    }
-    const verified = await client.query("SELECT id, name, template_key FROM reports WHERE org_id=$1 AND id=ANY($2::text[])", [orgId, ids]);
-    if (verified.rows.length !== templates.length) throw new Error("Agency pack verification failed: expected 3 reports, found " + verified.rows.length);
-    await client.query("COMMIT");
-    txActive = false;
+    // Transaction sous RLS (organisation de la requete) : verrou consultatif de transaction + 3 insertions.
+    const outcome = await withOrgDb(orgId, async (client) => {
+      await client.query("SELECT pg_advisory_xact_lock(hashtext($1)::bigint)", [orgId + ":reports"]);
+      const { checkQuota } = await import("../services/billing-service.js");
+      const quota = await checkQuota("reports", orgId);
+      if (!quota.allowed || Number(quota.limit) - Number(quota.used) < templates.length) {
+        res.status(402).json({ error: "Le pack complet nécessite trois rapports disponibles.", code: "QUOTA_EXCEEDED", resource: "reports", used: quota.used, limit: quota.limit, required: templates.length });
+        return null;
+      }
+      const ids: string[] = [];
+      for (const template of templates) {
+        const id = "r_" + randomBytes(12).toString("hex");
+        await client.query(
+          "INSERT INTO reports (id, org_id, name, type, template_key, date, pages, shared, audit_id, white_label, pdf_ready, meeting_notes_json, date_start, date_end, created_by) VALUES ($1,$2,$3,'PDF',$4,$5,0,false,$6,false,true,'[]',$7,$8,$9)",
+          [id, orgId, clientName + " — " + template.label, template.key, new Date().toISOString(), selectedAuditId, typeof dateStart === "string" ? dateStart.slice(0, 40) : "", typeof dateEnd === "string" ? dateEnd.slice(0, 40) : "", (req as any).orgContext?.userId || (req as any).orgContext?.email || null]
+        );
+        ids.push(id);
+      }
+      const verified = await client.query("SELECT id, name, template_key FROM reports WHERE org_id=$1 AND id=ANY($2::text[])", [orgId, ids]);
+      if (verified.rows.length !== templates.length) throw new Error("Agency pack verification failed: expected 3 reports, found " + verified.rows.length);
+      return { ids, verified: verified.rows };
+    });
+    if (!outcome) return;
+    const { ids, verified } = outcome;
     for (let i = 0; i < ids.length; i++) import("../services/usage-events.js").then(m => m.recordUsageEvent(orgId, "report_created")).catch(() => {});
     store.logActivity({ type: "report", label: "Pack agence créé pour " + clientName + " (3 rapports)", targetId: ids[0], targetType: "report", metadata: { pack: "agency_bundle", reportIds: ids, clientName }, orgId, userId: (req as any).orgContext?.userId || (req as any).orgContext?.email, userName: (req as any).orgContext?.name || (req as any).orgContext?.email }).catch(err => console.warn("[logActivity]", err?.message));
-    res.status(201).json({ clientName, expected: templates.length, verifiedCount: verified.rows.length, reports: verified.rows });
+    res.status(201).json({ clientName, expected: templates.length, verifiedCount: verified.length, reports: verified });
   } catch (err) {
-    if (txActive) await client.query("ROLLBACK").catch(() => {});
     logger.error({ err, orgId }, "[reports] agency pack generation failed");
     res.status(500).json({ error: "Impossible de générer le pack agence complet." });
-  } finally {
-    client.release();
   }
 });
 
@@ -529,17 +523,12 @@ router.post("/reports/ai-executive-summary", reportRateLimit, canWrite, requireA
     const reportName = `Synthèse exécutive IA — ${reportSubject} — ${new Date().toLocaleDateString("fr-BE")}`;
     const note = `Sujet demandé : ${reportSubject}\n\n${summary.headline}\n\n${summary.summary}\n\nPriorités :\n${summary.priorities.map(item => `• ${String(item)}`).join("\n")}\n\nMesures vérifiées :\n${JSON.stringify(measuredFacts)}`.slice(0, 6000);
     stage = "persistence";
-    const client = await pool.connect();
-    let txActive = false;
-    try {
-      await client.query("BEGIN");
-      txActive = true;
+    const denied = await withOrgDb(orgId, async (client) => {
       await client.query(`SELECT pg_advisory_xact_lock(hashtext($1)::bigint)`, [`${orgId}:reports`]);
       const freshQuota = await (await import("../services/billing-service.js")).checkQuota("reports", orgId);
       if (!freshQuota.allowed) {
-        await client.query("ROLLBACK"); txActive = false;
         res.status(402).json({ error: "Limite de rapports atteinte", code: "QUOTA_EXCEEDED", used: freshQuota.used, limit: freshQuota.limit });
-        return;
+        return true;
       }
       await client.query(
         `INSERT INTO reports (id, org_id, name, type, template_key, date, pages, shared, audit_id, white_label, pdf_ready, meeting_notes_json, generation_metadata_json, date_start, date_end, created_by)
@@ -549,11 +538,9 @@ router.post("/reports/ai-executive-summary", reportRateLimit, canWrite, requireA
           (req as any).orgContext?.userId || (req as any).orgContext?.email || null,
           JSON.stringify({ source: "ai_executive", subject: reportSubject, summary })]
       );
-      await client.query("COMMIT"); txActive = false;
-    } catch (err) {
-      if (txActive) await client.query("ROLLBACK").catch(() => {});
-      throw err;
-    } finally { client.release(); }
+      return false;
+    });
+    if (denied) return;
     store.logActivity({ type: "report", label: `Synthèse exécutive générée : ${reportName}`, targetId: reportId, targetType: "report", orgId, userId }).catch(() => {});
     import("../services/usage-events.js").then(m => m.recordUsageEvent(orgId, "report_created")).catch(() => {});
     res.status(201).json({ ok: true, reportId, name: reportName, templateKey: "executive", subject: reportSubject, summary, measured: measuredFacts });
@@ -656,42 +643,39 @@ router.post("/reports", reportRateLimit, canWrite, async (req, res) => {
   // ── Atomic quota enforcement + INSERT under pg_advisory_xact_lock ─────────
   // Blocks concurrent POST /reports for the same org from both passing the count
   // check. pg_advisory_xact_lock is transaction-level — auto-released at commit.
-  const { pool: _repPool } = await import("@workspace/db");
-  const _repCl = await _repPool.connect();
+  let quotaDenied = false;
   try {
-    await _repCl.query("BEGIN");
-    await _repCl.query(`SELECT pg_advisory_xact_lock(hashtext($1)::bigint)`, [`${_qOrgId}:reports`]);
+    await withOrgDb(_qOrgId, async (_repCl) => {
+      await _repCl.query(`SELECT pg_advisory_xact_lock(hashtext($1)::bigint)`, [`${_qOrgId}:reports`]);
 
-    const { checkQuota } = await import("../services/billing-service.js");
-    const _quota = await checkQuota("reports", _qOrgId);
-    if (!_quota.allowed) {
-      await _repCl.query("ROLLBACK");
-      res.status(402).json({
-        error: `Limite mensuelle de rapports PDF atteinte (${_quota.used}/${_quota.limit}). Upgradez votre plan ou achetez un pack de rapports.`,
-        code: "QUOTA_EXCEEDED",
-        resource: "reports",
-        used: _quota.used,
-        limit: _quota.limit,
-      });
-      return;
-    }
+      const { checkQuota } = await import("../services/billing-service.js");
+      const _quota = await checkQuota("reports", _qOrgId);
+      if (!_quota.allowed) {
+        res.status(402).json({
+          error: `Limite mensuelle de rapports PDF atteinte (${_quota.used}/${_quota.limit}). Upgradez votre plan ou achetez un pack de rapports.`,
+          code: "QUOTA_EXCEEDED",
+          resource: "reports",
+          used: _quota.used,
+          limit: _quota.limit,
+        });
+        quotaDenied = true;
+        return;
+      }
 
-    await _repCl.query(
-      `INSERT INTO reports (id, org_id, name, type, template_key, date, pages, shared, audit_id, white_label, pdf_ready, meeting_notes_json, date_start, date_end, created_by)
-       VALUES ($1,$2,$3,$4,$5,$6,0,false,$7,$8,true,$9,$10,$11,$12)`,
-      [id, _qOrgId, reportName, format ?? "PDF", resolvedTemplate, new Date().toISOString(),
-       auditId ?? "", !!whiteLabel,
-       JSON.stringify(sanitizeMeetingNotes(meetingNotes)),
-       dateStart ?? "", dateEnd ?? "",
-       (req as any).orgContext?.userId || (req as any).orgContext?.email || null]
-    );
-    await _repCl.query("COMMIT");
+      await _repCl.query(
+        `INSERT INTO reports (id, org_id, name, type, template_key, date, pages, shared, audit_id, white_label, pdf_ready, meeting_notes_json, date_start, date_end, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,0,false,$7,$8,true,$9,$10,$11,$12)`,
+        [id, _qOrgId, reportName, format ?? "PDF", resolvedTemplate, new Date().toISOString(),
+         auditId ?? "", !!whiteLabel,
+         JSON.stringify(sanitizeMeetingNotes(meetingNotes)),
+         dateStart ?? "", dateEnd ?? "",
+         (req as any).orgContext?.userId || (req as any).orgContext?.email || null]
+      );
+    });
   } catch (_repErr) {
-    await _repCl.query("ROLLBACK").catch(() => {});
     logger.warn({ err: _repErr, orgId: _qOrgId }, "[reports] quota/lock/insert failed — allowing report");
-  } finally {
-    _repCl.release();
   }
+  if (quotaDenied) return;
 
   try {
     const r = await db(req)(`SELECT * FROM reports WHERE id=$1 AND org_id=$2`, [id, org(req)]);
