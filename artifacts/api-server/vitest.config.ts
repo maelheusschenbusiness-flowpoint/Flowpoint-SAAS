@@ -384,6 +384,7 @@ export default defineConfig({
       "src/tests/pg-pooler-compat.test.ts",
       "src/services/pg-pool-optimization-db.test.ts",
       "src/services/organizations-rls-policy-db.test.ts",
+      "src/lib/rls-mode.test.ts",
       "src/lib/keyword-limit.test.ts",
       "src/services/pg-pool-concurrency-db.test.ts",
       "src/services/monitor-stale-probe-db.test.ts",
