@@ -20,6 +20,8 @@ export const pool = new Pool({
  * La taille du pool n'est PAS modifiee ici : elle reste celle de la production.
  */
 const poolMetrics = instrumentPool(pool, pool.options.max ?? 20);
+/** Interface commune d'execution de requetes : `pool` (privilegie) OU un executeur lie a une organisation (`req.orgDb`, client de `withOrgDb`). Les services partages recoivent un `Queryable` de l'appelant. */
+export type Queryable = Pick<typeof pool, "query">;
 export const getPoolStats = poolMetrics.getStats;
 export const drainPoolPeaks = poolMetrics.drainPeaks;
 export { classifyConnectionError } from "./pool-metrics.js";
