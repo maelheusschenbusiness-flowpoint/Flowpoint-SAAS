@@ -79,6 +79,10 @@ export default defineConfig({
       "src/tests/catalog-32-cards.test.ts",
       "src/tests/gbp-posting-ui-lifecycle.test.ts",
       "src/tests/stripe-webhook-addon-checkout-guard.test.ts",
+      "src/routes/gbp-posts-org-isolation.test.ts",
+      "src/lib/ids.test.ts",
+       "src/services/conversion-opportunity-engine.test.ts",
+       "src/routes/conversion-opportunity-engine.test.ts",
       // Conversion B — fp_lid attribution
       "src/tests/conversion-b-fp-lid.test.ts",
       // AI Lab — emission des jalons de conversion (signup, checkout, trial, paid).

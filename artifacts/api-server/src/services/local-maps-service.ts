@@ -1,3 +1,4 @@
+import { newId } from "../lib/ids.js";
 import { pool } from "@workspace/db";
 import { logger } from "../lib/logger.js";
 import {
@@ -375,7 +376,7 @@ export async function createHeatmap(orgId: string, data: {
 }): Promise<Heatmap> {
   const client = await pool.connect();
   try {
-    const id = `hm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const id = newId("hm");
     await client.query(
       `INSERT INTO local_heatmaps
          (id, org_id, location_id, name, keyword, center_lat, center_lng, radius_km, grid_size, status, results, created_at)
