@@ -10,7 +10,7 @@
  */
 import { z } from "zod";
 import type { ToolDef } from "./mission-tools.js";
-import type { Pool } from "pg";
+import type { Queryable } from "@workspace/db";
 
 // ── Catalogue d'outils — Phase 5 : Recommandations SEO ───────────────────
 export const RECOMMENDATION_TOOLS: ToolDef[] = [
@@ -372,7 +372,7 @@ export const RECOMMENDATION_ARG_SCHEMAS = {
 export async function snapRecommendation(
   recommendationId: string,
   orgId: string,
-  pool: Pool
+  pool: Queryable
 ): Promise<Record<string, unknown> | null> {
   try {
     const r = await pool.query(
