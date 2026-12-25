@@ -108,18 +108,8 @@ export async function ensureRlsCoveragePolicies(db: Db): Promise<CoverageResult>
     });
   }
 
-  await step("users", async () => {
-    const st = await tableState(db, "users");
-    const org = await tableState(db, "organizations");
-    if (!st || !st.rls || !org) return;
-    const ex = await db.query(`SELECT 1 FROM pg_policies WHERE schemaname='public' AND tablename='users' AND policyname='users_select_org_owner'`);
-    if (ex.rowCount) return;
-    await db.query(
-      `CREATE POLICY users_select_org_owner ON public.users FOR SELECT TO app_user
-         USING (lower(email) = lower((SELECT o.owner_email FROM public.organizations o
-                                       WHERE o.id::text = current_setting('app.current_org_id', true))))`);
-    out.applied.push("users: users_select_org_owner");
-  });
+  // `users` : lecture sous app_user geree par services/init-users-rls-policy.ts (proprietaire + membres de
+  // l'organisation courante) ; pas de seconde politique ici (les politiques permissives se cumulent en OU).
 
   // Moindre privilege : politiques `USING (true)` accordees a app_user sur les tables vendeurs
   // (acces uniquement par le pool prive : admin, webhooks Stripe, attribution).

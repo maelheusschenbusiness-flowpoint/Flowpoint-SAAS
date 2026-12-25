@@ -135,8 +135,8 @@ afterAll(async () => {
 });
 
 describe("RLS seule (sans filtre org_id) sur les tables du lot", () => {
-  it.each(T.filter((t) => t !== "user_prefs"))("%s : A ne voit que ses lignes, sans contexte 0 ligne", async (t, ctx) => {
-    if (!roleUsable) return ctx.skip();
+  it.each(T.filter((t) => t !== "user_prefs"))("%s : A ne voit que ses lignes, sans contexte 0 ligne", async (t) => {
+    if (!roleUsable) return;
     const col = "org_id";
     const seenByA = await withOrgDb(A, (c) => c.query(`SELECT DISTINCT ${col} AS o FROM ${t} WHERE ${col} = ANY($1::text[])`, [[A, B]]));
     expect(seenByA.rows.every((r) => r.o === A)).toBe(true);

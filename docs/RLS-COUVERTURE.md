@@ -43,7 +43,7 @@ Idempotent, non fatal, appelé au démarrage après `ensureOrganizationsTenantPo
 1. Commande manquante uniquement → politique `tenant_<cmd>` (billing_events, local_seo_ranking_history, member_activity_days, user_activity_days, activity_logs, competitor_map_results, crm_field_mappings, behavior_site_tokens).
 2. RLS activée puis 4 politiques tenant : `crm_field_mappings`, `behavior_site_tokens` (les lectures pré-authentification par `token_hash` passent par `pool`).
 3. `google_product_connections` : `tenant_insert` resserrée (était `WITH CHECK (true)`).
-4. `users` : RLS activée si inactive ; `users_select_org_owner` (SELECT pour `app_user` limité à la ligne du propriétaire de l'organisation courante).
+4. `users` : RLS activée si inactive ; `tenant_select_org_users` (posée par `init-users-rls-policy.ts` ; SELECT pour `app_user` limité au propriétaire et aux membres de l'organisation courante, ligne du propriétaire de l'organisation courante).
 5. `behavior_nonces`, `sso_saml_cache`, `users` : RLS sans politique pour `app_user` (deny-all ; le pool propriétaire contourne).
 6. `sellers` / `seller_commissions` : suppression des politiques `USING (true)` pour `app_user` (accès par pool uniquement) ; leur création est retirée de `init-data-tables.ts`.
 7. `usage_events`, `ai_recommendations`, `ai_usage_pending_writes` : `ALTER POLICY` vers `app.current_org_id` ; sources de création corrigées (`usage-events.ts`, `ai-engine.ts`, `init-ai-migration.ts`).
