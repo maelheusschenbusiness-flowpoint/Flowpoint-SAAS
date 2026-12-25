@@ -25166,6 +25166,7 @@ function bindGlobalEvents() {
     "Lien copié :": "¡Enlace copiado:",
     "Lien créé et copié ! Valable 30 jours.": "¡Enlace creado y copiado! Válido por 30 días.",
     "Lien de connexion envoyé à": "Enlace de inicio de sesión enviado a",
+    "Si cette adresse correspond à un compte autorisé, un lien de connexion peut être envoyé.": "Si esta dirección corresponde a una cuenta autorizada, se puede enviar un enlace de inicio de sesión. Revisa también la carpeta de spam.",
     "Limite du plan atteinte. Passez à un plan supérieur.": "Límite del plan alcanzado. Actualice a un plan superior.",
     "Live Analytics — Temps réel": "Análisis en vivo — Tiempo real",
     "Live actualisé ✓": "Actualizado en vivo ✓",
