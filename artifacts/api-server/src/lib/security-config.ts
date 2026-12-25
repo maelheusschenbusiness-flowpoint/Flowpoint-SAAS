@@ -36,6 +36,18 @@ export function devAuthBypassAllowed(e: Env = process.env): boolean {
 }
 
 /**
+ * POST /api/admin/test-session : en production / sur Render, la route est INATTEIGNABLE (404)
+ * tant que ADMIN_TEST_SESSION_ENABLED=true n'est pas pose explicitement ; meme alors,
+ * ADMIN_KEY valide reste exigee et chaque emission est journalisee (sans le jeton).
+ * Hors production (CI, developpement), la route reste ouverte derriere ADMIN_KEY.
+ */
+export function adminTestSessionAllowed(e: Env = process.env): boolean {
+  const deployed = e["NODE_ENV"] === "production" || isRenderRuntime(e);
+  if (!deployed) return true;
+  return e["ADMIN_TEST_SESSION_ENABLED"] === "true";
+}
+
+/**
  * Secret de signature des sessions / de chiffrement des jetons Google.
  * Aucun repli code en dur : hors tests, un secret absent leve une erreur.
  */
@@ -44,6 +56,20 @@ export function resolveJwtSecret(e: Env = process.env): string {
   if (valeur && valeur.trim()) return valeur;
   if (e["NODE_ENV"] === "test") return REPLI_JWT_TEST;
   throw new Error("JWT_SECRET est absent : refus de demarrer avec un secret par defaut.");
+}
+
+/**
+ * Secret de signature des jetons Behavioral (ingestion publique) : JWT_SECRET, a defaut
+ * SESSION_SECRET. Echec FERME : hors NODE_ENV=test, l'absence des deux leve une erreur
+ * (plus de secret de repli public en dur). Une valeur vide ou blanche est consideree absente.
+ */
+export function resolveSessionSigningSecret(e: Env = process.env): string {
+  for (const nom of ["JWT_SECRET", "SESSION_SECRET"] as const) {
+    const v = e[nom];
+    if (v && v.trim()) return v;
+  }
+  if (e["NODE_ENV"] === "test") return REPLI_JWT_TEST;
+  throw new Error("JWT_SECRET et SESSION_SECRET sont absents : refus de signer avec un secret par defaut.");
 }
 
 export interface SecurityConfigReport {

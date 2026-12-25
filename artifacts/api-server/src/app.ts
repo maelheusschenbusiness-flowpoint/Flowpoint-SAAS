@@ -139,8 +139,14 @@ for (const webhookPath of ["/api/webhooks/stripe", "/api/billing/webhook", "/api
 }
 
 // ── 6. Body parsers + cookie parser ──────────────────────────────────────────
-app.use(express.json({ limit: "2mb" }));
-app.use(express.urlencoded({ extended: true }));
+// Corps brut conserve pour les webhooks entrants signes Slack / GitHub (HMAC sur le corps exact).
+const SIGNED_WEBHOOK_PATHS = new Set(["/api/connectors/slack/webhook", "/api/connectors/github/webhook"]);
+const captureSignedWebhookRawBody = (req: Request, _res: Response, buf: Buffer): void => {
+  const path = (req.originalUrl ?? req.url ?? "").split("?")[0]!.toLowerCase().replace(/\/+$/, "");
+  if (SIGNED_WEBHOOK_PATHS.has(path)) (req as Request & { rawBody?: Buffer }).rawBody = buf;
+};
+app.use(express.json({ limit: "2mb", verify: captureSignedWebhookRawBody }));
+app.use(express.urlencoded({ extended: true, verify: captureSignedWebhookRawBody }));
 app.use(cookieParser());
 
 // ── 6b. CSRF : contrôle Origin/Referer sur les requêtes non sûres par cookie ──

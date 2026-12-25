@@ -15,7 +15,8 @@
 import { clientIp } from "../middlewares/rateLimiter.js";
 import { Router, type Request, type Response } from "express";
 import { getStripeKey as getResolvedStripeKey } from "../services/stripe-factory.js";
-import { timingSafeEqual } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { adminTestSessionAllowed } from "../lib/security-config.js";
 import { safeErrMsg } from "../lib/safe-error.js";
 import { pool, withOrgDb, getPoolStats } from "@workspace/db";
 import { markCommissionPaid } from "../services/seller-financial-ledger.js";
@@ -631,10 +632,20 @@ router.get("/admin/db-check", async (req: Request, res: Response): Promise<void>
 // Creates a short-lived (1h) test session for org "default" (admin role).
 // Returns the token so automated tests can authenticate against production.
 // Token is revoked automatically when it expires.
+// SECURITE : en production / sur Render la route est fermee (404) sauf si
+// ADMIN_TEST_SESSION_ENABLED=true est pose explicitement ; ADMIN_KEY valide
+// reste exigee dans tous les cas, et chaque emission est journalisee (sans jeton).
+// Suppression definitive : decision du proprietaire en attente.
 router.post("/admin/test-session", async (req: Request, res: Response): Promise<void> => {
+  if (!adminTestSessionAllowed()) {
+    logger.warn({ ip: clientIp(req) }, "[Admin] test-session refusee : desactivee en production (ADMIN_TEST_SESSION_ENABLED absent)");
+    res.status(404).json({ ok: false, error: "Not found" });
+    return;
+  }
   if (!requireAdminKey(req, res)) return;
 
-  const { orgId = "default", ttlMinutes = 60, role: rawRole = "admin" } = req.body as { orgId?: string; ttlMinutes?: number; role?: string };
+  const { orgId = "default", ttlMinutes: rawTtl = 60, role: rawRole = "admin" } = req.body as { orgId?: string; ttlMinutes?: number; role?: string };
+  const ttlMinutes = Number.isFinite(rawTtl) ? Math.min(Math.max(Math.trunc(rawTtl), 1), 60) : 60;
   const VALID_ROLES = ["owner", "admin", "member", "viewer"];
   const role = VALID_ROLES.includes(rawRole) ? rawRole : "admin";
 
@@ -651,7 +662,7 @@ router.post("/admin/test-session", async (req: Request, res: Response): Promise<
         [orgId]
       );
     }
-    const token = `fp_prodtest_${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}`;
+    const token = `fp_prodtest_${randomBytes(32).toString("hex")}`;
     const expiresAt = new Date(Date.now() + ttlMinutes * 60 * 1000);
     await client.query(
       `INSERT INTO user_sessions (token, user_id, org_id, email, role, expires_at, created_at)
@@ -659,6 +670,8 @@ router.post("/admin/test-session", async (req: Request, res: Response): Promise<
        ON CONFLICT DO NOTHING`,
       [token, orgId, expiresAt, role]
     );
+    // Journal d'audit : jamais le jeton lui-meme.
+    logger.warn({ ip: clientIp(req), orgId, role, ttlMinutes, expiresAt: expiresAt.toISOString() }, "[Admin] test-session emise");
     res.json({
       ok: true,
       token,

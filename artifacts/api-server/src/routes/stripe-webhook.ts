@@ -1174,96 +1174,57 @@ export async function awaitPendingSignupActivation(
 }
 
 async function handleStripeWebhook(req: Request, res: Response): Promise<void> {
+  // #311 (isolation TEST/LIVE) : le mode est celui de la cle ACTIVE (getStripeKey() ne renvoie une
+  // cle sk_test_ qu'en mode TEST et JAMAIS de cle LIVE en repli). SEUL le secret de signature de ce
+  // mode est essaye, et l'evenement doit porter le livemode correspondant. Aucun traitement sans
+  // signature (plus de « mode developpement » ouvert) : cle inconnue ou secret absent => 503, sans ecriture.
   const stripeKey = getStripeKey();
-  const webhookSecret = process.env["STRIPE_WEBHOOK_SECRET"] || process.env["STRIPE_WEBHOOK_SECRET_RENDER"];
+  const configuredMode = /^(sk|rk)_test_/.test(stripeKey) ? "TEST"
+    : /^(sk|rk)_live_/.test(stripeKey) ? "LIVE"
+    : "UNKNOWN";
 
-  let event: { type: string; data: { object: Record<string, unknown> }; livemode?: boolean };
-  // Quel secret a valide la signature. Sert au controle de coherence
-  // d'environnement plus bas, pas a la verification elle-meme.
-  let verifiedWith: "live" | "test" | "unverified" = "unverified";
-
-  if (stripeKey && webhookSecret) {
-    const { default: Stripe } = await import("stripe");
-    const stripe = new Stripe(stripeKey, { apiVersion: "2026-04-22.dahlia" });
-    const sig = req.headers["stripe-signature"] as string;
-    const rawBody = (req as Request & { rawBody?: Buffer }).rawBody;
-    if (!rawBody) { res.status(400).json({ error: "Raw body required" }); return; }
-    // Try live webhook secret first. If that fails and STRIPE_TEST_WEBHOOK_SECRET
-    // is configured, try the isolated test endpoint secret.  The secret's presence
-    // is the safety gate — it is a whsec_ issued by Stripe test mode and can only
-    // validate test-mode events.  getStripeKey() ensures sk_test_ is the active key.
-    const testWebhookSecret = process.env["STRIPE_TEST_WEBHOOK_SECRET"];
-    try {
-      event = stripe.webhooks.constructEvent(rawBody, sig, webhookSecret) as unknown as typeof event;
-      verifiedWith = "live";
-    } catch (liveErr) {
-      if (testWebhookSecret) {
-        try {
-          event = stripe.webhooks.constructEvent(rawBody, sig, testWebhookSecret) as unknown as typeof event;
-          verifiedWith = "test";
-          logger.info("[Webhook] Verified with Stripe test webhook secret (isolated env)");
-        } catch {
-          logger.error({ err: liveErr }, "[Webhook] Signature verification failed (live + test secrets both rejected)");
-          res.status(400).json({ error: "Webhook signature verification failed" });
-          return;
-        }
-      } else {
-        logger.error({ err: liveErr }, "[Webhook] Signature verification failed");
-        res.status(400).json({ error: "Webhook signature verification failed" });
-        return;
-      }
-    }
-  } else {
-    if (process.env["NODE_ENV"] === "production") {
-      logger.error("[Webhook] Missing Stripe credentials in production — rejecting");
-      res.status(503).json({ error: "Webhook verification unavailable" });
-      return;
-    }
-    const rawBody = (req as Request & { rawBody?: Buffer }).rawBody;
-    try {
-      event = rawBody ? JSON.parse(rawBody.toString("utf-8")) : req.body;
-    } catch {
-      event = req.body as typeof event;
-    }
-    logger.warn("[Webhook] Dev mode: processing without signature verification");
+  if (configuredMode === "UNKNOWN") {
+    logger.error("[Webhook] Stripe key missing or of unknown mode — rejecting");
+    res.status(503).json({ error: "Webhook verification unavailable" });
+    return;
   }
 
-  // ── Coherence d'environnement : un evenement de test ne touche pas des
-  // donnees de production ───────────────────────────────────────────────────
-  //
-  // La signature prouve que Stripe a emis l'evenement. Elle ne dit pas DANS
-  // QUEL MODE. Deux cas ou les deux se separent, et le second s'est deja
-  // produit : un `STRIPE_TEST_WEBHOOK_SECRET` laisse dans l'environnement de
-  // production apres une certification — la memoire du depot le signale
-  // explicitement comme a retirer — accepte alors un evenement signe par le
-  // point de terminaison de test, et le traite contre la base LIVE. Un
-  // abonnement cree en mode test pouvait ainsi reduire ou annuler un plan reel.
-  //
-  // Deux regles, toutes deux sans effet sur une configuration correcte :
-  //   1. Un evenement valide par le secret de TEST doit porter livemode=false.
-  //   2. Quand la cle Stripe active est une cle live (`sk_live_`), donc quand
-  //      les donnees derriere sont celles des clients, un evenement
-  //      livemode=false est refuse, quel que soit le secret qui l'a valide.
-  //
-  // Le refus est un 400 : l'evenement est irrecevable sur cet environnement, et
-  // un reessai de Stripe ne le rendra pas recevable. Aucune ecriture n'a eu
-  // lieu — le controle precede la resolution de l'organisation, la reclamation
-  // d'idempotence et toute mutation. `livemode` absent (mode developpement sans
-  // verification) ne declenche rien.
-  const eventLivemode = event.livemode;
-  if (typeof eventLivemode === "boolean") {
-    const liveKeyActive = stripeKey.startsWith("sk_live_");
-    const mismatch =
-      (verifiedWith === "test" && eventLivemode) ||
-      (liveKeyActive && !eventLivemode);
-    if (mismatch) {
-      logger.error(
-        { type: event.type, livemode: eventLivemode, verifiedWith, liveKeyActive },
-        "[Webhook] Cross-environment event refused — no DB writes performed",
-      );
-      res.status(400).json({ received: false, error: "Event environment does not match this deployment" });
-      return;
-    }
+  const webhookSecret = configuredMode === "TEST"
+    ? process.env["STRIPE_TEST_WEBHOOK_SECRET"]
+    : process.env["STRIPE_WEBHOOK_SECRET"] || process.env["STRIPE_WEBHOOK_SECRET_RENDER"];
+
+  if (!webhookSecret) {
+    logger.error({ mode: configuredMode }, "[Webhook] Mode-specific signing secret missing — rejecting");
+    res.status(503).json({ error: "Webhook verification unavailable" });
+    return;
+  }
+
+  const { default: Stripe } = await import("stripe");
+  const stripe = new Stripe(stripeKey, { apiVersion: "2026-04-22.dahlia" });
+  const sig = req.headers["stripe-signature"];
+  const rawBody = (req as Request & { rawBody?: Buffer }).rawBody;
+  if (!rawBody) { res.status(400).json({ error: "Raw body required" }); return; }
+  if (typeof sig !== "string" || !sig) {
+    res.status(400).json({ error: "Stripe signature required" });
+    return;
+  }
+
+  let event: { type: string; livemode?: boolean; data: { object: Record<string, unknown> } };
+  try {
+    event = stripe.webhooks.constructEvent(rawBody, sig, webhookSecret) as unknown as typeof event;
+  } catch {
+    logger.warn({ mode: configuredMode }, "[Webhook] Signature verification failed");
+    res.status(400).json({ error: "Webhook signature verification failed" });
+    return;
+  }
+
+  // La signature prouve l'emetteur, pas le mode : l'evenement doit porter le livemode attendu.
+  const expectedLivemode = configuredMode === "LIVE";
+  if (typeof event.livemode !== "boolean" || event.livemode !== expectedLivemode) {
+    const eventMode = typeof event.livemode === "boolean" ? (event.livemode ? "LIVE" : "TEST") : "MISSING";
+    logger.warn({ mode: configuredMode, eventMode }, "[Webhook] Event mode mismatch — rejecting");
+    res.status(400).json({ error: "Webhook event mode mismatch" });
+    return;
   }
 
   logger.info({ type: event.type }, "[Webhook] Received Stripe event");

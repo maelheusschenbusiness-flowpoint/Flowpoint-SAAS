@@ -14,6 +14,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { pool } from "@workspace/db";
 import { logger } from "../lib/logger.js";
+import { resolveSessionSigningSecret } from "../lib/security-config.js";
 
 export const MAX_TS_SKEW_MS = 5 * 60 * 1000;
 export const SESSION_TOKEN_TTL_MS = 5 * 60 * 1000;
@@ -22,7 +23,8 @@ const NONCE_PURGE_EVERY_MS = 60 * 1000;
 export interface SessionTokenClaims { siteUrl: string; allowedOrigin: string; orgId: string; exp: number }
 
 function signingKey(): Buffer {
-  const secret = process.env["JWT_SECRET"] ?? process.env["SESSION_SECRET"] ?? "dev-secret-change-me-in-prod-min32chars";
+  // Echec ferme : aucun secret de repli en dur hors NODE_ENV=test (voir security-config).
+  const secret = resolveSessionSigningSecret();
   return createHmac("sha256", secret).update("flowpoint:behavioral-session-token:v1").digest();
 }
 
@@ -42,7 +44,14 @@ export function verifySessionToken(token: unknown, siteUrl: string, origin: stri
   if (dot <= 0) return null;
   const payload = token.slice(0, dot);
   const given = Buffer.from(token.slice(dot + 1), "base64url");
-  const expected = createHmac("sha256", signingKey()).update(payload).digest();
+  let expected: Buffer;
+  try {
+    expected = createHmac("sha256", signingKey()).update(payload).digest();
+  } catch {
+    // Secret de signature absent : echec ferme (jeton refuse), jamais de secret de repli.
+    logger.error("[behavioral] secret de signature absent — jeton refuse");
+    return null;
+  }
   if (given.length !== expected.length || !timingSafeEqual(given, expected)) return null;
   try {
     const c = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as { s?: unknown; o?: unknown; g?: unknown; e?: unknown };

@@ -19,6 +19,16 @@ export default defineConfig({
     },
     // Run only files that are self-contained (pure functions / no live DB required)
     include: [
+      // Lot 3b securite : checkout_post_tokens (#602), webhooks Slack/GitHub signes (A2), isolation TEST/LIVE (#311),
+      // secret Behavioral sans repli, /admin/test-session ferme en production.
+      "src/services/checkout-post-tokens-rls-db.test.ts",
+      "src/services/rls-backend-only-classification.test.ts",
+      "src/services/inbound-webhook-signature.test.ts",
+      "src/lib/security-lot3b.test.ts",
+      "src/services/stripe-factory.test.ts",
+      "src/routes/stripe-webhook-secret-test-seul.test.ts",
+      "src/routes/stripe-webhook-signature.test.ts",
+      "src/routes/stripe-webhook-unsigned-containment.test.ts",
       "src/routes/billing-verify-plan-guard.test.ts",
       // GBP : Business Information API, pagination, erreurs typees, mapping google_locations.
       "src/services/google-service-gbp.test.ts",
