@@ -228,6 +228,12 @@ export const webhookRateLimit = createRateLimit('webhooksPerMinute');
 /** The caller's address, as the proxy reports it. One place, so every per-IP
  *  bucket keys on exactly the same string. */
 export function clientIp(req: Request): string {
+  // CLIENT_IP_MODE=trusted (audit C-06) : adresse resolue par Express selon `trust proxy`
+  // (TRUST_PROXY_HOPS, voir app.ts), jamais l'en-tete X-Forwarded-For brut que le client forge.
+  // Mode historique (defaut) conserve : derriere Cloudflare puis Render, `trust proxy 1` ne
+  // donne que l'adresse d'un noeud Cloudflare ; basculer sans regler TRUST_PROXY_HOPS=2
+  // regrouperait des visiteurs distincts dans un meme compteur (429 en cascade).
+  if (process.env["CLIENT_IP_MODE"] === "trusted") return req.ip ?? "unknown";
   return (req.headers["x-forwarded-for"] as string)?.split(",")[0]?.trim()
     ?? req.ip
     ?? "unknown";
@@ -367,10 +373,7 @@ export function behavioralRateLimit(
     // For the token exchange endpoint also enforce a per-IP limit to deter
     // token harvesting from a single source.
     if (endpoint === "token") {
-      const ip =
-        (req.headers["x-forwarded-for"] as string)?.split(",")[0]?.trim() ??
-        req.ip ??
-        "unknown";
+      const ip = clientIp(req);
       const ipKey = `behavioral:ip:token:${ip}`;
       const { allowed: ipOk, resetInMs: ipReset } = checkRate(
         ipKey,

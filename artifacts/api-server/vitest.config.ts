@@ -24,6 +24,42 @@ export default defineConfig({
       "src/services/google-service-gbp.test.ts",
       // AI GBP Posting : tables, publication reelle (jamais simulee), isolation, generation.
       "src/services/gbp-posting-tables-db.test.ts",
+      "src/services/keyword-domination.test.ts",
+      "src/services/organic-campaign-tracker.test.ts",
+      "src/services/technical-seo-fix-verification.test.ts",
+      "src/routes/technical-seo-fix-verification.test.ts",
+      "src/routes/organic-campaign-tracker.test.ts",
+      "src/services/agency-portfolio-priorities.test.ts",
+      "src/routes/agency-portfolio-priorities.test.ts",
+      "src/services/seo-change-impact.test.ts",
+      "src/routes/seo-change-impact.test.ts",
+       "src/routes/keyword-domination-postgres.test.ts",
+      "src/services/keyword-engine-sync.test.ts",
+      "src/services/global-monitoring.test.ts",
+       "src/services/global-monitoring-postgres.test.ts",
+      "src/services/content-decay-strategy.test.ts",
+      "src/routes/gbp-performance-postgres.test.ts",
+      "src/services/monitor-cron.test.ts",
+      "src/services/forecasting-service.test.ts",
+      "src/services/market-intel-service.test.ts",
+      "src/services/backlink-intel.test.ts",
+      "src/routes/sla-addon-gate.test.ts",
+      "src/routes/betterstack-sla-route.test.ts",
+      // C-16 : sonde de monitor a DNS epingle (anti-rebinding, 08/11/2026).
+      "src/services/monitor-ssrf-pinned.test.ts",
+      "src/services/competitor-ssrf.test.ts",
+      "src/services/executive-report-facts.test.ts",
+      "src/routes/agency-packs.test.ts",
+      "src/services/crm-service.test.ts",
+      "src/routes/crm-readiness.test.ts",
+       "src/routes/agency-packs-postgres.test.ts",
+      "src/services/local-maps-summary.test.ts",
+      "src/services/local-heatmap-grid.test.ts",
+      "src/services/gbp-posting-publish.test.ts",
+       "src/services/gbp-posting-generation.test.ts",
+       "src/services/local-presence-optimizer.test.ts",
+       "src/services/local-landing-opportunities.test.ts",
+       "src/routes/local-landing-opportunities.test.ts",
       "src/routes/gbp-posts.test.ts",
       // Garde reelle plan Pro/Ultra + add-on aiGbpPosting (402 / 403 / 200) et planificateur
       "src/routes/gbp-posts-addon-gate.test.ts",
@@ -43,6 +79,10 @@ export default defineConfig({
       "src/tests/catalog-32-cards.test.ts",
       "src/tests/gbp-posting-ui-lifecycle.test.ts",
       "src/tests/stripe-webhook-addon-checkout-guard.test.ts",
+      "src/routes/gbp-posts-org-isolation.test.ts",
+      "src/lib/ids.test.ts",
+       "src/services/conversion-opportunity-engine.test.ts",
+       "src/routes/conversion-opportunity-engine.test.ts",
       // Conversion B — fp_lid attribution
       "src/tests/conversion-b-fp-lid.test.ts",
       // AI Lab — emission des jalons de conversion (signup, checkout, trial, paid).
@@ -56,6 +96,13 @@ export default defineConfig({
       // Croissance — faits commerciaux par jour ouvre (clients, essais, MRR).
       "src/tests/growth-facts.test.ts",
       // Conversion A — funnel fixes
+      // Politique fail-closed des appels payants DataForSEO (17/10/2026).
+      "src/routes/advanced-seo-lab.test.ts",
+      "src/services/betterstack-tenancy-db.test.ts",
+      // Gardes de creation, migration autonome, non-regression du natif.
+      "src/services/betterstack-creation-guards-db.test.ts",
+      "src/lib/logger-redaction.test.ts",
+      "src/lib/logger-pii.test.ts",
       "src/lib/carry-params.test.ts",
       // file-validation : noms Windows, troncature avec extension, « . »/« .. », MIME en majuscules,
       // noms sans extension (« pdf » n'est pas un PDF).
@@ -71,17 +118,59 @@ export default defineConfig({
       "src/routes/attribution-erreurs.test.ts",
       "src/tests/attribution-utm-webhook.test.ts",
       "src/middlewares/rate-limit-public-checkout.test.ts",
+      "src/middlewares/csrf-cors-origin.test.ts",
       "src/tests/conversion-a-funnel-guards.test.ts",
       "src/lib/startup-retry.test.ts",
       "src/startup-bootstrap.test.ts",
       "src/tests/pdf_white_label.test.ts",
+      // C-04 : garde d'ecriture par defaut + inventaire des routes non-GET.
+      "src/tests/write-role-guard.test.ts",
+      "src/tests/write-role-inventory.test.ts",
       "src/tests/session_restore_precedence.test.ts",
       "src/tests/signup-session-dashboard-refresh.test.ts",
+      // P0 anti-double-facturation : un checkout = un abonnement.
+      // Tables pre-compte : RLS forcee sans policy, et pourquoi rien ne casse (18/10/2026).
+      // Garde de cible : un service ne modifie que la base qu'il declare (18/10/2026).
+      // Fuite reelle d'un identifiant dans le journal de la garde (18/10/2026).
+      // Ordre du durcissement RLS au demarrage, mesure sur base neuve (18/10/2026).
+      // ALTER sur une table que rien ne cree — defaut mesure le 18/10/2026.
+      // Mesure du tunnel commercial (18/10/2026).
+      // File durable des jalons Conversion B : service endormi (21/10/2026).
+      "src/lib/conversion-outbox-db.test.ts",
+      // Enumeration de comptes sur login-request (18/10/2026).
+      // C-07 — OAuth : state lie au cookie, e-mail verifie, nonce Apple.
+      "src/routes/oauth-login-security.test.ts",
+      "src/routes/login-request-behavior.test.ts",
+      // Mesure du tunnel posee sur la page d'inscription (18/10/2026).
+      // Verification TLS : racine Supabase epinglee, verification active (18/10/2026).
+      "../../lib/db/src/ssl-supabase.test.ts",
+      // Taille du pool face au plafond du pooler Supabase (18/10/2026).
+      "../../lib/db/src/pool-taille.test.ts",
       "src/services/ai-economy.test.ts",
       "src/services/ai-engine.credit-calc.test.ts",
       "src/services/ai-economy-db.test.ts",
       "src/services/ai-usage-tracking-db.test.ts",
       "src/services/ai-usage-failclosed.test.ts",
+      // Le contournement d'authentification de developpement exige une intention (17/10/2026).
+      // C-15 : garde-fous de configuration de securite au demarrage (08/11/2026).
+      "src/middlewares/requireAuth-dev-bypass.test.ts",
+      "src/services/url-fetcher-plages-speciales.test.ts",
+      // Garde statique RLS : aucun nouvel acces pool.* dans routes/middlewares hors baseline versionnee.
+      "src/tests/pool-access-guard.test.ts",
+      // Lot 3 : tentatives d'attaque reelles (cookies forges/expires, CSRF, CORS, role lecteur).
+      "src/tests/security-attaques-lot3-db.test.ts",
+      "src/lib/security-config.test.ts",
+      // C-14 + P1 : masquage central des secrets, e-mails et telephones dans les journaux.
+      "src/lib/logger-redaction.test.ts",
+      // #443 / #449 / #460 / #468 : parametres de requete entiers lus strictement et bornes.
+      "src/lib/query-params.test.ts",
+      "src/routes/activity-pagination.test.ts",
+      "src/routes/gsc-query-params.test.ts",
+      "src/routes/missions-pagination.test.ts",
+      // C-06 : X-Forwarded-For forge et limiteurs de debit.
+      "src/middlewares/rate-limit-xff-spoof.test.ts",
+      // C-09 / C-13 : comparaison en temps constant + jeton en query limite au SSE (08/11/2026).
+      "src/middlewares/auth-token-hardening.test.ts",
       "src/routes/ai-classifier.test.ts",
       "src/routes/ai-chat-failclosed.test.ts",
       "src/routes/ai-chat-ratelimit.test.ts",

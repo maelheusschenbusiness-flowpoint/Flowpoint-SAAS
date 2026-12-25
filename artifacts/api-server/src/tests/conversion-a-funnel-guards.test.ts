@@ -21,9 +21,19 @@ describe("pending signup can be resumed instead of bouncing", () => {
     expect(guard).toContain("/login.html");
   });
 
-  it("the login refusal tells the caller the signup is resumable", () => {
-    expect(authSrc).toMatch(/code:\s*"SIGNUP_PENDING"/);
-    expect(authSrc).toMatch(/resumable:\s*true/);
+  it("keeps pending-signup login responses neutral without blocking re-registration", () => {
+    const routeStart = authSrc.indexOf('router.post("/auth/login-request"');
+    const routeEnd = authSrc.indexOf("\n});", routeStart);
+    const loginRequest = authSrc.slice(routeStart, routeEnd);
+    expect(loginRequest).toContain("LOGIN_REQUEST_ACCEPTED_RESPONSE");
+    // Les reponses detaillees historiques n'existent que derriere le retour arriere LOGIN_REQUEST_UNIFORM_RESPONSE=false.
+    const lines = loginRequest.split("\n");
+    lines.forEach((l, i) => {
+      if (/code:\s*"SIGNUP_PENDING"|resumable:\s*true/.test(l)) {
+        expect(lines.slice(Math.max(0, i - 4), i + 1).join("\n")).toContain("legacyDetailedResponses");
+      }
+    });
+    expect(authSrc).toMatch(/_existingStatus\s*!==\s*"pending"/);
   });
 
   it("leaves the invited-team-member guard untouched", () => {

@@ -1,3 +1,4 @@
+import { queryInt } from "../lib/query-params.js";
 import { Router, Request, Response } from "express";
 import { logger } from "../lib/logger.js";
 import { pool } from "@workspace/db";
@@ -83,7 +84,11 @@ router.get("/missions", async (req: Request, res: Response) => {
   logger.info({ org: orgId(req) }, "[MISSIONS] API start");
   try {
     const org = orgId(req);
-    const { status, category, priority, quick_win, limit = "100", offset = "0" } = req.query as Record<string, string>;
+    const { status, category, priority, quick_win } = req.query as Record<string, string>;
+    // Une limite ou un offset negatif partait tel quel dans LIMIT/OFFSET : PostgreSQL le refuse,
+    // l'erreur etait avalee et la route repondait 200 avec une liste vide (#468).
+    const limit = queryInt(req.query.limit, { defaut: 100, min: 1, max: 200, horsBornes: "borner" });
+    const offset = queryInt(req.query.offset, { defaut: 0, min: 0, max: 100000, horsBornes: "defaut" });
 
     let query = `SELECT * FROM missions WHERE org_id = $1`;
     const params: unknown[] = [org];
@@ -95,7 +100,7 @@ router.get("/missions", async (req: Request, res: Response) => {
     if (quick_win === "true") { query += ` AND ai_quick_win = true`; }
 
     query += ` ORDER BY priority_score DESC, created_at DESC LIMIT $${p++} OFFSET $${p++}`;
-    params.push(parseInt(limit) || 100, parseInt(offset) || 0);
+    params.push(limit, offset);
 
     const result = await pool.query(query, params);
     const ms = Date.now() - _t0;
@@ -401,7 +406,9 @@ router.post("/missions", canWrite, async (req: Request, res: Response) => {
     const e = err as Error & { code?: string; constraint?: string; detail?: string };
     logger.error({
       requestId: (req.headers["x-request-id"] as string) || "?",
-      body: req.body,
+      // Le corps complet partait dans le journal : un titre ou une description
+      // de mission porte des donnees client sans interet pour le diagnostic.
+      bodyKeys: Object.keys((req.body ?? {}) as Record<string, unknown>),
       orgId: (req as OrgReq).orgId,
       errName: e?.name,
       errMsg: e?.message,

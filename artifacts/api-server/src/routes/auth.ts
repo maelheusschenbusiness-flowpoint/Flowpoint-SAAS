@@ -1,5 +1,6 @@
 import { Router, type Request, type Response } from "express";
-import { randomBytes, randomUUID, createHash, createPrivateKey, createPublicKey, sign as cryptoSign, verify as cryptoVerify } from "crypto";
+import { fetchBorne, DELAIS } from "../lib/fetch-borne.js";
+import { randomBytes, randomUUID, createHash, createPrivateKey, sign as cryptoSign } from "crypto";
 
 /** SHA-256 hex digest — used to hash checkout_post_tokens before DB storage. */
 function sha256hex(s: string): string {
@@ -13,13 +14,24 @@ import { createSession, deleteSession, getSession, invalidateAllSessions, SESSIO
 import { authRateLimit } from "../middlewares/rateLimiter.js";
 import { requireAuth } from "../middlewares/requireAuth.js";
 import { Resend } from "resend";
+import {
+  hasLoginEmailTransport,
+  isLoginEmailAllowed,
+  LOGIN_REQUEST_ACCEPTED_RESPONSE,
+  loginEmailFailureCode,
+  maskEmailForAuthLog,
+} from "../services/login-request-policy.js";
 import { pool } from "@workspace/db";
 import { loadOrgSettings } from "../services/org-settings.js";
 import { getStripeKey } from "../services/stripe-factory.js";
 import { normalizeFpLid } from "../lib/fp-lid.js";
+import { startOAuthState, consumeOAuthState, safeRedirectTo, sanitizePlan } from "../services/oauth-state.js";
+import { verifyAppleIdToken } from "../services/apple-id-token.js";
 import { stableEventId } from "../lib/conversion-events.js";
 import { queueConversionEvent } from "../lib/conversion-outbox.js";
 import { enregistrerEtape, normaliserAttributionFunnel } from "../services/funnel-events.js";
+import { sessionCookieSameSite } from "../lib/session-cookie.js";
+import { keysEqual } from "../lib/auth-token.js";
 
 const router = Router();
 
@@ -55,6 +67,15 @@ async function storeMagicToken(token: string, email: string): Promise<void> {
   } finally {
     client.release();
   }
+}
+
+async function deleteMagicToken(token: string): Promise<void> {
+  // PRIVILEGIE VOLONTAIRE (classe B) : authentification AVANT contexte d'organisation ;
+  // suppression du jeton de lien magique par sa valeur, apres un echec d'envoi.
+  await pool.query(
+    "DELETE FROM magic_link_tokens WHERE token = $1",
+    [token],
+  );
 }
 
 /**
@@ -431,7 +452,7 @@ async function sendMagicEmail(email: string, link: string): Promise<void> {
     "FlowPoint <noreply@flowpoint.pro>";
 
   logger.info({
-    email,
+    email: maskEmailForAuthLog(email),
     from: fromEmail,
     transport: resendKey ? "resend-sdk" : "smtp",
     publicBaseUrl: process.env["PUBLIC_BASE_URL"] || "(not set)",
@@ -574,12 +595,28 @@ async function sendMagicEmail(email: string, link: string): Promise<void> {
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      logger.error({ err: msg, email, from: fromEmail }, "[Auth] Resend SDK threw error");
+      logger.error({
+        failureCode: "RESEND_SDK_ERROR",
+        errorName: err instanceof Error ? err.name : "UnknownError",
+        email: maskEmailForAuthLog(email),
+        from: fromEmail,
+      }, "[Auth] Resend SDK threw error");
       throw new Error("EMAIL_SEND_FAILED: " + msg);
     }
     if (result.error) {
       const errMsg = (result.error as { message?: string }).message || JSON.stringify(result.error);
-      logger.error({ error: result.error, email }, "[Auth] Resend API error");
+      const resendError = result.error as { name?: string; statusCode?: number; code?: string };
+      logger.error({
+        failureCode: errMsg.toLowerCase().includes("domain") ||
+          errMsg.toLowerCase().includes("not verified") ||
+          errMsg.toLowerCase().includes("sender")
+          ? "DOMAIN_NOT_VERIFIED"
+          : "RESEND_API_ERROR",
+        errorName: resendError.name ?? "ResendError",
+        statusCode: resendError.statusCode,
+        errorCode: resendError.code,
+        email: maskEmailForAuthLog(email),
+      }, "[Auth] Resend API error");
       if (
         errMsg.toLowerCase().includes("domain") ||
         errMsg.toLowerCase().includes("not verified") ||
@@ -589,7 +626,11 @@ async function sendMagicEmail(email: string, link: string): Promise<void> {
       }
       throw new Error("RESEND_ERROR: " + errMsg);
     }
-    logger.info({ email, id: result.data?.id, from: fromEmail }, "[Auth] Magic link sent (Resend SDK)");
+    logger.info({
+      email: maskEmailForAuthLog(email),
+      id: result.data?.id,
+      from: fromEmail,
+    }, "[Auth] Magic link sent (Resend SDK)");
   } else {
     // ── SMTP path (nodemailer) — used when RESEND_API_KEY absent ────────────
     const { createTransport } = await import("nodemailer");
@@ -601,10 +642,19 @@ async function sendMagicEmail(email: string, link: string): Promise<void> {
     });
     try {
       const info = await smtp.sendMail({ from: fromEmail, to: email, subject: _emailSubject, html: _emailHtml });
-      logger.info({ messageId: info.messageId, email, from: fromEmail }, "[Auth] Magic link sent (SMTP)");
+      logger.info({
+        messageId: info.messageId,
+        email: maskEmailForAuthLog(email),
+        from: fromEmail,
+      }, "[Auth] Magic link sent (SMTP)");
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      logger.error({ err: msg, email, from: fromEmail }, "[Auth] SMTP send failed");
+      logger.error({
+        failureCode: "SMTP_SEND_FAILED",
+        errorName: err instanceof Error ? err.name : "UnknownError",
+        email: maskEmailForAuthLog(email),
+        from: fromEmail,
+      }, "[Auth] SMTP send failed");
       throw new Error("EMAIL_SEND_FAILED: " + msg);
     }
   }
@@ -619,7 +669,7 @@ router.post("/auth/login-request", authRateLimit, async (req: Request, res: Resp
 
   // ── Entry diagnostic log — always visible in Render logs ─────────────────────
   logger.info({
-    emailReceived: rawEmail ? String(rawEmail).replace(/(.{2}).+(@.+)/, "$1***$2") : "(none)",
+    emailReceived: maskEmailForAuthLog(rawEmail),
     fromEmail: process.env["RESEND_FROM"] || "FlowPoint <noreply@flowpoint.pro>",
     publicBaseUrl: process.env["PUBLIC_BASE_URL"] || process.env["PUBLIC_URL"] || "(not set)",
     resendKeyPresent: !!(process.env["RESEND_API_KEY"]),
@@ -635,9 +685,29 @@ router.post("/auth/login-request", authRateLimit, async (req: Request, res: Resp
 
   const email = String(rawEmail).toLowerCase().trim();
 
-  if (!isEmailAllowed(email)) {
-    logger.warn({ email }, "[Auth] Login rejected — email not on allowlist");
-    res.json({ ok: true, message: "Si cette adresse est autorisée, vous recevrez un lien par email." });
+  // Retour arriere documente : LOGIN_REQUEST_UNIFORM_RESPONSE=false retablit les reponses detaillees
+  // historiques (404 « aucun compte », 402 inscription en attente, 403 compte suspendu) qui permettent
+  // d'enumerer les comptes. Par defaut : reponse uniforme (anti-enumeration).
+  const legacyDetailedResponses = process.env["LOGIN_REQUEST_UNIFORM_RESPONSE"] === "false";
+  const isProduction = isDeployedProd();
+  const isDevWorkspace = !!process.env["REPLIT_DEV_DOMAIN"];
+  const emailTransportConfigured = hasLoginEmailTransport(isProduction ? {
+    RESEND_API_KEY: process.env["RESEND_API_KEY"],
+    SMTP_HOST: process.env["SMTP_HOST"],
+    SMTP_PASS: process.env["SMTP_PASS"],
+  } : process.env);
+  if (isProduction && !emailTransportConfigured) {
+    logger.error({
+      failureCode: "EMAIL_TRANSPORT_MISSING",
+      email: maskEmailForAuthLog(email),
+    }, "[Auth] login-request: production email transport unavailable");
+    res.status(503).json({ error: "Service email non configuré. Connectez-vous avec Google." });
+    return;
+  }
+
+  if (!isLoginEmailAllowed(email)) {
+    logger.warn({ email: maskEmailForAuthLog(email) }, "[Auth] Login rejected — email not on allowlist");
+    res.json(LOGIN_REQUEST_ACCEPTED_RESPONSE);
     return;
   }
 
@@ -656,54 +726,75 @@ router.post("/auth/login-request", authRateLimit, async (req: Request, res: Resp
     if (userRow.rows.length > 0) {
       const userStatus = userRow.rows[0].status;
       if (userStatus === "pending") {
-        logger.warn({ email }, "[Auth] login-request: user pending activation (Stripe not completed)");
-        // /signin.html can now accept this email again (pre-register no longer
-        // refuses a pending row), so sending the prospect there resumes the
-        // signup instead of bouncing them back here.
-        res.status(402).json({
-          error: "Votre inscription n'a pas été finalisée. Reprenez-la pour activer votre compte.",
-          code: "SIGNUP_PENDING",
-          redirectTo: "/signin.html",
-          resumable: true,
-        });
+        logger.warn({ email: maskEmailForAuthLog(email) }, "[Auth] login-request: user pending activation (Stripe not completed)");
+        if (legacyDetailedResponses) {
+          res.status(402).json({
+            error: "Votre inscription n'a pas été finalisée. Reprenez-la pour activer votre compte.",
+            code: "SIGNUP_PENDING", redirectTo: "/signin.html", resumable: true,
+          });
+          return;
+        }
+        res.json(LOGIN_REQUEST_ACCEPTED_RESPONSE);
         return;
       }
       if (userStatus === "suspended") {
-        logger.warn({ email }, "[Auth] login-request: user suspended");
-        res.status(403).json({
-          error: "Votre compte a été suspendu. Contactez le support.",
-        });
+        logger.warn({ email: maskEmailForAuthLog(email) }, "[Auth] login-request: user suspended");
+        if (legacyDetailedResponses) { res.status(403).json({ error: "Votre compte a été suspendu. Contactez le support." }); return; }
+        res.json(LOGIN_REQUEST_ACCEPTED_RESPONSE);
         return;
       }
       if (userStatus !== "active") {
-        logger.warn({ email, status: userStatus }, "[Auth] login-request: user not active");
-        res.status(403).json({ error: "Votre compte n'est plus actif. Contactez le support." });
+        logger.warn({ email: maskEmailForAuthLog(email), status: userStatus }, "[Auth] login-request: user not active");
+        if (legacyDetailedResponses) { res.status(403).json({ error: "Votre compte n'est plus actif. Contactez le support." }); return; }
+        res.json(LOGIN_REQUEST_ACCEPTED_RESPONSE);
         return;
       }
       // User is active in new architecture — allow magic link
     } else {
       // 2. Fallback: legacy org_settings check for accounts not yet in users table
       const { loadOrgSettings: _checkAccount } = await import("../services/org-settings.js");
-      const _existingAccount = await _checkAccount(email).catch(() => undefined);
+      const _existingAccount = await _checkAccount(email);
       if (_existingAccount === null) {
-        logger.warn({ email }, "[Auth] login-request: no account found — rejected");
-        res.status(404).json({
-          error: "Aucun compte trouvé pour cette adresse email. Créez votre compte sur /signin.html.",
-          redirectTo: "/signin.html",
-        });
+        // ENUMERATION DE COMPTES — corrigee le 18/10/2026.
+        //
+        // Cette branche repondait 404 avec « Aucun compte trouve pour cette
+        // adresse email ». Mesure faite en production pendant l'audit : un
+        // appel avec une adresse inventee le confirmait immediatement. On
+        // pouvait donc tester une liste d'adresses et savoir lesquelles sont
+        // clientes de FlowPoint.
+        //
+        // La reponse est identique a celle d'un envoi accepte : elle reste
+        // volontairement neutre pour eviter l'enumeration et ne pretend pas
+        // qu'un email a ete envoye.
+        //
+        // La limite de debit reste en place (`authRateLimit`), donc cette
+        // uniformite n'ouvre aucune porte au balayage.
+        if (legacyDetailedResponses) {
+          res.status(404).json({
+            error: "Aucun compte trouvé pour cette adresse email. Créez votre compte sur /signin.html.",
+            redirectTo: "/signin.html",
+          });
+          return;
+        }
+        logger.warn({ email: maskEmailForAuthLog(email) }, "[Auth] login-request: aucun compte — reponse uniforme, aucun envoi");
+        res.json(LOGIN_REQUEST_ACCEPTED_RESPONSE);
         return;
       }
       if (_existingAccount && _existingAccount.subscriptionStatus === "pending_billing") {
-        logger.warn({ email }, "[Auth] login-request: pending_billing account (legacy) — rejected");
-        res.status(402).json({
-          error: "Votre inscription est en attente de paiement. Veuillez finaliser votre abonnement.",
-          redirectTo: "/signin.html",
-        });
+        logger.warn({ email: maskEmailForAuthLog(email) }, "[Auth] login-request: pending_billing account (legacy) — rejected");
+        if (legacyDetailedResponses) {
+          res.status(402).json({ error: "Votre inscription est en attente de paiement. Veuillez finaliser votre abonnement.", redirectTo: "/signin.html" });
+          return;
+        }
+        res.json(LOGIN_REQUEST_ACCEPTED_RESPONSE);
         return;
       }
     }
   } catch (_accountGuardErr) {
-    logger.error({ err: _accountGuardErr, email }, "[Auth] login-request: DB unreachable during account guard — 503");
+    logger.error({
+      errorName: _accountGuardErr instanceof Error ? _accountGuardErr.name : "UnknownError",
+      email: maskEmailForAuthLog(email),
+    }, "[Auth] login-request: DB unreachable during account guard — 503");
     res.status(503).json({
       error: "Service temporairement indisponible. Veuillez réessayer dans quelques instants.",
     });
@@ -717,53 +808,58 @@ router.post("/auth/login-request", authRateLimit, async (req: Request, res: Resp
 
   try {
     await storeMagicToken(token, email);
-    logger.info({ email }, "[Auth] Magic token stored in PostgreSQL");
+    logger.info({ email: maskEmailForAuthLog(email) }, "[Auth] Magic token stored in PostgreSQL");
   } catch (dbErr) {
-    const msg = dbErr instanceof Error ? dbErr.message : String(dbErr);
-    logger.error({ err: msg, email }, "[Auth] DB error — cannot store magic token");
-    res.status(500).json({ error: "Impossible de créer le lien de connexion\u00a0: base de données indisponible." });
+    logger.error({
+      failureCode: "MAGIC_TOKEN_STORE_FAILED",
+      errorName: dbErr instanceof Error ? dbErr.name : "UnknownError",
+      email: maskEmailForAuthLog(email),
+    }, "[Auth] DB error — cannot store magic token");
+    // A token-store failure is still account-dependent; keep the public response
+    // identical to the ignored and accepted paths.
+    res.json(LOGIN_REQUEST_ACCEPTED_RESPONSE);
     return;
   }
 
   // ── Send via configured email transport ───────────────────────────────────────
-  const resendKey = process.env["RESEND_API_KEY"];
-  const isProduction = isDeployedProd();
-  const isDevWorkspace = !!process.env["REPLIT_DEV_DOMAIN"];
-
-  const smtpConfigured = !!(process.env["SMTP_HOST"] && process.env["SMTP_PASS"]);
-  if (resendKey || smtpConfigured) {
+  if (emailTransportConfigured) {
     try {
       await sendMagicEmail(email, verifyPath);
-      logger.info({ email }, "[Auth] login-request: magic link sent successfully");
+      logger.info({ email: maskEmailForAuthLog(email) }, "[Auth] login-request: email accepted by transport");
       // In dev workspace always include debugLink so Playwright tests can auth
       if (isDevWorkspace) {
-        res.json({ ok: true, debugLink: verifyPath, message: "Lien de connexion envoyé par email." });
+        res.json({ ...LOGIN_REQUEST_ACCEPTED_RESPONSE, debugLink: verifyPath });
       } else {
-        res.json({ ok: true, message: "Lien de connexion envoyé par email." });
+        res.json(LOGIN_REQUEST_ACCEPTED_RESPONSE);
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      logger.error({ err: msg, email }, "[Auth] login-request: Resend failed");
-
-      if (msg.startsWith("EMAIL_TRANSPORT_MISSING")) {
-        res.status(503).json({ error: "Service email non configuré." });
-      } else if (msg.startsWith("DOMAIN_NOT_VERIFIED")) {
-        // 503 = service unavailable (external config issue, not internal error)
-        res.status(503).json({
-          error: "Service email indisponible\u00a0: le domaine expéditeur n\u2019est pas vérifié dans Resend.",
-          hint:  "Vérifiez les enregistrements DNS (SPF, DKIM) pour le domaine configuré dans RESEND_FROM.",
-          from:  process.env["RESEND_FROM"] || "FlowPoint <noreply@flowpoint.pro>",
-        });
-      } else {
-        res.status(503).json({ error: "Service email temporairement indisponible\u00a0: " + msg.substring(0, 120) });
+      try {
+        await deleteMagicToken(token);
+        logger.info(
+          { email: maskEmailForAuthLog(email) },
+          "[Auth] login-request: token removed after email delivery failure",
+        );
+      } catch (cleanupErr) {
+        logger.error({
+          failureCode: "MAGIC_TOKEN_CLEANUP_FAILED",
+          errorName: cleanupErr instanceof Error ? cleanupErr.name : "UnknownError",
+          email: maskEmailForAuthLog(email),
+        }, "[Auth] login-request: could not remove token after email delivery failure");
       }
+      logger.error({
+        failureCode: loginEmailFailureCode(err),
+        email: maskEmailForAuthLog(email),
+      }, "[Auth] login-request: email delivery failed");
+      // Keep account-dependent delivery failures indistinguishable from an
+      // ignored request; the structured logs retain the internal failure code.
+      res.json(LOGIN_REQUEST_ACCEPTED_RESPONSE);
     }
     return;
   }
 
   if (!isProduction) {
-    logger.warn({ email, debugLink: verifyPath }, "[Auth] No configured email transport — returning debugLink");
-    res.json({ ok: true, debugLink: verifyPath, message: "Mode debug\u00a0: lien retourné directement." });
+    logger.warn({ email: maskEmailForAuthLog(email) }, "[Auth] No configured email transport — returning debugLink");
+    res.json({ ...LOGIN_REQUEST_ACCEPTED_RESPONSE, debugLink: verifyPath });
   } else {
     logger.error("[Auth] RESEND_API_KEY not set in production");
     res.status(503).json({ error: "Service email non configuré. Connectez-vous avec Google." });
@@ -1904,7 +2000,7 @@ async function handleLoginVerify(tokenRaw: string | undefined, req: Request, res
   res.cookie("fp_token", sessionToken, {
     httpOnly: true,
     secure: isProd,
-    sameSite: isProd ? "none" : "lax",
+    sameSite: sessionCookieSameSite(),
     maxAge: SESSION_TTL_MS,
     path: "/",
   });
@@ -1976,12 +2072,17 @@ router.get("/auth/google/login", (req: Request, res: Response) => {
   logger.info({ redirectUri }, "[Auth] Google OAuth login — redirect URI");
 
   const rawPlan = String(req.query["plan"] ?? "");
-  const selectedPlan = ["standard","pro","ultra"].includes(rawPlan) ? rawPlan : null;
-  const rawRedirect = String(req.query["redirect_to"] ?? "");
-  const redirectTo = rawRedirect.startsWith("/") ? rawRedirect : null;
+  const selectedPlan = sanitizePlan(rawPlan);
+  const redirectTo = safeRedirectTo(String(req.query["redirect_to"] ?? ""));
   const rawSellerCode = String(req.query["seller_code"] ?? "").trim().toUpperCase();
   const sellerCode = /^SELLER-[A-Z0-9]{1,20}$/.test(rawSellerCode) ? rawSellerCode : null;
   const fpLid = normalizeFpLid(req.query["fp_lid"]);
+
+  // `state` aleatoire lie a un cookie httpOnly ; plan / seller_code / fp_lid /
+  // redirect_to voyagent dans ce cookie et non plus dans l'URL du fournisseur.
+  const oauth = startOAuthState(res, "google",
+    { plan: selectedPlan, redirect_to: redirectTo, seller_code: sellerCode, fp_lid: fpLid },
+    isDeployedProd());
 
   const params = new URLSearchParams({
     client_id: clientId,
@@ -1990,7 +2091,7 @@ router.get("/auth/google/login", (req: Request, res: Response) => {
     scope: "openid email profile",
     access_type: "offline",
     prompt: "select_account",
-    state: Buffer.from(JSON.stringify({ ts: Date.now(), plan: selectedPlan, redirect_to: redirectTo, seller_code: sellerCode, fp_lid: fpLid })).toString("base64"),
+    state: oauth.state,
   });
 
   res.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params}`);
@@ -2000,8 +2101,20 @@ router.get("/auth/google/callback", async (req: Request, res: Response) => {
   const { code, error: oauthError } = req.query as { code?: string; error?: string };
   const publicUrl = getPublicUrl();
 
+  // Le `state` est verifie AVANT tout echange de code : lie au cookie du
+  // navigateur, a usage unique, expire apres 10 minutes.
+  const stateCheck = consumeOAuthState(req, res, "google", req.query["state"], isDeployedProd());
+  if (!stateCheck.ok) {
+    logger.warn({ reason: stateCheck.reason }, "[Auth] Google callback rejected — invalid OAuth state");
+    res.redirect(`${publicUrl}/login.html?error=invalid_state`);
+    return;
+  }
+  const oauthState = stateCheck.record;
+  // Le plan choisi reste porte vers la page d'inscription en cas d'erreur.
+  const carriedQuery: Record<string, unknown> = { ...req.query, ...(oauthState.plan ? { plan: oauthState.plan } : {}) };
+
   if (oauthError) {
-    res.redirect(withCarriedParams(`${publicUrl}/login.html?error=${encodeURIComponent(oauthError)}`, req.query));
+    res.redirect(withCarriedParams(`${publicUrl}/login.html?error=${encodeURIComponent(oauthError)}`, carriedQuery));
     return;
   }
   if (!code) {
@@ -2014,17 +2127,17 @@ router.get("/auth/google/callback", async (req: Request, res: Response) => {
     const clientSecret = process.env["GOOGLE_CLIENT_SECRET"] || "";
     const redirectUri = process.env["GOOGLE_AUTH_REDIRECT_URI"] || `${publicUrl}/api/auth/google/callback`;
 
-    const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
+    const tokenRes = await fetchBorne("https://oauth2.googleapis.com/token", {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ code, client_id: clientId, client_secret: clientSecret, redirect_uri: redirectUri, grant_type: "authorization_code" }),
-    });
+    }, DELAIS.identite);
     const tokens = await tokenRes.json() as { access_token?: string; id_token?: string; error?: string };
     if (!tokens.access_token) throw new Error("No access token: " + (tokens.error || "unknown"));
 
-    const userRes = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
+    const userRes = await fetchBorne("https://www.googleapis.com/oauth2/v3/userinfo", {
       headers: { "Authorization": `Bearer ${tokens.access_token}` },
-    });
+    }, DELAIS.identite);
     // Google userinfo v3 fields available with scopes: openid email profile
     // Docs: https://developers.google.com/identity/openid-connect/openid-connect#obtaininguserprofileinformation
     const user = await userRes.json() as {
@@ -2038,44 +2151,39 @@ router.get("/auth/google/callback", async (req: Request, res: Response) => {
       locale?:        string;   // user locale (e.g. "fr", "en")
     };
 
-    const resolvedEmail = user.email ?? user.sub ?? "";
+    // Une adresse que Google n'a pas verifiee ne prouve pas l'identite : le
+    // callback peut donner la propriete d'une organisation existante par e-mail.
+    // L'absence d'e-mail (repli historique sur `sub`) est refusee pour la meme raison.
+    if (!user.email || (user.email_verified !== true && (user.email_verified as unknown) !== "true")) {
+      logger.warn({ hasEmail: !!user.email }, "[Auth] Google login rejected — email missing or not verified by Google");
+      res.redirect(withCarriedParams(`${publicUrl}/login.html?error=email_not_verified`, carriedQuery));
+      return;
+    }
+    const resolvedEmail = user.email;
     if (!isEmailAllowed(resolvedEmail)) {
       logger.warn({ email: resolvedEmail }, "[Auth] Google login rejected — email not on allowlist");
-      res.redirect(withCarriedParams(`${publicUrl}/login.html?error=access_denied`, req.query));
+      res.redirect(withCarriedParams(`${publicUrl}/login.html?error=access_denied`, carriedQuery));
       return;
     }
 
     // SECURITY: store.me writes removed — user data must be read from DB, not global singleton.
 
-    // Apply plan & redirect from OAuth state if present
+    // Plan, redirection, seller_code et fp_lid viennent de l'etat VERIFIE (cookie lie).
     let redirectAfterLogin = `${publicUrl}/dashboard.html?provider=google`;
-    let planFromState: string | null = null;
+    const planFromState: string | null = oauthState.plan;
     let sellerIdFromState: string | null = null;
-    let fpLidFromState: string | null = null;
-    try {
-      const rawState = String(req.query["state"] ?? "");
-      if (rawState) {
-        const stateObj = JSON.parse(Buffer.from(rawState, "base64").toString("utf8")) as {
-          plan?: string;
-          redirect_to?: string | null;
-          seller_code?: string | null;
-          fp_lid?: string | null;
-        };
-        fpLidFromState = normalizeFpLid(stateObj.fp_lid);
-        if (stateObj.plan && ["standard","pro","ultra"].includes(stateObj.plan)) {
-          planFromState = stateObj.plan;
-          logger.info({ plan: stateObj.plan }, "[Auth] Google login — plan set from OAuth state");
-        }
-        if (stateObj.redirect_to && stateObj.redirect_to.startsWith("/")) {
-          redirectAfterLogin = `${publicUrl}${stateObj.redirect_to}`;
-          logger.info({ redirect: redirectAfterLogin }, "[Auth] Google login — redirect after login set from OAuth state");
-        }
-        if (stateObj.seller_code) {
-          const { validateSellerCode } = await import("../services/seller-attribution.js");
-          sellerIdFromState = (await validateSellerCode(stateObj.seller_code))?.id ?? null;
-        }
+    const fpLidFromState: string | null = normalizeFpLid(oauthState.fp_lid);
+    if (oauthState.redirect_to) {
+      redirectAfterLogin = `${publicUrl}${oauthState.redirect_to}`;
+    }
+    if (oauthState.seller_code) {
+      try {
+        const { validateSellerCode } = await import("../services/seller-attribution.js");
+        sellerIdFromState = (await validateSellerCode(oauthState.seller_code))?.id ?? null;
+      } catch (sellerErr) {
+        logger.warn({ err: sellerErr }, "[Auth] Google login — seller code validation failed (ignored)");
       }
-    } catch { /* state parse error — ignore */ }
+    }
 
     // Persist org settings (including plan) so /api/me returns correct plan after restart.
     // OAuth must also create a UUID-backed identity before issuing a session:
@@ -2179,12 +2287,12 @@ router.get("/auth/google/callback", async (req: Request, res: Response) => {
             }
           } catch (preRegErr) {
             logger.error({ err: preRegErr, email: resolvedEmail }, "[Auth] Google signup — pending_signups creation failed (fatal)");
-            res.redirect(withCarriedParams(`${publicUrl}/signin.html?error=google_signup_retry`, req.query));
+            res.redirect(withCarriedParams(`${publicUrl}/signin.html?error=google_signup_retry`, carriedQuery));
             return;
           }
           if (!googlePreRegToken) {
             logger.error({ email: resolvedEmail }, "[Auth] Google signup — pre_reg_token is empty after insert, aborting");
-            res.redirect(withCarriedParams(`${publicUrl}/signin.html?error=google_signup_retry`, req.query));
+            res.redirect(withCarriedParams(`${publicUrl}/signin.html?error=google_signup_retry`, carriedQuery));
             return;
           }
           const planParam = encodeURIComponent(planFromState ?? googleOrgSettings.plan ?? "standard");
@@ -2207,7 +2315,7 @@ router.get("/auth/google/callback", async (req: Request, res: Response) => {
       }
     } catch (err) {
       logger.error({ err }, "[Auth] Google login — identity provisioning failed");
-      res.redirect(withCarriedParams(`${publicUrl}/login.html?error=google_auth_failed`, req.query));
+      res.redirect(withCarriedParams(`${publicUrl}/login.html?error=google_auth_failed`, carriedQuery));
       return;
     }
 
@@ -2239,7 +2347,7 @@ router.get("/auth/google/callback", async (req: Request, res: Response) => {
     res.redirect(redirectAfterLogin);
   } catch (err) {
     logger.error({ err }, "[Auth] Google login callback failed");
-    res.redirect(withCarriedParams(`${publicUrl}/login.html?error=google_auth_failed`, req.query));
+    res.redirect(withCarriedParams(`${publicUrl}/login.html?error=google_auth_failed`, carriedQuery));
   }
 });
 
@@ -2253,7 +2361,9 @@ router.get("/auth/github/login", (req: Request, res: Response) => {
     return;
   }
 
-  const url = `https://github.com/login/oauth/authorize?client_id=${clientId}&redirect_uri=${encodeURIComponent(redirectUri)}&scope=read:user,user:email`;
+  // `state` aleatoire lie a un cookie httpOnly (protection CSRF / rejeu).
+  const oauth = startOAuthState(res, "github", { plan: null, redirect_to: null, seller_code: null, fp_lid: null }, isDeployedProd());
+  const url = `https://github.com/login/oauth/authorize?client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&scope=${encodeURIComponent("read:user,user:email")}&state=${encodeURIComponent(oauth.state)}`;
   res.redirect(url);
 });
 
@@ -2261,26 +2371,50 @@ router.get("/auth/github/callback", async (req: Request, res: Response) => {
   const { code, error: oauthError } = req.query as { code?: string; error?: string };
   const publicUrl = getPublicUrl();
 
+  const ghState = consumeOAuthState(req, res, "github", req.query["state"], isDeployedProd());
+  if (!ghState.ok) {
+    logger.warn({ reason: ghState.reason }, "[Auth] GitHub callback rejected — invalid OAuth state");
+    res.redirect(`${publicUrl}/login.html?error=invalid_state`);
+    return;
+  }
+
   if (oauthError || !code) {
     res.redirect(`${publicUrl}/login.html?error=${encodeURIComponent(oauthError || "missing_code")}`);
     return;
   }
 
   try {
-    const tokenRes = await fetch("https://github.com/login/oauth/access_token", {
+    const tokenRes = await fetchBorne("https://github.com/login/oauth/access_token", {
       method: "POST",
       headers: { "Accept": "application/json", "Content-Type": "application/json" },
       body: JSON.stringify({ client_id: process.env["GITHUB_CLIENT_ID"], client_secret: process.env["GITHUB_CLIENT_SECRET"], code }),
-    });
+    }, DELAIS.identite);
     const tokens = await tokenRes.json() as { access_token?: string; error?: string };
     if (!tokens.access_token) throw new Error("No token: " + (tokens.error || "unknown"));
 
-    const userRes = await fetch("https://api.github.com/user", {
+    const userRes = await fetchBorne("https://api.github.com/user", {
       headers: { "Authorization": `Bearer ${tokens.access_token}`, "Accept": "application/vnd.github+json" },
-    });
+    }, DELAIS.identite);
     const user = await userRes.json() as { login?: string; name?: string; email?: string };
 
-    const resolvedEmail = user.email ?? user.login ?? "";
+    // L'identite est l'adresse PRIMAIRE ET VERIFIEE par GitHub (/user/emails,
+    // scope user:email). Le champ `email` de /user est un profil public libre et
+    // le repli sur `login` fabriquait une identite qui n'est pas une adresse.
+    const emailsRes = await fetchBorne("https://api.github.com/user/emails", {
+      headers: { "Authorization": `Bearer ${tokens.access_token}`, "Accept": "application/vnd.github+json" },
+    }, DELAIS.identite);
+    const ghEmails = emailsRes.ok
+      ? await emailsRes.json() as Array<{ email?: string; primary?: boolean; verified?: boolean }>
+      : [];
+    const verifiedPrimary = Array.isArray(ghEmails)
+      ? ghEmails.find((e) => e.primary === true && e.verified === true && typeof e.email === "string")
+      : undefined;
+    if (!verifiedPrimary?.email) {
+      logger.warn({ login: user.login }, "[Auth] GitHub login rejected — no primary verified email");
+      res.redirect(`${publicUrl}/login.html?error=email_not_verified`);
+      return;
+    }
+    const resolvedEmail = verifiedPrimary.email.toLowerCase().trim();
     if (!isEmailAllowed(resolvedEmail)) {
       logger.warn({ login: user.login }, "[Auth] GitHub login rejected — email not on allowlist");
       res.redirect(withCarriedParams(`${publicUrl}/login.html?error=access_denied`, req.query));
@@ -2337,7 +2471,7 @@ router.get("/auth/github/callback", async (req: Request, res: Response) => {
     res.cookie("fp_token", sessionToken, {
       httpOnly: true,
       secure: isProd,
-      sameSite: isProd ? "none" : "lax",
+      sameSite: sessionCookieSameSite(),
       maxAge: SESSION_TTL_MS,
       path: "/",
     });
@@ -2437,7 +2571,7 @@ router.post("/auth/session-restore", async (req: Request, res: Response) => {
       res.clearCookie("fp_token", {
         httpOnly: true,
         secure: isProd,
-        sameSite: isProd ? "none" : "lax",
+        sameSite: sessionCookieSameSite(),
         path: "/",
       });
     }
@@ -2453,7 +2587,7 @@ router.post("/auth/session-restore", async (req: Request, res: Response) => {
     res.cookie("fp_token", provided, {
       httpOnly: true,
       secure: isProd,
-      sameSite: isProd ? "none" : "lax",
+      sameSite: sessionCookieSameSite(),
       maxAge: SESSION_TTL_MS,
       path: "/",
     });
@@ -2503,7 +2637,7 @@ router.post("/auth/logout", async (req: Request, res: Response) => {
   res.clearCookie("fp_token", {
     httpOnly: true,
     secure: isProd,
-    sameSite: isProd ? "none" : "lax",
+    sameSite: sessionCookieSameSite(),
     path: "/",
   });
 
@@ -2520,7 +2654,10 @@ router.get("/auth/apple/login", (req: Request, res: Response) => {
   const redirectUri =
     process.env["APPLE_AUTH_REDIRECT_URI"] ||
     `${getPublicUrl()}/api/auth/apple/callback`;
-  const state = Buffer.from(JSON.stringify({ ts: Date.now() })).toString("base64url");
+  // `state` + `nonce` aleatoires, lies a un cookie httpOnly (SameSite=None en
+  // production : le callback d'Apple est un POST inter-sites).
+  const oauth = startOAuthState(res, "apple", { plan: null, redirect_to: null, seller_code: null, fp_lid: null }, isDeployedProd());
+  const state = oauth.state;
   const url = new URL("https://appleid.apple.com/auth/authorize");
   url.searchParams.set("client_id", clientId);
   url.searchParams.set("redirect_uri", redirectUri);
@@ -2528,6 +2665,7 @@ router.get("/auth/apple/login", (req: Request, res: Response) => {
   url.searchParams.set("response_mode", "form_post");
   url.searchParams.set("scope", "name email");
   url.searchParams.set("state", state);
+  url.searchParams.set("nonce", oauth.nonce);
   res.redirect(url.toString());
 });
 
@@ -2567,6 +2705,13 @@ router.post("/auth/apple/callback", async (req: Request, res: Response) => {
   // Apple only sends `user` JSON on the VERY FIRST auth for this user+app pair
   const userJson  = body["user"]     ?? "";
 
+  const appleState = consumeOAuthState(req, res, "apple", body["state"], isDeployedProd());
+  if (!appleState.ok) {
+    logger.warn({ reason: appleState.reason }, "[Auth] Apple callback rejected — invalid OAuth state");
+    res.redirect(`${publicUrl}/login.html?error=invalid_state`);
+    return;
+  }
+
   if (!code) {
     const appleError = body["error"] ?? "missing_code";
     logger.warn({ appleError }, "[Auth] Apple callback — missing code");
@@ -2581,39 +2726,29 @@ router.post("/auth/apple/callback", async (req: Request, res: Response) => {
   }
 
   try {
+    let appleSub: string | undefined;
     let appleEmail: string | undefined;
-    let appleSub:   string | undefined;
 
-    // ── Step 1: verify the id_token that Apple sent in the form_post body ──────
+    const fetchAppleKeys = async () => {
+      const jwksRes = await fetchBorne("https://appleid.apple.com/auth/keys", {}, DELAIS.identite);
+      if (!jwksRes.ok) throw new Error("Apple JWKS unavailable");
+      return ((await jwksRes.json()) as { keys: Array<{ kid?: string }> }).keys;
+    };
+    const verifyOpts = { clientId, expectedNonce: appleState.record.nonce, fetchKeys: fetchAppleKeys };
+
+    // ── Step 1: id_token du formulaire — signature, iss, aud, exp et nonce ────
     if (idToken) {
-      const parts = idToken.split(".");
-      if (parts.length === 3) {
-        try {
-          const headerObj  = JSON.parse(Buffer.from(parts[0], "base64url").toString("utf8")) as { kid?: string };
-          const payloadObj = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8")) as Record<string, unknown>;
-          // Fetch Apple's public JWKS
-          const jwksRes = await fetch("https://appleid.apple.com/auth/keys");
-          if (jwksRes.ok) {
-            const jwks = await jwksRes.json() as { keys: Array<JsonWebKey & { kid?: string }> };
-            const jwk  = jwks.keys.find((k) => k.kid === headerObj.kid);
-            if (jwk) {
-              const pubKey   = createPublicKey({ key: jwk as unknown as Parameters<typeof createPublicKey>[0] & object, format: "jwk" } as Parameters<typeof createPublicKey>[0]);
-              const sigInput = Buffer.from(`${parts[0]}.${parts[1]}`);
-              const valid    = cryptoVerify("SHA256", sigInput, pubKey, Buffer.from(parts[2], "base64url"));
-              if (valid && payloadObj["aud"] === clientId) {
-                appleEmail = typeof payloadObj["email"] === "string" ? payloadObj["email"] : undefined;
-                appleSub   = typeof payloadObj["sub"]   === "string" ? payloadObj["sub"]   : undefined;
-              }
-            }
-          }
-        } catch (verifyErr) {
-          logger.warn({ err: verifyErr }, "[Auth] Apple callback — id_token verify failed (non-fatal, will try code exchange)");
-        }
+      try {
+        const ident = await verifyAppleIdToken(idToken, verifyOpts);
+        appleSub = ident.sub;
+        appleEmail = ident.email;
+      } catch (verifyErr) {
+        logger.warn({ err: verifyErr }, "[Auth] Apple callback — id_token du formulaire refuse, tentative via echange de code");
       }
     }
 
-    // ── Step 2: exchange code for tokens if we still don't have email/sub ──────
-    if (!appleEmail && !appleSub) {
+    // ── Step 2: echange de code (meme verification complete du jeton obtenu) ──
+    if (!appleEmail) {
       const teamId     = process.env["APPLE_TEAM_ID"]     ?? "";
       const keyId      = process.env["APPLE_KEY_ID"]      ?? "";
       const rawPem     = (process.env["APPLE_PRIVATE_KEY"] ?? "").replace(/\\n/g, "\n");
@@ -2624,7 +2759,7 @@ router.post("/auth/apple/callback", async (req: Request, res: Response) => {
       }
 
       const clientSecret = buildAppleClientSecret(clientId, teamId, keyId, rawPem);
-      const tokenRes     = await fetch("https://appleid.apple.com/auth/token", {
+      const tokenRes     = await fetchBorne("https://appleid.apple.com/auth/token", {
         method:  "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body:    new URLSearchParams({
@@ -2634,36 +2769,32 @@ router.post("/auth/apple/callback", async (req: Request, res: Response) => {
           grant_type:    "authorization_code",
           redirect_uri:  redirectUri,
         }),
-      });
+      }, DELAIS.identite);
       const tokens = await tokenRes.json() as { id_token?: string; error?: string; error_description?: string };
       if (!tokenRes.ok || !tokens.id_token) {
         throw new Error(`Apple token exchange failed: ${tokens.error ?? "no id_token"} — ${tokens.error_description ?? ""}`);
       }
-      // Decode payload (already issued by Apple, trust it after exchange)
-      const tp = tokens.id_token.split(".");
-      if (tp.length === 3) {
-        const pl = JSON.parse(Buffer.from(tp[1], "base64url").toString("utf8")) as Record<string, unknown>;
-        appleEmail = typeof pl["email"] === "string" ? pl["email"] : undefined;
-        appleSub   = typeof pl["sub"]   === "string" ? pl["sub"]   : undefined;
-      }
+      const ident = await verifyAppleIdToken(tokens.id_token, verifyOpts);
+      appleSub = ident.sub;
+      appleEmail = ident.email;
     }
 
-    // ── Step 3: parse `user` JSON (name + email, only on first sign-in) ────────
+    // ── Step 3: le champ `user` (client) ne fournit QUE le prenom d'affichage ──
+    // Son e-mail n'est jamais utilise : il n'est pas signe.
     let appleFirstName: string | undefined;
     if (userJson) {
       try {
-        const u = JSON.parse(userJson) as { name?: { firstName?: string }; email?: string };
-        appleFirstName = u.name?.firstName;
-        if (!appleEmail) appleEmail = u.email;
+        const u = JSON.parse(userJson) as { name?: { firstName?: string } };
+        appleFirstName = typeof u.name?.firstName === "string" ? u.name.firstName.slice(0, 80) : undefined;
       } catch { /* ignore */ }
     }
 
-    if (!appleEmail && !appleSub) {
-      throw new Error("Could not determine Apple user identity — email and sub both missing");
+    if (!appleEmail || !appleSub) {
+      throw new Error("Could not determine a verified Apple identity");
     }
 
     // Apple private-relay addresses (privaterelay.appleid.com) are valid — accept them
-    const resolvedEmail = (appleEmail ?? `${appleSub}@apple-sub.local`).toLowerCase().trim();
+    const resolvedEmail = appleEmail.toLowerCase().trim();
 
     if (!isEmailAllowed(resolvedEmail)) {
       logger.warn({ email: resolvedEmail }, "[Auth] Apple login rejected — email not on allowlist");
@@ -2714,7 +2845,7 @@ router.post("/auth/apple/callback", async (req: Request, res: Response) => {
     res.cookie("fp_token", sessionToken, {
       httpOnly: true,
       secure:   isProd,
-      sameSite: isProd ? "none" : "lax",
+      sameSite: sessionCookieSameSite(),
       maxAge:   SESSION_TTL_MS,
       path:     "/",
     });
@@ -2738,7 +2869,7 @@ router.post("/auth/dev-session", async (req: Request, res: Response) => {
   }
   const adminKey = (req.headers["x-admin-key"] as string) ?? "";
   const expectedKey = process.env["ADMIN_KEY"] ?? "";
-  if (!expectedKey || adminKey !== expectedKey) {
+  if (!expectedKey || !keysEqual(adminKey, expectedKey)) {
     res.status(401).json({ error: "Unauthorized" });
     return;
   }
@@ -2753,7 +2884,7 @@ router.post("/auth/dev-session", async (req: Request, res: Response) => {
     res.cookie("fp_token", token, {
       httpOnly: true,
       secure: isProd,
-      sameSite: isProd ? "none" : "lax",
+      sameSite: sessionCookieSameSite(),
       maxAge: SESSION_TTL_MS,
       path: "/",
     });
@@ -2774,7 +2905,7 @@ router.get("/auth/dev-login", async (req: Request, res: Response) => {
   }
   const key      = (req.query["key"] as string) ?? "";
   const expected = process.env["ADMIN_KEY"] ?? "";
-  if (!expected || key !== expected) { res.status(401).send("Unauthorized"); return; }
+  if (!expected || !keysEqual(key, expected)) { res.status(401).send("Unauthorized"); return; }
   const email    = (req.query["email"]  as string) || "test@flowpoint.pro";
   const orgId    = (req.query["orgId"]  as string) || "default";
   const role     = (req.query["role"]   as string) || "admin";
