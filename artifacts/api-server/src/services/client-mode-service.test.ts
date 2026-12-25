@@ -17,8 +17,13 @@ const mockQuery = vi.fn();
 const mockRelease = vi.fn();
 const mockConnect = vi.fn(async () => ({ query: mockQuery, release: mockRelease }));
 
+// Les lectures passent par l'executeur lie a l'organisation (withOrgDb) : simulation connect -> callback -> release.
 vi.mock("@workspace/db", () => ({
   pool: { connect: () => mockConnect() },
+  withOrgDb: async (_orgId: string, cb: (c: unknown) => Promise<unknown>) => {
+    const c = await mockConnect();
+    try { return await cb(c); } finally { c.release(); }
+  },
 }));
 
 vi.mock("../lib/logger.js", () => ({

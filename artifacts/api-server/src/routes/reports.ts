@@ -26,6 +26,9 @@ import {
 
 const router = Router();
 
+/** Refus de quota deja repondu (402) : leve DANS la transaction pour l'annuler (ROLLBACK), puis ignoree. */
+class ReportQuotaDenied extends Error { constructor() { super("REPORT_QUOTA_DENIED"); } }
+
 const REPORT_TEMPLATES = {
   seo:        { label: "Rapport SEO" },
   executive:  { label: "Rapport Exécutif" },
@@ -130,7 +133,7 @@ router.post("/reports/agency-packs/generate", requireAddon("agencyPacks", "Agenc
       const quota = await checkQuota("reports", orgId);
       if (!quota.allowed || Number(quota.limit) - Number(quota.used) < templates.length) {
         res.status(402).json({ error: "Le pack complet nécessite trois rapports disponibles.", code: "QUOTA_EXCEEDED", resource: "reports", used: quota.used, limit: quota.limit, required: templates.length });
-        return null;
+        throw new ReportQuotaDenied();
       }
       const ids: string[] = [];
       for (const template of templates) {
@@ -145,12 +148,12 @@ router.post("/reports/agency-packs/generate", requireAddon("agencyPacks", "Agenc
       if (verified.rows.length !== templates.length) throw new Error("Agency pack verification failed: expected 3 reports, found " + verified.rows.length);
       return { ids, verified: verified.rows };
     });
-    if (!outcome) return;
     const { ids, verified } = outcome;
     for (let i = 0; i < ids.length; i++) import("../services/usage-events.js").then(m => m.recordUsageEvent(orgId, "report_created")).catch(() => {});
     store.logActivity({ type: "report", label: "Pack agence créé pour " + clientName + " (3 rapports)", targetId: ids[0], targetType: "report", metadata: { pack: "agency_bundle", reportIds: ids, clientName }, orgId, userId: (req as any).orgContext?.userId || (req as any).orgContext?.email, userName: (req as any).orgContext?.name || (req as any).orgContext?.email }).catch(err => console.warn("[logActivity]", err?.message));
     res.status(201).json({ clientName, expected: templates.length, verifiedCount: verified.length, reports: verified });
   } catch (err) {
+    if (err instanceof ReportQuotaDenied) return;
     logger.error({ err, orgId }, "[reports] agency pack generation failed");
     res.status(500).json({ error: "Impossible de générer le pack agence complet." });
   }
@@ -523,12 +526,12 @@ router.post("/reports/ai-executive-summary", reportRateLimit, canWrite, requireA
     const reportName = `Synthèse exécutive IA — ${reportSubject} — ${new Date().toLocaleDateString("fr-BE")}`;
     const note = `Sujet demandé : ${reportSubject}\n\n${summary.headline}\n\n${summary.summary}\n\nPriorités :\n${summary.priorities.map(item => `• ${String(item)}`).join("\n")}\n\nMesures vérifiées :\n${JSON.stringify(measuredFacts)}`.slice(0, 6000);
     stage = "persistence";
-    const denied = await withOrgDb(orgId, async (client) => {
+    await withOrgDb(orgId, async (client) => {
       await client.query(`SELECT pg_advisory_xact_lock(hashtext($1)::bigint)`, [`${orgId}:reports`]);
       const freshQuota = await (await import("../services/billing-service.js")).checkQuota("reports", orgId);
       if (!freshQuota.allowed) {
         res.status(402).json({ error: "Limite de rapports atteinte", code: "QUOTA_EXCEEDED", used: freshQuota.used, limit: freshQuota.limit });
-        return true;
+        throw new ReportQuotaDenied();
       }
       await client.query(
         `INSERT INTO reports (id, org_id, name, type, template_key, date, pages, shared, audit_id, white_label, pdf_ready, meeting_notes_json, generation_metadata_json, date_start, date_end, created_by)
@@ -538,13 +541,12 @@ router.post("/reports/ai-executive-summary", reportRateLimit, canWrite, requireA
           (req as any).orgContext?.userId || (req as any).orgContext?.email || null,
           JSON.stringify({ source: "ai_executive", subject: reportSubject, summary })]
       );
-      return false;
     });
-    if (denied) return;
     store.logActivity({ type: "report", label: `Synthèse exécutive générée : ${reportName}`, targetId: reportId, targetType: "report", orgId, userId }).catch(() => {});
     import("../services/usage-events.js").then(m => m.recordUsageEvent(orgId, "report_created")).catch(() => {});
     res.status(201).json({ ok: true, reportId, name: reportName, templateKey: "executive", subject: reportSubject, summary, measured: measuredFacts });
   } catch (err) {
+    if (err instanceof ReportQuotaDenied) return;
     logger.error({ err, orgId, requestId, stage }, "[reports] AI executive summary failed");
     const aiFailure = stage === "ai";
     res.status(aiFailure ? 502 : 503).json({
@@ -643,7 +645,6 @@ router.post("/reports", reportRateLimit, canWrite, async (req, res) => {
   // ── Atomic quota enforcement + INSERT under pg_advisory_xact_lock ─────────
   // Blocks concurrent POST /reports for the same org from both passing the count
   // check. pg_advisory_xact_lock is transaction-level — auto-released at commit.
-  let quotaDenied = false;
   try {
     await withOrgDb(_qOrgId, async (_repCl) => {
       await _repCl.query(`SELECT pg_advisory_xact_lock(hashtext($1)::bigint)`, [`${_qOrgId}:reports`]);
@@ -658,8 +659,7 @@ router.post("/reports", reportRateLimit, canWrite, async (req, res) => {
           used: _quota.used,
           limit: _quota.limit,
         });
-        quotaDenied = true;
-        return;
+        throw new ReportQuotaDenied();
       }
 
       await _repCl.query(
@@ -673,9 +673,9 @@ router.post("/reports", reportRateLimit, canWrite, async (req, res) => {
       );
     });
   } catch (_repErr) {
+    if (_repErr instanceof ReportQuotaDenied) return;
     logger.warn({ err: _repErr, orgId: _qOrgId }, "[reports] quota/lock/insert failed — allowing report");
   }
-  if (quotaDenied) return;
 
   try {
     const r = await db(req)(`SELECT * FROM reports WHERE id=$1 AND org_id=$2`, [id, org(req)]);

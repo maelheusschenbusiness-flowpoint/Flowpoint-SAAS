@@ -77,6 +77,8 @@ vi.mock("@workspace/db", () => {
   const client = { query: vi.fn((s: string, p?: unknown[]) => fakeQuery(s, p)), release: vi.fn() };
   return {
     pool: { connect: vi.fn(async () => client), query: vi.fn((s: string, p?: unknown[]) => fakeQuery(s, p)) },
+    // store.logActivity / broadcastPlanUpdate passent desormais par withOrgDb (RLS) : meme faux client.
+    withOrgDb: vi.fn(async (_orgId: string, cb: (c: typeof client) => Promise<unknown>) => cb(client)),
     db: {}, eq: vi.fn(), desc: vi.fn(), and: vi.fn(),
   };
 });

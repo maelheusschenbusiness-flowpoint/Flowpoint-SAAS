@@ -64,3 +64,29 @@ Faisabilite : bonne mais ~2-3 j avec tests ; recommande APRES migration des clas
 - **A2** Webhooks Slack/GitHub non signes (`connectors.ts`) : evenements attribues desormais seulement si UNE organisation a le fournisseur connecte, sinon `default`. Signature a ajouter (secret par organisation).
 - **A3** Politiques `COALESCE(org_id,'default') = GUC` non sargables : voir `RLS-PERFORMANCE.md` (index ignore sans filtre explicite ; ×5-7 plus lent a 60 000 lignes, lineaire).
 - Cout reseau : `req.orgDb` = 5 allers-retours ; `BEGIN; SET LOCAL ...; SET LOCAL ROLE ...` en un message (protocole simple) en ramenerait 3 a 1 (non implemente).
+
+## 7. Lot « divers » (branche `claude/rls-mig-misc`) — CRM, integrations, overview, missions, funnels, reports, data-explorer, review/market-intel, client-mode, add-ons, billing-context, store
+
+Migre sous RLS (`withOrgDb` / executeur lie, filtre `org_id` explicite CONSERVE) : `services/crm/crm-core.ts` (19 sites ; seuls 3 restent privilegies, voir ci-dessous), `services/crm-service.ts` (5), `services/integrations-service.ts` (`createIntegration`), `routes/overview.ts` + `services/overview-service.ts` (32), `routes/missions.ts` (GET /missions : ancien contournement par `pool` retire), `routes/funnels.ts` (`assertSiteOwnership`), `routes/reports.ts` (3 transactions a verrou consultatif) + `services/reports-service.ts`, `data-explorer-service`, `review-intel-service`, `market-intel-service`, `client-mode-service`, `services/addons-service.ts` (`activateAddon`, `deactivateAddon`, `pauseMonitoringOnCancellation`), `services/store.ts` (`logActivity`, `getFilteredActivity(Page)`, `refresh`, `broadcastPlanUpdate`). Aide partagee : `lib/rls-misc-db.ts` (`orgExecutor(orgId)`, `requestExecutor(req)` ; repli SUR la RLS, jamais sur le pool).
+`billing-context.ts` et `addon-entitlement.ts` : parametre `db: Queryable = pool` (defaut PRIVILEGIE : appeles par webhooks Stripe, cron, workers) ; `routes/integrations.ts` passe l'executeur de requete.
+Nouvelle politique : `services/init-activity-logs-rls-policy.ts` (SELECT + INSERT `app_user` bornes a `app.current_org_id`, posees seulement si absentes ; cablee au demarrage).
+
+### Reste PRIVILEGIE (justifie)
+| Fichier / fonction | Justification |
+|---|---|
+| `crm-core.consumeCrmState` | callback OAuth public : l'organisation n'est connue qu'apres resolution par le hash d'un etat 256 bits a usage unique |
+| `crm-core.startCrmOAuth` (purge `DELETE ... expires_at < NOW()`) | entretien INTER-organisations sans parametre ; sous RLS elle ne purgerait que l'organisation courante |
+| `crm-core.processCrmWebhook` (SELECT portail -> org) | webhook signe HubSpot : resolution portail -> organisation AVANT contexte ; deduplication/upserts ensuite sous RLS |
+| `integrations-service.processIncomingWebhook` (SELECT jeton -> org), `dispatchEventToAllOrgs` (DISTINCT org_id) | endpoint public par jeton ; balayage multi-organisations ; la suite s'execute sous `withOrgDb(orgId)` |
+| `routes/integrations.ts` GET /integrations/templates | catalogue GLOBAL en lecture seule, desormais borne a `org_id='default'` (ne peut plus exposer un modele propre a une organisation) |
+| `billing-context.loadOrgData`, `addon-entitlement` (defaut), `overview-service` (defaut `pool`) | appelants webhooks Stripe / cron / workers sans contexte ; les appelants de requete passent `db` |
+
+### Non migre (precis)
+- `services/addons-service.ts` `getOrgAddons` (Drizzle `db`, 1 site) : Drizzle ne passe pas par `withOrgDb` ; filtre `org_id` explicite ; a convertir en requete brute.
+- `services/crm/crm-core.ts`/`overview-service` : `getGA4Overview`, `getImpressionsOverTime`, `getGA4ConversionHistory` (lot ga4/gsc, autre fichier).
+- `services/data-explorer-service.ts` sources GA4/GSC (via `ga4-service`/`gsc-service`, autre lot).
+- `services/client-mode-service.ts` `selfHealDataTables` : DDL (classe B).
+
+### Anomalies constatees (non modifiees : hors perimetre fonctionnel)
+- `data-explorer-service.queryMonitors` selectionne `response_time`, colonne absente de `monitors` : la source « monitors » renvoie toujours [] (catch interne).
+- `reports-service.listReports` selectionne `client`, colonne absente d'une base migree seule : renvoie [] ; fonctions sans appelant (code mort).
