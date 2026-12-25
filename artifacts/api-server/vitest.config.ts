@@ -388,6 +388,7 @@ export default defineConfig({
       "src/services/init-rls-coverage-policies-db.test.ts",
       "src/lib/rls-mode.test.ts",
       "src/services/users-rls-policy-db.test.ts",
+      "src/routes/team-me-security-rls-db.test.ts",
       "src/services/rls-isolation-security-db.test.ts",
       "src/routes/connectors-isolation-db.test.ts",
       "src/services/withorgdb-connection-reuse-db.test.ts",

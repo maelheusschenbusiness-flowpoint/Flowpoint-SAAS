@@ -21,6 +21,8 @@ vi.mock("@workspace/db", () => ({
       release: () => {},
     }),
   },
+  // Les operations du routeur s'executent SOUS RLS : le service recoit l'executeur lie a l'organisation.
+  withOrgDb: async (_orgId: string, cb: (c: { query: () => Promise<{ rows: unknown[] }> }) => unknown) => cb({ query: async () => ({ rows: [] }) }),
 }));
 vi.mock("../middlewares/requireAdmin.js", () => ({ requireAdmin: (_r: unknown, _s: unknown, n: () => void) => n() }));
 const svc = vi.hoisted(() => ({

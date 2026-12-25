@@ -61,6 +61,11 @@ function orgDb(req: Request): OrgDbFn {
   return fn;
 }
 
+/** Requete SOUS RLS (req.orgDb) avec lignes typees. */
+function orgQuery<T>(req: Request, sql: string, values?: unknown[]): Promise<{ rows: T[] }> {
+  return orgDb(req)(sql, values) as unknown as Promise<{ rows: T[] }>;
+}
+
 function hashToken(raw: string): string {
   return createHash("sha256").update(raw).digest("hex");
 }
@@ -143,13 +148,16 @@ async function reserveSeatAndCreateInvitation(input: {
 }): Promise<{ reserved: true; seatUsage: { used: number; limit: number; plan: string } } | {
   reserved: false; seatUsage: { used: number; limit: number; plan: string };
 }> {
-  const client = await pool.connect();
-  try {
-    await client.query("BEGIN");
+  // Capacite de sieges resolue AVANT d'ouvrir la transaction : elle ne depend pas du verrou et evite
+  // de retenir une connexion pendant qu'une seconde est demandee au pool (epuisement sous charge).
+  const entitlement = await resolveSeatEntitlement(input.orgId);
+
+  // Transaction SOUS RLS (role app_user + GUC de l'organisation). Le verrou consultatif de transaction
+  // est pris dans cette meme transaction : il serialise toujours les reservations d'une organisation.
+  return withOrgDb(input.orgId, async (client) => {
     await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [input.orgId]);
 
-    const [entitlement, membersRes, invitesRes] = await Promise.all([
-      resolveSeatEntitlement(input.orgId),
+    const [membersRes, invitesRes] = await Promise.all([
       client.query<{ n: number }>(
         ACTIVE_NON_OWNER_MEMBERS_COUNT_SQL,
         [input.orgId],
@@ -166,8 +174,8 @@ async function reserveSeatAndCreateInvitation(input: {
       plan: entitlement.plan,
     };
     if (seatUsage.used >= seatUsage.limit) {
-      await client.query("ROLLBACK");
-      return { reserved: false, seatUsage };
+      // Rien n'a ete ecrit : la transaction se termine sans effet.
+      return { reserved: false as const, seatUsage };
     }
 
     await client.query(
@@ -179,14 +187,8 @@ async function reserveSeatAndCreateInvitation(input: {
         input.tokenHash, input.invitedBy, input.expiresAt,
       ],
     );
-    await client.query("COMMIT");
-    return { reserved: true, seatUsage };
-  } catch (err) {
-    await client.query("ROLLBACK").catch(() => {});
-    throw err;
-  } finally {
-    client.release();
-  }
+    return { reserved: true as const, seatUsage };
+  });
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -204,6 +206,8 @@ publicTeamRouter.get("/team/invitations/validate", async (req: Request, res: Res
 
   const tHash = hashToken(raw);
 
+  // PRIVILEGIE VOLONTAIRE (classe B) : route PUBLIQUE, sans session ; l'organisation est DEDUITE du jeton
+  // d'invitation (hash SHA-256 a 256 bits d'entropie). Aucun contexte d'organisation n'existe avant cette lecture.
   try {
     const r = await pool.query<{
       id: string; org_id: string; email: string; role: string;
@@ -278,6 +282,9 @@ publicTeamRouter.post("/team/invitations/accept", async (req: Request, res: Resp
 
   const email  = rawEmail.toLowerCase().trim();
   const tHash  = hashToken(rawToken);
+  // PRIVILEGIE VOLONTAIRE (classe B) : route PUBLIQUE ; l'invitation (jeton + e-mail) determine l'organisation
+  // et l'utilisateur peut appartenir a une autre organisation ; la transaction ecrit `users` (aucune politique
+  // d'ecriture pour app_user, UPSERT global par e-mail) et organization_members. Rien n'est migre ici.
   const client = await pool.connect();
 
   try {
@@ -754,7 +761,7 @@ router.post("/team/invite", canAdmin, async (req: Request, res: Response) => {
   let orgName     = "FlowPoint";
   try {
     const { loadOrgSettings } = await import("../services/org-settings.js");
-    const settings = await loadOrgSettings(org);
+    const settings = await withOrgDb(org, (c) => loadOrgSettings(org, c));
     if (settings) {
       inviterName = settings.firstName ?? inviterName;
       orgName     = settings.orgName   ?? orgName;
@@ -889,6 +896,10 @@ router.patch("/team/:id", canAdmin, async (req: Request, res: Response) => {
     const m = r.rows[0];
 
     // Jalon 3 — dual-write role update to organization_members (fire-and-forget)
+    // PRIVILEGIE VOLONTAIRE (classe B, voir docs/RLS-CHEMINS-PRIVILEGIES.md) : la jointure `users` par
+    // e-mail sort du perimetre de la politique `users` (membres herites dont team_members.user_id est un
+    // e-mail) ; sous app_user l'ecriture double serait ignoree sans erreur. Reste bornee par
+    // om.organization_id = $3.
     pool.query(
       `UPDATE organization_members om
        SET role = $1, updated_at = NOW()
@@ -943,6 +954,8 @@ router.delete("/team/:id", canAdmin, async (req: Request, res: Response) => {
     // Resolve the immutable canonical UUID with the service pool before
     // entering the RLS-scoped write transaction; querying users under the
     // tenant role can be filtered even for a legitimate organization owner.
+    // PRIVILEGIE VOLONTAIRE (classe B) : jointure `users` par e-mail pour des lignes heritees dont
+    // team_members.user_id est un e-mail, hors politique `users`. Bornee par tm.org_id = $2.
     const canonicalLookup = await pool.query<{ team_user_id: string | null; canonical_user_id: string }>(
       `SELECT tm.user_id AS team_user_id, u.id AS canonical_user_id
        FROM team_members tm
@@ -957,7 +970,7 @@ router.delete("/team/:id", canAdmin, async (req: Request, res: Response) => {
     // role: legacy data can leave the true owner as a non-owner team_members
     // row, and that row must be just as protected from removal. This query
     // failing aborts the whole route (fail closed).
-    const orgOwnerRes = await pool.query<{ owner_email: string | null; owner_user_id: string | null }>(
+    const orgOwnerRes = await orgQuery<{ owner_email: string | null; owner_user_id: string | null }>(req,
       `SELECT o.owner_email, u.id::text AS owner_user_id
          FROM organizations o
          LEFT JOIN users u ON lower(u.email) = lower(o.owner_email)
@@ -1121,7 +1134,7 @@ router.post("/team/invitations/:id/resend", canAdmin, async (req: Request, res: 
   try {
     const { mailer }          = await import("../services/mailer.js");
     const { loadOrgSettings } = await import("../services/org-settings.js");
-    const settings    = await loadOrgSettings(org).catch(() => null);
+    const settings    = await withOrgDb(org, (c) => loadOrgSettings(org, c)).catch(() => null);
     const inviterName = settings?.firstName ?? "Un collègue";
     const orgName     = settings?.orgName   ?? "FlowPoint";
     const inviteUrl   = buildInviteUrl(rawToken, email);
@@ -1192,7 +1205,7 @@ router.get("/organizations", async (req: Request, res: Response) => {
   const callerRole  = req.orgContext?.role  ?? "viewer";
 
   try {
-    const currentOrg = await pool.query<{ id: string; name: string; slug: string; plan: string }>(
+    const currentOrg = await orgQuery<{ id: string; name: string; slug: string; plan: string }>(req,
       `SELECT id, COALESCE(NULLIF(name,''), id::text) AS name, slug, plan
        FROM organizations WHERE id = $1 LIMIT 1`,
       [org]
@@ -1213,7 +1226,9 @@ router.get("/organizations", async (req: Request, res: Response) => {
       });
     }
 
-    // Other orgs where this email is an active member
+    // Other orgs where this email is an active member.
+    // PRIVILEGIE VOLONTAIRE (classe B) : lecture INTER-ORGANISATIONS par e-mail (les autres organisations
+    // de l'appelant) ; la RLS la rendrait vide par construction. Filtre sur l'e-mail de la session verifiee.
     if (callerEmail) {
       const otherOrgs = await pool.query<{
         org_id: string; role: string; org_name: string; slug: string; plan: string;
@@ -1268,6 +1283,8 @@ router.post("/organizations/:id/switch", async (req: Request, res: Response) => 
   }
 
   try {
+    // PRIVILEGIE VOLONTAIRE (classe B) : verification d'appartenance a une AUTRE organisation (la cible)
+    // avant l'emission d'une session pour celle-ci ; aucun contexte d'organisation cible n'existe encore.
     const [memberRes, ownerRes, orgMemberRes] = await Promise.all([
       pool.query<{ role: string }>(
         `SELECT role FROM team_members
@@ -1360,6 +1377,8 @@ router.get("/team/contributions", async (req: Request, res: Response) => {
     // rows existing. Logs: session orgId, owner_email, owner_user_id,
     // canonical_uid (what CTE would resolve to), raw activity_log count
     // for that user, days of activity, and the userId from the session token.
+    // PRIVILEGIE VOLONTAIRE (classe B) : diagnostic qui rapproche aussi des activity_logs.org_id historiques
+    // (e-mail du proprietaire, owner_user_id) differents de l'identifiant courant : hors RLS par construction.
     try {
       const diagRes = await pool.query<{
         owner_email: string | null;
@@ -1431,6 +1450,9 @@ router.get("/team/contributions", async (req: Request, res: Response) => {
     // Step 3: merge into byUser keyed by canonical_user_id
 
     // ── Step 1: build principal map ──────────────────────────────────────────
+    // PRIVILEGIE VOLONTAIRE (classe B) : resolution d'identite par e-mail dans `users` pour des lignes
+    // heritees (team_members.user_id = e-mail) hors politique `users` : sous app_user l'identifiant
+    // canonique serait faux sans erreur. Bornee par tm.org_id / o.id = $1.
     const principalRes = await pool.query<{
       canonical_uid: string; email: string; is_owner: boolean;
     }>(
@@ -1498,7 +1520,7 @@ router.get("/team/contributions", async (req: Request, res: Response) => {
     // Use += (not Math.max) so that multiple created_by groups belonging to the
     // same owner (one UUID row + one email row) are summed, not capped.
     try {
-      const auditCounts = await pool.query<{ created_by: string | null; cnt: number }>(
+      const auditCounts = await orgQuery<{ created_by: string | null; cnt: number }>(req,
         `SELECT created_by, COUNT(*)::int AS cnt
          FROM audits
          WHERE org_id = $1${periodFilter}
@@ -1536,7 +1558,7 @@ router.get("/team/contributions", async (req: Request, res: Response) => {
     // Fix: count unattributed org missions (NULL/empty/system created_by) and
     // attribute them to the org owner as the most likely creator.
     try {
-      const missionCounts = await pool.query<{ created_by: string | null; cnt: number }>(
+      const missionCounts = await orgQuery<{ created_by: string | null; cnt: number }>(req,
         `SELECT created_by, COUNT(*)::int AS cnt
          FROM missions
          WHERE org_id = $1${periodFilter}
@@ -1577,7 +1599,7 @@ router.get("/team/contributions", async (req: Request, res: Response) => {
     // go to the explicit org owner.  Use += so multiple identity groups for the
     // same owner are summed rather than capped.
     try {
-      const reportCounts = await pool.query<{ created_by: string | null; cnt: number }>(
+      const reportCounts = await orgQuery<{ created_by: string | null; cnt: number }>(req,
         `SELECT created_by, COUNT(*)::int AS cnt
          FROM reports
          WHERE org_id = $1${periodFilter}
@@ -1638,10 +1660,8 @@ router.get("/team/streaks", async (req: Request, res: Response) => {
   const orgId = (req as OrgReq).orgId;
   if (!orgId) { res.status(401).json({ error: "Unauthorized" }); return; }
   try {
-    const tz = await getActivityTimezone(
-      (sql, values) => pool.query(sql, values),
-      orgId,
-    );
+    // user_prefs / user_activity_days : tables de l'organisation courante, lues SOUS RLS.
+    const tz = await getActivityTimezone(orgDb(req), orgId);
 
     // Get ALL active members with their canonical user UUIDs.
     // NO LIMIT — every active member's streak must be computed; capping at 50
@@ -1649,6 +1669,9 @@ router.get("/team/streaks", async (req: Request, res: Response) => {
     // Org isolation: filtered by om.organization_id = $1.
     // Prefer organization_members (new schema); fall back to team_members (legacy)
     // so invited members who haven't migrated still get a streak computed.
+    // PRIVILEGIE VOLONTAIRE (classe B) pour les trois lectures de membres/proprietaire ci-dessous : jointures
+    // `users` (prenom/nom/e-mail) pour des membres dont la ligne `users` n'est pas couverte par la politique
+    // `users` (herites). Bornees par organization_id / tm.org_id / o.id = $1.
     let memberRes = await pool.query<{ user_id: string; email: string; name: string; role: string }>(
       `SELECT DISTINCT om.user_id::text AS user_id,
               COALESCE(u.email,'') AS email,
@@ -1722,7 +1745,7 @@ router.get("/team/streaks", async (req: Request, res: Response) => {
         // Every member, including the explicit owner, uses the same canonical
         // table and their own canonical user_id.
         const streak = await computeUserStreak(
-          (sql, values) => pool.query(sql, values),
+          orgDb(req),
           orgId,
           uid,
           tz,
