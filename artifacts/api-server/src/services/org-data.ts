@@ -17,6 +17,7 @@
  * Utiliser UUID_RE pour valider orgId avant toute requête sur organizations.id.
  */
 
+import { invalidatePaidAccessCache } from "../lib/paid-access-cache.js";
 import { pool } from "@workspace/db";
 import { logger } from "../lib/logger.js";
 
@@ -276,6 +277,15 @@ export async function loadOrgData(orgId: string): Promise<OrgBillingData | null>
  * Guard : refuse toute écriture sur orgId vide ou "default".
  */
 export async function persistOrgData(orgId: string, fields: PersistOrgFields): Promise<void> {
+  try {
+    await persistOrgDataInner(orgId, fields);
+  } finally {
+    // Le verdict d'acces payant mis en cache (middlewares/requirePaidAccess) ne survit pas a une ecriture d'etat.
+    invalidatePaidAccessCache(orgId);
+  }
+}
+
+async function persistOrgDataInner(orgId: string, fields: PersistOrgFields): Promise<void> {
   if (!orgId || orgId === "default") {
     logger.error({ orgId, fields }, "[OrgData] persistOrgData: orgId invalide — écriture annulée");
     return;

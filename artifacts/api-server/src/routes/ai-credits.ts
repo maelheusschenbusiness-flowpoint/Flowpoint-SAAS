@@ -1,4 +1,5 @@
 import { Router, type Request, type Response } from "express";
+import { enforcePaidAccess } from "../middlewares/requirePaidAccess.js";
 import { getAIUsageStats, consumeAICredits, type AIFeature } from "../services/ai-engine.js";
 
 const router = Router();
@@ -66,6 +67,11 @@ router.post("/ai-credits/consume", async (req: Request, res: Response) => {
   const userId = req.userId ?? "system";
   const { feature, metadata } = req.body as { feature?: AIFeature; metadata?: Record<string, unknown> };
   if (!feature) { res.status(400).json({ error: "feature required" }); return; }
+  // /ai-credits est exempte du blocage global (achat de credits) mais CONSOMMER des credits est une action premium :
+  // abonnement requis. Sans effet en PAID_ACCESS_MODE=off|report (journalise seulement).
+  try {
+    if (!(await enforcePaidAccess(req, res))) return;
+  } catch { res.status(500).json({ error: "Failed to consume credits" }); return; }
   try {
     const result = await consumeAICredits({ feature, metadata, orgId, userId });
     res.json(result);

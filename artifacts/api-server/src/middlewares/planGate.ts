@@ -4,11 +4,17 @@
  * P0-2 FIX: All plan/feature gates now load the plan from org_settings (DB)
  * using req.orgId — never from store.me (global singleton).
  *
+ * B-03 (portage Test-Replit) : le PLAN ne suffit pas — un abonnement annule / impaye / non finalise garde sa colonne
+ * `plan`. Chaque garde (requirePlan, requireFeature, requireQuota, requireAddon, requireAddonOrFeature) consulte donc
+ * aussi enforcePaidAccess() (middlewares/requirePaidAccess.ts) : SANS EFFET en PAID_ACCESS_MODE=off|report (le verdict
+ * est seulement journalise), 402 SUBSCRIPTION_REQUIRED / SUBSCRIPTION_READ_ONLY ou 503 en mode enforce.
+ *
  * Fail-closed policy: if the plan cannot be resolved from DB in production,
  * the request is denied (402 / 403). In development, fail-open is preserved.
  */
 
 import type { Request, Response, NextFunction } from "express";
+import { enforcePaidAccess } from "./requirePaidAccess.js";
 import { pool } from "@workspace/db";
 import { logger } from "../lib/logger.js";
 import { planAtLeast, getFeature, getQuota, normalizePlan, type PlanTier, type FeatureFlags, type CoreQuotas } from "../lib/config.js";
@@ -94,7 +100,9 @@ export async function resolvePlanFromDB(req: Request): Promise<string | null> {
 /** Require a minimum plan tier to access an endpoint */
 export function requirePlan(minimumPlan: PlanTier): (req: Request, res: Response, next: NextFunction) => void {
   return (req: Request, res: Response, next: NextFunction): void => {
-    resolvePlanFromDB(req).then(plan => {
+    enforcePaidAccess(req, res).then(async ok => {
+      if (!ok) return;
+      const plan = await resolvePlanFromDB(req);
       if (plan === null) {
         // DB error in production — fail-closed
         logger.error({ url: req.url }, "[PlanGate] Plan resolution failed — denying access");
@@ -111,7 +119,9 @@ export function requirePlan(minimumPlan: PlanTier): (req: Request, res: Response
 /** Require a specific feature flag to be enabled for current plan */
 export function requireFeature(feature: keyof FeatureFlags, featureLabel?: string): (req: Request, res: Response, next: NextFunction) => void {
   return (req: Request, res: Response, next: NextFunction): void => {
-    resolvePlanFromDB(req).then(plan => {
+    enforcePaidAccess(req, res).then(async ok => {
+      if (!ok) return;
+      const plan = await resolvePlanFromDB(req);
       if (plan === null) {
         logger.error({ url: req.url, feature }, "[PlanGate] Plan resolution failed — denying access");
         res.status(503).json({ error: "Subscription status unavailable. Please try again." });
@@ -132,6 +142,9 @@ export function requireQuota(
 ): (req: Request, res: Response, next: NextFunction) => void {
   return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     const orgId = (req as { orgId?: string }).orgId ?? "default";
+    try {
+      if (!(await enforcePaidAccess(req, res))) return;
+    } catch (err) { next(err); return; }
     const resolvedPlan = await resolvePlanFromDB(req);
     if (resolvedPlan === null) {
       logger.error({ resource, orgId }, "[PlanGate] quota plan resolution failed — denying request");
@@ -191,7 +204,9 @@ export function requireAddon(
       return;
     }
 
-    resolvePlanFromDB(req).then(async plan => {
+    enforcePaidAccess(req, res).then(async ok => {
+      if (!ok) return;
+      const plan = await resolvePlanFromDB(req);
       if (plan === null) {
         res.status(503).json({ error: "Subscription status unavailable. Please try again." });
         return;
@@ -341,7 +356,9 @@ export function requireAddonOrFeature(
       return;
     }
 
-    resolvePlanFromDB(req).then(plan => {
+    enforcePaidAccess(req, res).then(async ok => {
+      if (!ok) return;
+      const plan = await resolvePlanFromDB(req);
       if (plan === null) {
         res.status(503).json({ error: "Subscription status unavailable. Please try again." });
         return;
