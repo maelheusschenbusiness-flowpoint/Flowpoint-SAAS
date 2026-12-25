@@ -6,7 +6,6 @@ import {
   getClientReports,
   getClientAudits,
 } from "../services/client-mode-service.js";
-import { pool } from "@workspace/db";
 import { mailer } from "../services/mailer.js";
 import { logger } from "../lib/logger.js";
 
@@ -74,7 +73,7 @@ router.post("/reports/:reportId/send", async (req: Request, res: Response) => {
   let reportName = "Rapport client";
   let reportUrl: string | undefined;
   try {
-    const rr = await pool.query(
+    const rr = await req.orgDb(
       `SELECT id, name, title FROM reports WHERE id=$1 AND org_id=$2 LIMIT 1`,
       [reportId, orgId]
     );

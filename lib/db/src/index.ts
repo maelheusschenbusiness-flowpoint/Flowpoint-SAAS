@@ -582,6 +582,17 @@ export async function probeAppUserRole(): Promise<void> {
   }
 }
 
+/** 42501 insufficient_privilege, 22023 invalid_parameter_value (role inexistant), 42704 undefined_object. */
+const ROLE_UNAVAILABLE_CODES = new Set(["42501", "22023", "42704"]);
+function isRoleUnavailableError(err: unknown): boolean {
+  return ROLE_UNAVAILABLE_CODES.has((err as { code?: string } | null)?.code ?? "");
+}
+
+/** Reserve aux tests : remet le drapeau colle a son etat initial (role utilisable). */
+export function __resetAppUserRoleStateForTests(): void { _appUserRoleUnavailable = false; }
+/** Etat courant (diagnostic / tests). */
+export function isAppUserRoleUnavailable(): boolean { return _appUserRoleUnavailable; }
+
 export async function withOrgDbClient<T>(
   client: PoolClient,
   orgId: string,
@@ -605,6 +616,11 @@ export async function withOrgDbClient<T>(
       try {
         await client.query("SET LOCAL ROLE app_user");
       } catch (roleErr) {
+        // Seules les erreurs de PRIVILEGE / ROLE ABSENT sont durables. Une erreur
+        // transitoire (connexion coupee, statement_timeout, pooler...) ne doit PAS
+        // basculer tout le processus en « mode GUC seul » : ce serait une
+        // desactivation silencieuse et permanente de la RLS jusqu'au redemarrage.
+        if (!isRoleUnavailableError(roleErr)) throw roleErr; // le catch exterieur fait ROLLBACK
         _appUserRoleUnavailable = true;
         console.warn(
           "[withOrgDb] SET LOCAL ROLE app_user failed — recovering transaction, GUC-only RLS mode.",
