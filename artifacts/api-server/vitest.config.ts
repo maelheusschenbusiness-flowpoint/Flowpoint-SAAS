@@ -83,6 +83,12 @@ export default defineConfig({
       "src/services/ai-economy-db.test.ts",
       "src/services/ai-usage-tracking-db.test.ts",
       "src/services/ai-usage-failclosed.test.ts",
+      // Le contournement d'authentification de developpement exige une intention (17/10/2026).
+      // C-15 : garde-fous de configuration de securite au demarrage (08/11/2026).
+      "src/middlewares/requireAuth-dev-bypass.test.ts",
+      "src/lib/security-config.test.ts",
+      // C-09 / C-13 : comparaison en temps constant + jeton en query limite au SSE (08/11/2026).
+      "src/middlewares/auth-token-hardening.test.ts",
       "src/routes/ai-classifier.test.ts",
       "src/routes/ai-chat-failclosed.test.ts",
       "src/routes/ai-chat-ratelimit.test.ts",

@@ -1,6 +1,7 @@
 import { env } from "./lib/env.js";
 import { logger } from "./lib/logger.js";
 import { getStripeKey } from "./services/stripe-factory.js";
+import { enforceSecurityConfig } from "./lib/security-config.js";
 import app from "./app.js";
 import { pool, probeAppUserRole } from "@workspace/db";
 import { initMissionsTables } from "./services/init-missions.js";
@@ -24,6 +25,9 @@ import { startPoolMonitor } from "./services/pool-monitor.js";
 import { runCriticalStartupStep, getErrorCode, getSafeErrorMessage } from "./lib/startup-retry.js";
 
 const PORT = env.PORT;
+
+// C-15 : garde-fous de configuration de securite, avant toute ouverture de port.
+enforceSecurityConfig(logger);
 
 // ── Schema health check ────────────────────────────────────────────────────────
 //

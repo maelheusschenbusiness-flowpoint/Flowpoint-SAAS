@@ -21,6 +21,7 @@ import { stableEventId } from "../lib/conversion-events.js";
 import { queueConversionEvent } from "../lib/conversion-outbox.js";
 import { enregistrerEtape, normaliserAttributionFunnel } from "../services/funnel-events.js";
 import { sessionCookieSameSite } from "../lib/session-cookie.js";
+import { keysEqual } from "../lib/auth-token.js";
 
 const router = Router();
 
@@ -2739,7 +2740,7 @@ router.post("/auth/dev-session", async (req: Request, res: Response) => {
   }
   const adminKey = (req.headers["x-admin-key"] as string) ?? "";
   const expectedKey = process.env["ADMIN_KEY"] ?? "";
-  if (!expectedKey || adminKey !== expectedKey) {
+  if (!expectedKey || !keysEqual(adminKey, expectedKey)) {
     res.status(401).json({ error: "Unauthorized" });
     return;
   }
@@ -2775,7 +2776,7 @@ router.get("/auth/dev-login", async (req: Request, res: Response) => {
   }
   const key      = (req.query["key"] as string) ?? "";
   const expected = process.env["ADMIN_KEY"] ?? "";
-  if (!expected || key !== expected) { res.status(401).send("Unauthorized"); return; }
+  if (!expected || !keysEqual(key, expected)) { res.status(401).send("Unauthorized"); return; }
   const email    = (req.query["email"]  as string) || "test@flowpoint.pro";
   const orgId    = (req.query["orgId"]  as string) || "default";
   const role     = (req.query["role"]   as string) || "admin";
