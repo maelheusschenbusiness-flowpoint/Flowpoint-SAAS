@@ -296,15 +296,30 @@ describe.skipIf(false)("isolement generique — toutes les tables org-scopees", 
       });
     })()));
     expect(bad).toEqual([]);
-    // apres : une connexion privilegiee du pool n'herite ni du role ni du GUC
-    const clients = await Promise.all(Array.from({ length: 10 }, () => pool.connect()));
-    try {
-      for (const c of clients) {
-        const r = await c.query(`SELECT current_user AS u, coalesce(current_setting('app.current_org_id', true), '') AS g`);
-        expect(r.rows[0].u).not.toBe("app_user");
-        expect(r.rows[0].g).toBe("");
-      }
-    } finally { clients.forEach((c) => c.release()); }
+    // Apres les 60 transactions concurrentes, inspecter TOUTES les connexions
+    // du pool reel (PG_POOL_MAX configurable ; TEST=6). Demander 10 clients
+    // simultanement a un pool de 6 bloquait le test et laissait les 6 allocations
+    // partielles de Promise.all empruntees. On maintient au moins 10 inspections,
+    // avec plusieurs passages si necessaire, sans relacher une seule assertion.
+    const capacity = pool.options.max ?? 6;
+    expect(capacity).toBeGreaterThan(0);
+    const rounds = Math.max(1, Math.ceil(10 / capacity));
+    let inspected = 0;
+    for (let round = 0; round < rounds; round++) {
+      const clients: PoolClient[] = [];
+      try {
+        for (let i = 0; i < capacity; i++) clients.push(await pool.connect());
+        for (const c of clients) {
+          const r = await c.query(`SELECT current_user AS u, coalesce(current_setting('app.current_org_id', true), '') AS g`);
+          expect(r.rows[0].u).not.toBe("app_user");
+          expect(r.rows[0].g).toBe("");
+          inspected += 1;
+        }
+      } finally { clients.forEach((c) => c.release()); }
+    }
+    expect(inspected).toBeGreaterThanOrEqual(10);
+    expect(pool.waitingCount).toBe(0);
+    expect(pool.totalCount - pool.idleCount).toBe(0);
   }, 60_000);
 });
 
