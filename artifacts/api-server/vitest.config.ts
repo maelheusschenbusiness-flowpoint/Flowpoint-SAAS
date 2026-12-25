@@ -47,6 +47,7 @@ export default defineConfig({
       "src/routes/betterstack-sla-route.test.ts",
       // C-16 : sonde de monitor a DNS epingle (anti-rebinding, 08/11/2026).
       "src/services/monitor-ssrf-pinned.test.ts",
+      "src/services/competitor-ssrf.test.ts",
       "src/services/executive-report-facts.test.ts",
       "src/routes/agency-packs.test.ts",
       "src/services/crm-service.test.ts",
