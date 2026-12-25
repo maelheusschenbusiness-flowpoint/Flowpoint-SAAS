@@ -67,7 +67,7 @@ function answer(sql: string, v: unknown[] = []) {
   if (/^INSERT INTO users/i.test(s)) return { rows: [{ id: "user-1" }], rowCount: 1 };
   if (/^INSERT INTO organizations/i.test(s)) {
     // Emulates ON CONFLICT (id) DO UPDATE ... fp_lid = COALESCE(organizations.fp_lid, EXCLUDED.fp_lid)
-    const id = String(v[0]); const incoming = (v[10] as string) ?? null;
+    const id = String(v[0]); const incoming = (v[11] as string) ?? null;
     const existing = orgs.get(id);
     const coalesced = /fp_lid\s*= COALESCE\(organizations\.fp_lid, EXCLUDED\.fp_lid\)/.test(s);
     orgs.set(id, { id, owner_email: String(v[6]), subscription_status: String(v[5]),
@@ -183,7 +183,10 @@ describe("D — Google login state", () => {
 
 describe("E — activation copies fp_lid to the organization", () => {
   const activate = (token: string) =>
-    activateNewSignup({ preRegToken: token, orgId: EMAIL, customerId: "cus_x", selectedPlan: "standard", isTrial: true });
+    activateNewSignup({
+      preRegToken: token, orgId: EMAIL, customerId: "cus_x", subscriptionId: "sub_fp_lid_test",
+      selectedPlan: "standard", isTrial: true, trialEndsAt: new Date("2026-11-23T00:00:00.000Z"),
+    });
 
   it("pending fp_lid → organizations.fp_lid, and the pending row is consumed", async () => {
     pending.push({ token: "t1", email: EMAIL, fp_lid: VALID, seller_id: null, consumed: false });
