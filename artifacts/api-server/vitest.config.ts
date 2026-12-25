@@ -108,6 +108,13 @@ export default defineConfig({
       // C-15 : garde-fous de configuration de securite au demarrage (08/11/2026).
       "src/middlewares/requireAuth-dev-bypass.test.ts",
       "src/lib/security-config.test.ts",
+      // #443 / #449 / #460 / #468 : parametres de requete entiers lus strictement et bornes.
+      "src/lib/query-params.test.ts",
+      "src/routes/activity-pagination.test.ts",
+      "src/routes/gsc-query-params.test.ts",
+      "src/routes/missions-pagination.test.ts",
+      // C-06 : X-Forwarded-For forge et limiteurs de debit.
+      "src/middlewares/rate-limit-xff-spoof.test.ts",
       // C-09 / C-13 : comparaison en temps constant + jeton en query limite au SSE (08/11/2026).
       "src/middlewares/auth-token-hardening.test.ts",
       "src/routes/ai-classifier.test.ts",
