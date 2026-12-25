@@ -37,7 +37,7 @@ Numéros pris côté Flowpoint : 019/020/021 = `funnel_events*` (différents de 
 | diagnostics 025/026, a09 | lecture seule | — | `migrations/diagnostics/` + `tools/migration-preflight.mjs` |
 | backup 025/026, down | — | — | `rollback/NNN_*.down.sql` (un par migration, garde-fous) |
 
-## 3. Migrations 029-035 : détail
+## 3. Migrations 029-036 : détail
 
 | N° | Fichier | Données modifiées | Verrous / durée estimée | Retour arrière |
 |---|---|---|---|---|
@@ -48,12 +48,15 @@ Numéros pris côté Flowpoint : 019/020/021 = `funnel_events*` (différents de 
 | 033 | `sso_providers_provider_nullable` | aucune (lève un NOT NULL) | ACCESS EXCLUSIVE bref | no-op volontaire |
 | 034 | `organizations_owner_email_unique` (dormante) | aucune | `CREATE INDEX CONCURRENTLY` : ni lectures ni écritures bloquées, < 1 s | `DROP INDEX CONCURRENTLY` |
 | 035 | `pending_signups_language` | aucune (colonne NULL) | ACCESS EXCLUSIVE bref | supprime la colonne (confirmation requise) |
+| 036 | `billing_details` | aucune (2 colonnes JSONB NULL : `pending_signups`, `organizations`) | ACCESS EXCLUSIVE bref, pas de réécriture | supprime les colonnes (confirmation requise ; l'adresse et le Tax ID restent chez Stripe) |
 
 **034 — comportement détaillé.** Index partiel `lower(owner_email)` hors `status='deleted'`, hors NULL et `''` (même nom/expression que Test-Replit 025). Casse ignorée ; les espaces de bord ne le sont pas (signalé par le préflight).
 - **DORMANTE par défaut** : `migrate` ne l'applique que si `FP_RECONCILE_OWNER_EMAIL_UNIQUE=apply`. Cette activation est à demander seulement après déploiement du code qui (1) prend un verrou advisory par e-mail et réutilise l'organisation existante, (2) gère l'erreur PostgreSQL 23505 aux trois chemins d'insertion (`routes/auth.ts`, `routes/public-billing.ts` finalize-checkout, `routes/stripe-webhook.ts`) : ce code est celui de Test-Replit (commit 70c82e3f, A-06), à porter par les lots 3/4. Tant que ce code n'est pas là, ne PAS activer.
 - **Doublons : aucune option pour les ignorer.** `FP_RECONCILE_OWNER_EMAIL_ON_DUPLICATE=skip` a été SUPPRIMÉE. Doublon ⇒ échec (code 1, nombre de groupes, aucun e-mail en clair), rien créé/modifié/supprimé.
 - **Jamais de DROP d'un index valide.** Index existant valide : expression, prédicat et unicité sont vérifiés (`lower(owner_email)`, `WHERE owner_email IS NOT NULL AND <> '' AND status IS DISTINCT FROM 'deleted'`) ; conforme ⇒ adopté tel quel (même oid) ; différent ⇒ erreur sans suppression. Seul un index INVALIDE du nom attendu, non en cours de construction (`pg_stat_progress_create_index`) et sous le verrou des runners, est supprimé (`DROP INDEX CONCURRENTLY`) avant recréation.
 - **Compatibilité avec le modèle multi-organisations / agence (étude).** Une même *personne* peut appartenir à plusieurs organisations (membre invité : `organization_members`, non concerné par l'index). En revanche le code Flowpoint traite l'e-mail propriétaire comme identifiant d'une seule organisation : au moins 10 recherches `WHERE lower(owner_email)=… LIMIT 1` (`admin.ts`, `public-billing.ts`, `stripe-webhook.ts`, `org-data.ts`), la création d'organisation à l'inscription la dérive de l'e-mail, et la réabonnement réutilise l'organisation. Les fonctions « agence » (portails clients, rapports) sont des sous-entités d'une organisation, pas des organisations propriétaires supplémentaires ; les organisations créées par l'admin sans e-mail ont `owner_email=''` (hors index). Conclusion : **compatible** avec le modèle actuel ; la suite complète (3 605 tests) passe avec l'index en place. Limite assumée : si le produit autorise un jour plusieurs organisations *possédées* par un même e-mail (consultant, agence multi-marques), remplacer l'index par une unicité `(lower(owner_email), <type/clé de marque>)` ou par une règle applicative — décision produit à prendre avant d'activer 034.
+
+**036 `billing_details JSONB NULL`** (collecte de facturation au paiement, `docs/portage-lot4/CONTRAT-DONNEES-FACTURATION.md`) : additive, métadonnée seule, no-op si une table est absente ; remplie uniquement par l'étape de paiement (jamais par le formulaire d'inscription). Retour arrière : `rollback/036_…down.sql` (confirmation requise).
 
 **035 `pending_signups.language TEXT NULL`** (demandée par #638) : additive, métadonnée seule, no-op si la table est absente ; NULL ⇒ le code applique la langue par défaut (anglais pour les nouveaux comptes) ; les comptes existants gardent leur langue. Retour arrière : `rollback/035_…down.sql` (confirmation requise).
 

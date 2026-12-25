@@ -1,6 +1,7 @@
 import { Router, type Request, type Response } from "express";
 import type Stripe from "stripe";
 import { subPeriodEnd } from "./billing.js";
+import { applySignupBillingDetails } from "../services/billing-details.js";
 import { applySignupLanguage, defaultOrganizationName, normalizeSignupLanguage } from "../services/signup-language.js";
 import { createHash } from "crypto";
 
@@ -943,6 +944,7 @@ export async function activateNewSignup(opts: {
 
     // Langue d'inscription -> user_prefs / organizations, sans écraser un choix existant.
     await applySignupLanguage(activateClient, { orgId: newOrgId, language: signupRow["language"] });
+    await applySignupBillingDetails(activateClient, { orgId: newOrgId, token: preRegToken });
 
     await activateClient.query(
       `UPDATE pending_signups SET consumed_at = NOW()

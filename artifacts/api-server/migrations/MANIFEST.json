@@ -51,13 +51,13 @@
       "role": "reference"
     },
     {
-      "file": "010_rls_hardening.sql",
-      "sha256": "240568a251238c67b4493c3db6e90d96ad53c060e6d024dd50c8379b8fdf44dc",
+      "file": "010_rls_hardening_clean.sql",
+      "sha256": "5fa914c3f5d35883ec04406469ff9c9cc10297209ded23a3fef961a80a47c47c",
       "role": "reference"
     },
     {
-      "file": "010_rls_hardening_clean.sql",
-      "sha256": "5fa914c3f5d35883ec04406469ff9c9cc10297209ded23a3fef961a80a47c47c",
+      "file": "010_rls_hardening.sql",
+      "sha256": "240568a251238c67b4493c3db6e90d96ad53c060e6d024dd50c8379b8fdf44dc",
       "role": "reference"
     },
     {
@@ -158,6 +158,11 @@
     {
       "file": "035_pending_signups_language.sql",
       "sha256": "16aea939dee0a2c52e7dfda66fa4f582a9d7363d9443d278131e5300dd9ced0b",
+      "role": "reconcile-runner"
+    },
+    {
+      "file": "036_billing_details.sql",
+      "sha256": "8366e0a4fc86d3727e2386d271dc391a84a17055fae9148dc5539a6be969dd6d",
       "role": "reconcile-runner"
     },
     {

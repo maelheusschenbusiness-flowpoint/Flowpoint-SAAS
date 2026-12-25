@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { requestExecutor } from "../lib/rls-misc-db.js";
+import { applySignupBillingDetails, ensureCustomerTaxId, loadBillingDetailsForSignup, stripePreferredLocale, toStripeAddress, parseBillingDetails, saveBillingDetailsForSignup, saveBillingDetailsForOrg, syncBillingDetailsToStripeCustomer } from "../services/billing-details.js";
 import { subPeriodEnd } from "./billing.js";
 import { applySignupLanguage, defaultOrganizationName, normalizeSignupLanguage } from "../services/signup-language.js";
 import { Router, type Request, type Response } from "express";
@@ -1121,6 +1123,53 @@ router.post("/public/checkout-session", publicCheckoutRateLimit, async (req: Req
   }
 });
 
+/* ── POST /public/billing-details ───────────────────────────────────────────
+   Informations de facturation saisies a l'ETAPE DE PAIEMENT (Address Element de Stripe + numero de TVA), envoyees avant
+   la confirmation du paiement : jamais dans le formulaire d'inscription a quatre champs.
+   Body : { preRegisterToken? , billingAddress: { line1, line2?, city, state?, postal_code, country }, companyName?, taxId? }
+   - validation stricte cote serveur (400 INVALID_BILLING_DETAILS + liste des champs, sans echo des valeurs) ;
+   - nouveau compte (jeton de pre-inscription valide) : persiste sur pending_signups ; le Customer Stripe (cree apres
+     confirmation du paiement) en recevra adresse, nom de facturation et Tax ID ; Customer deja ancre : mis a jour ;
+   - compte existant (session) : persiste sur organizations et met a jour le Customer Stripe.
+   Jamais bloquant pour l'essai : le paiement reste possible sans ces informations.
+   ───────────────────────────────────────────────────────────────────────── */
+router.post("/public/billing-details", publicCheckoutRateLimit, async (req: Request, res: Response) => {
+  const parsed = parseBillingDetails(req.body);
+  if (!parsed.ok) {
+    res.status(400).json({ error: "Invalid billing details.", code: "INVALID_BILLING_DETAILS", fields: parsed.fields });
+    return;
+  }
+  const details = parsed.value;
+  if (!details) { res.json({ ok: true, saved: false }); return; }
+  const token = typeof req.body?.preRegisterToken === "string" ? req.body.preRegisterToken.trim() : "";
+  try {
+    let customerId: string | null = null;
+    if (token && await isValidPreRegisterToken(token)) {
+      const r = await saveBillingDetailsForSignup(token, details);
+      if (!r.saved) { res.status(410).json({ error: "This signup has expired. Please fill in the form again." }); return; }
+      customerId = r.stripeCustomerId;
+    } else {
+      const orgId = await resolvePublicBillingOrgId(req);
+      if (!orgId || orgId === "default") { res.status(401).json({ error: "Authentication required.", code: "UNAUTHENTICATED" }); return; }
+      await saveBillingDetailsForOrg(orgId, details);
+      const { loadBillingContext } = await import("../services/billing-context.js");
+      customerId = (await loadBillingContext(orgId, requestExecutor(req as Request & { orgId?: string }))).stripeCustomerId ?? null;
+    }
+    let taxId: string = details.taxId ? "pending" : "none";
+    const stripeKey = getStripeKey();
+    if (customerId && stripeKey) {
+      try {
+        const stripe = await createStripeClient(stripeKey);
+        taxId = (await syncBillingDetailsToStripeCustomer(stripe, customerId, details)).taxIdStatus;
+      } catch (syncErr) { logger.warn({ syncErr }, "[PublicBilling] billing-details: Stripe Customer sync failed (non-fatal)"); }
+    }
+    res.json({ ok: true, saved: true, taxId });
+  } catch (err) {
+    logger.error({ err }, "[PublicBilling] billing-details failed");
+    res.status(503).json({ error: "Billing details are temporarily unavailable. Please try again." });
+  }
+});
+
 /* ─── POST /api/public/payment-intent ────────────────────────────────────
    Creates a PaymentIntent (immediate add-on charge) or a SetupIntent
    (plan-only trial — no charge today, card saved for subscription).
@@ -1219,15 +1268,18 @@ router.post("/public/payment-intent", publicCheckoutRateLimit, async (req: Reque
   /* Trial length comes from the server-validated quote — never from the browser,
      so the "due today" figure shown to the customer always matches the charge. */
   const trialDaysRemaining = quote.trialDays;
-  /* Billing address collected from the checkout-payment.html form */
-  const _rawAddr = req.body?.billingAddress && typeof req.body.billingAddress === "object" ? req.body.billingAddress : null;
-  const billingAddress = _rawAddr ? {
-    line1:       typeof _rawAddr.line1       === "string" ? _rawAddr.line1.trim()       : "",
-    line2:       typeof _rawAddr.line2       === "string" ? _rawAddr.line2.trim()       : "",
-    city:        typeof _rawAddr.city        === "string" ? _rawAddr.city.trim()        : "",
-    postal_code: typeof _rawAddr.postal_code === "string" ? _rawAddr.postal_code.trim() : "",
-    country:     typeof _rawAddr.country     === "string" ? _rawAddr.country.trim().toUpperCase() : "",
-  } : null;
+  /* Informations de facturation collectees a l'etape de paiement (Address Element + TVA) : validees cote serveur.
+     Facultatives (jamais bloquantes pour un essai) ; une saisie presente mais invalide est refusee. */
+  const _billingParsed = parseBillingDetails(req.body);
+  if (!_billingParsed.ok) {
+    res.status(400).json({ error: "Invalid billing details.", code: "INVALID_BILLING_DETAILS", fields: _billingParsed.fields });
+    return;
+  }
+  const billingDetails = _billingParsed.value;
+  if (billingDetails && preRegisterToken && !_piReqOrgId) {
+    try { await saveBillingDetailsForSignup(preRegisterToken, billingDetails); }
+    catch (_bdErr) { logger.warn({ _bdErr }, "[PublicBilling] payment-intent: billing details not persisted (non-fatal)"); }
+  }
   const stripeKey      = getStripeKey();
   const publishableKey = getPublicStripeKey(stripeKey);
 
@@ -1400,6 +1452,14 @@ router.post("/public/payment-intent", publicCheckoutRateLimit, async (req: Reque
             const _ensuredId = await _ensureForPI(_authOrgId, _authCtx, stripeKey);
             if (_ensuredId) {
               preRegCustomerId = _ensuredId;
+              if (billingDetails) {
+                // Compte existant : copie persistante + Customer Stripe (adresse, nom de facturation, Tax ID).
+                try {
+                  await saveBillingDetailsForOrg(_authOrgId, billingDetails);
+                  const _sync = await syncBillingDetailsToStripeCustomer(stripe, _ensuredId, billingDetails);
+                  logger.info({ orgId: _authOrgId, ..._sync }, "[PublicBilling] payment-intent: billing details persisted + Stripe Customer updated");
+                } catch (_bdErr) { logger.warn({ _bdErr }, "[PublicBilling] payment-intent: billing details sync failed (non-fatal)"); }
+              }
               logger.info({ customerId: preRegCustomerId, orgId: _authOrgId, hadOldId: _authCtx.stripeCustomerId },
                 "[PublicBilling] payment-intent: ensured Stripe Customer for authenticated org");
             }
@@ -2271,17 +2331,21 @@ router.post("/public/finalize-checkout", publicCheckoutRateLimit, async (req: Re
       let _fcSignupName = "";
       let _fcSignupEmail = "";
       let _fcSignupCompany = "";
+      let _fcLanguage: string | null = null;
+      /* Informations de facturation saisies au paiement (adresse, societe, Tax ID) : prioritaires. */
+      const _fcBilling = _fcPrt2 ? await loadBillingDetailsForSignup(_fcPrt2).catch(() => null) : null;
       if (_fcPrt2) {
         const { pool: _fcEnrichPool } = await import("@workspace/db");
         const _fcEnrichC = await _fcEnrichPool.connect();
         try {
           const _fcER = await _fcEnrichC.query(
-            `SELECT email, first_name, last_name, company_name
+            `SELECT email, first_name, last_name, company_name, language
              FROM pending_signups WHERE token = $1 LIMIT 1`,
             [_fcPrt2]
           );
           const _fcRow = _fcER.rows[0];
           if (_fcRow) {
+            _fcLanguage      = _fcRow.language ?? null;
             _fcSignupName    = `${_fcRow.first_name ?? ""} ${_fcRow.last_name ?? ""}`.trim() || _fcRow.company_name || "";
             _fcSignupEmail   = _fcRow.email || "";
             _fcSignupCompany = _fcRow.company_name || "";
@@ -2290,20 +2354,21 @@ router.post("/public/finalize-checkout", publicCheckoutRateLimit, async (req: Re
       }
 
       /* 3. Merge: prefer signup for name/email, PM billing_details for address */
-      const _fcFinalName    = _fcSignupName    || _fcPmBd?.name  || "";
+      const _fcFinalName    = _fcBilling?.company || _fcSignupName    || _fcPmBd?.name  || "";
       const _fcFinalEmail   = _fcSignupEmail   || _fcPmBd?.email || "";
       const _fcHasPmAddr    = !!(_fcPmAddr?.line1 && _fcPmAddr?.country);
 
+      const _fcBillingAddr = _fcBilling ? toStripeAddress(_fcBilling) : undefined;
       const _fcUpdate: Parameters<typeof stripe.customers.update>[1] = {
         invoice_settings: { default_payment_method: paymentMethodId! },
-        preferred_locales: ["fr"],
+        preferred_locales: [stripePreferredLocale(_fcLanguage)],
         ...(_fcFinalName    ? { name:        _fcFinalName    } : {}),
         ...(_fcFinalEmail   ? { email:       _fcFinalEmail   } : {}),
         ...(_fcSignupCompany ? { description: _fcSignupCompany } : {}),
         ...(_fcSellerCode ? {
           metadata: { seller_id: _fcSellerCode, seller_attribution: "ref_link" },
         } : {}),
-        ...(_fcHasPmAddr  ? {
+        ...(_fcBillingAddr ? { address: _fcBillingAddr } : _fcHasPmAddr  ? {
           address: {
             line1:       _fcPmAddr!.line1  ?? "",
             line2:       _fcPmAddr!.line2  ?? undefined,
@@ -2315,6 +2380,7 @@ router.post("/public/finalize-checkout", publicCheckoutRateLimit, async (req: Re
       };
 
       await stripe.customers.update(customerId!, _fcUpdate);
+      if (_fcBilling?.taxId) await ensureCustomerTaxId(stripe, customerId!, _fcBilling.taxId);
       logger.info({ customerId, hasPmAddr: _fcHasPmAddr, hasName: !!_fcFinalName },
         "[PublicBilling] finalize: customer enriched (Address Element + signup data)");
 
@@ -2716,6 +2782,7 @@ router.post("/public/finalize-checkout", publicCheckoutRateLimit, async (req: Re
             );
             // Langue d'inscription -> user_prefs / organizations, sans écraser un choix existant.
             await applySignupLanguage(_fcActTxC, { orgId: _fcAOrgId, language: _fcSignup["language"] });
+            await applySignupBillingDetails(_fcActTxC, { orgId: _fcAOrgId, token: preRegisterToken || intentMeta["pre_register_token"] || null });
             logger.info({ step: "FC-4c-ok" }, "[FC] step-4c: organization_members upserted");
 
             // 4d — consume pending_signup token

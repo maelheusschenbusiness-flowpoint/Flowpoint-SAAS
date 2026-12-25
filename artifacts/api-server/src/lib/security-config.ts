@@ -35,15 +35,39 @@ export function devAuthBypassAllowed(e: Env = process.env): boolean {
   return e["ALLOW_UNAUTHENTICATED_DEV"] === "true" && e["NODE_ENV"] !== "production" && !isRenderRuntime(e);
 }
 
+/** Marqueurs de plateformes d'hebergement (en plus de Render) : aucune ne doit jamais exposer /admin/test-session. */
+const HOSTED_MARKERS = [
+  "RENDER", "RENDER_SERVICE_NAME", "RENDER_EXTERNAL_URL", "RENDER_EXTERNAL_HOSTNAME", "RENDER_INSTANCE_ID",
+  "FLY_APP_NAME", "VERCEL", "K_SERVICE", "DYNO", "RAILWAY_ENVIRONMENT", "REPLIT_DEPLOYMENT",
+] as const;
+
+/** Vrai quand le processus tourne en production OU sur une plateforme d'hebergement (Render compris). */
+export function isHostedRuntime(e: Env = process.env): boolean {
+  return e["NODE_ENV"] === "production" || HOSTED_MARKERS.some((k) => Boolean(e[k]));
+}
+
+/** Vrai quand Stripe est (ou peut etre) en mode LIVE : cle live presente, ou absence de mode TEST explicite avec une cle. */
+export function isStripeLiveMode(e: Env = process.env): boolean {
+  const liveKey = /^(sk|rk|pk)_live_/;
+  const keys = [e["STRIPE_SECRET_KEY"], e["STRIPE_LIVE_API_KEY"], e["STRIPE_API_KEY"], e["STRIPE_PUBLISHABLE_KEY"], e["PUBLIC_STRIPE_API_KEY"]];
+  if (keys.some((k) => typeof k === "string" && liveKey.test(k.trim()))) return true;
+  // Mode TEST non declare alors qu'une cle de production existe : on considere LIVE (echec ferme).
+  const testMode = e["STRIPE_TEST_MODE"] === "true";
+  return !testMode && Boolean((e["STRIPE_SECRET_KEY"] || e["STRIPE_LIVE_API_KEY"] || "").trim());
+}
+
 /**
- * POST /api/admin/test-session : en production / sur Render, la route est INATTEIGNABLE (404)
- * tant que ADMIN_TEST_SESSION_ENABLED=true n'est pas pose explicitement ; meme alors,
- * ADMIN_KEY valide reste exigee et chaque emission est journalisee (sans le jeton).
- * Hors production (CI, developpement), la route reste ouverte derriere ADMIN_KEY.
+ * POST /api/admin/test-session — DESACTIVEE DEFINITIVEMENT en production (decision du proprietaire).
+ *
+ * Inconditionnellement INATTEIGNABLE (404) quand NODE_ENV=production, sur Render / toute plateforme d'hebergement, ou si
+ * Stripe est en mode LIVE : AUCUNE variable ne la reactive dans ces cas (l'ancienne ADMIN_TEST_SESSION_ENABLED=true n'y
+ * a plus aucun effet). Conservee pour les environnements ISOLES (CI, machine locale, base jetable) : il faut alors
+ * ADMIN_TEST_SESSION_ENABLED=true (variable explicite) ET une ADMIN_KEY valide ; chaque emission est journalisee
+ * (sans le jeton). Outils tools/record-*.mjs : usage reserve a ces environnements isoles.
  */
 export function adminTestSessionAllowed(e: Env = process.env): boolean {
-  const deployed = e["NODE_ENV"] === "production" || isRenderRuntime(e);
-  if (!deployed) return true;
+  if (isHostedRuntime(e)) return false;
+  if (isStripeLiveMode(e)) return false;
   return e["ADMIN_TEST_SESSION_ENABLED"] === "true";
 }
 

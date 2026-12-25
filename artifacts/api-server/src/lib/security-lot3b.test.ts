@@ -19,13 +19,17 @@ describe("resolveSessionSigningSecret : echec ferme", () => {
 });
 
 describe("adminTestSessionAllowed", () => {
-  it("ouverte hors production (CI/dev), fermee en production et sur Render sans variable explicite", () => {
-    expect(adminTestSessionAllowed({ NODE_ENV: "test" })).toBe(true);
-    expect(adminTestSessionAllowed({})).toBe(true);
+  it("fermee sans variable explicite, meme hors production ; ouverte seulement en environnement isole avec la variable", () => {
+    expect(adminTestSessionAllowed({ NODE_ENV: "test" })).toBe(false);
+    expect(adminTestSessionAllowed({})).toBe(false);
+    expect(adminTestSessionAllowed({ NODE_ENV: "test", ADMIN_TEST_SESSION_ENABLED: "true" })).toBe(true);
+    expect(adminTestSessionAllowed({ ADMIN_TEST_SESSION_ENABLED: "true" })).toBe(true);
+  });
+  it("production / hebergement : aucune variable ne la reactive (definitif) — voir security-test-session.test.ts", () => {
     expect(adminTestSessionAllowed({ NODE_ENV: "production" })).toBe(false);
     expect(adminTestSessionAllowed({ NODE_ENV: "development", RENDER: "true" })).toBe(false);
     expect(adminTestSessionAllowed({ NODE_ENV: "production", ADMIN_TEST_SESSION_ENABLED: "1" })).toBe(false);
-    expect(adminTestSessionAllowed({ NODE_ENV: "production", ADMIN_TEST_SESSION_ENABLED: "true" })).toBe(true);
+    expect(adminTestSessionAllowed({ NODE_ENV: "production", ADMIN_TEST_SESSION_ENABLED: "true" })).toBe(false);
   });
 });
 

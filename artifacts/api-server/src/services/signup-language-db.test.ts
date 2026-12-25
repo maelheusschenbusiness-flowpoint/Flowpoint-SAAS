@@ -2,7 +2,7 @@
  * Langue d'inscription — PostgreSQL reel (CI). Donnees de test uniques, nettoyees.
  * Ignore sans DATABASE_URL.
  */
-import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, vi, afterAll } from "vitest";
 import { randomUUID } from "node:crypto";
 
 vi.mock("@workspace/db", async (importOriginal) => importOriginal<typeof import("@workspace/db")>());
@@ -33,9 +33,6 @@ describe.skipIf(!HAS_DB)("langue d'inscription (DB)", async () => {
     try { await c.query("BEGIN"); await fn(c); await c.query("COMMIT"); } finally { c.release(); }
   }
 
-  beforeAll(async () => {
-    await pool.query(`ALTER TABLE pending_signups ADD COLUMN IF NOT EXISTS language TEXT`);
-  });
   afterAll(async () => {
     await pool.query(`DELETE FROM pending_signups WHERE token = ANY($1)`, [tokens]);
     await pool.query(`DELETE FROM user_prefs WHERE org_id = ANY($1)`, [orgs]);

@@ -37,7 +37,6 @@ vi.mock("../services/seat-entitlement.js", () => ({
 }));
 
 import { pool, withOrgDb } from "@workspace/db";
-import { initPhase1Users } from "../services/init-phase1-users.js";
 import { ensureOrganizationsTenantPolicy } from "../services/init-organizations-rls-policy.js";
 import { ensureUsersTenantPolicy } from "../services/init-users-rls-policy.js";
 import { dbContext } from "../middlewares/dbContext.js";
@@ -78,7 +77,6 @@ function appFor(orgId: string, role = "owner", email = "own-a@rlsmt.test") {
 }
 
 beforeAll(async () => {
-  await initPhase1Users();
   const c = await pool.connect();
   try {
     await c.query("GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO app_user");

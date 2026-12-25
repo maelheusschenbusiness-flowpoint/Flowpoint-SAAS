@@ -629,16 +629,14 @@ router.get("/admin/db-check", async (req: Request, res: Response): Promise<void>
 });
 
 // ── POST /api/admin/test-session ──────────────────────────────────────────────
-// Creates a short-lived (1h) test session for org "default" (admin role).
-// Returns the token so automated tests can authenticate against production.
-// Token is revoked automatically when it expires.
-// SECURITE : en production / sur Render la route est fermee (404) sauf si
-// ADMIN_TEST_SESSION_ENABLED=true est pose explicitement ; ADMIN_KEY valide
-// reste exigee dans tous les cas, et chaque emission est journalisee (sans jeton).
-// Suppression definitive : decision du proprietaire en attente.
+// Cree une session de test de courte duree (1 h max) pour l'organisation indiquee (role admin par defaut).
+// DESACTIVEE DEFINITIVEMENT EN PRODUCTION : 404 inconditionnel quand NODE_ENV=production, sur Render / tout
+// hebergement, ou si Stripe est en mode LIVE (lib/security-config.ts adminTestSessionAllowed) — aucune variable ne la
+// reactive la. Reservee aux environnements ISOLES (CI, local, base jetable) : ADMIN_TEST_SESSION_ENABLED=true +
+// ADMIN_KEY valide ; chaque emission est journalisee (sans jeton).
 router.post("/admin/test-session", async (req: Request, res: Response): Promise<void> => {
   if (!adminTestSessionAllowed()) {
-    logger.warn({ ip: clientIp(req) }, "[Admin] test-session refusee : desactivee en production (ADMIN_TEST_SESSION_ENABLED absent)");
+    logger.warn({ ip: clientIp(req) }, "[Admin] test-session refusee : route reservee aux environnements isoles (jamais en production / hebergement / Stripe LIVE)");
     res.status(404).json({ ok: false, error: "Not found" });
     return;
   }

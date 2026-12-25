@@ -123,6 +123,13 @@ try {
       EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='pending_signups' AND column_name='language') AS c`);
   add("INFO", "035 pending_signups.language", !ps.t ? "table absente : no-op" : ps.c ? "deja presente (no-op)" : "absente : sera ajoutee (NULL, sans reecriture)");
 
+  // 036 : billing_details (pending_signups, organizations)
+  const bd = await one(`SELECT
+      to_regclass('public.pending_signups') IS NOT NULL AS ps_t, to_regclass('public.organizations') IS NOT NULL AS org_t,
+      EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='pending_signups' AND column_name='billing_details') AS ps_c,
+      EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='organizations' AND column_name='billing_details') AS org_c`);
+  add("INFO", "036 billing_details", `pending_signups : ${!bd.ps_t ? "table absente (no-op)" : bd.ps_c ? "deja presente" : "sera ajoutee (NULL)"} ; organizations : ${!bd.org_t ? "table absente (no-op)" : bd.org_c ? "deja presente" : "sera ajoutee (NULL)"}`);
+
   // 033 : sso_providers
   if (t.sso) {
     const p = await one(`SELECT is_nullable FROM information_schema.columns WHERE table_schema='public' AND table_name='sso_providers' AND column_name='provider'`);

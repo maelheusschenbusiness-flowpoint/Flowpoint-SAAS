@@ -18,7 +18,7 @@
  *  I. ancien contrat : un compte `pending` historique reprend sans 409 et est activé normalement.
  * Ignoré sans DATABASE_URL.
  */
-import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, vi, afterAll } from "vitest";
 import express from "express";
 import cookieParser from "cookie-parser";
 import request from "supertest";
@@ -88,18 +88,6 @@ describe.skipIf(!HAS_DB)("lot 4b — pré-inscription sans compte (PostgreSQL r�
       selectedPlan: "standard", isTrial: true, trialEndsAt: new Date(Date.now() + 14 * 86400_000),
     });
 
-  beforeAll(async () => {
-    // Les tables users / organization_members sont créées par le démarrage (idempotent), pas par `migrate`.
-    const { initPhase1Users } = await import("../services/init-phase1-users.js");
-    await initPhase1Users();
-    // Prérequis posés au démarrage en production (non créés par `migrate`) : posés ici de façon idempotente.
-    await pool.query(`ALTER TABLE organizations ADD COLUMN IF NOT EXISTS current_period_end TIMESTAMPTZ`);
-    await pool.query(`CREATE TABLE IF NOT EXISTS checkout_post_tokens (
-      token_hash TEXT PRIMARY KEY, stripe_session_id TEXT UNIQUE NOT NULL, stripe_event_id TEXT, org_id TEXT NOT NULL,
-      email TEXT NOT NULL, pre_register_token TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      expires_at TIMESTAMPTZ NOT NULL DEFAULT NOW() + INTERVAL '15 minutes')`);
-    await pool.query(`ALTER TABLE pending_signups ADD COLUMN IF NOT EXISTS language TEXT`);
-  });
   afterAll(async () => {
     const low = emails.map((e) => e.toLowerCase());
     const orgs = (await pool.query(`SELECT id::text id FROM organizations WHERE lower(owner_email) = ANY($1)`, [low])).rows.map((r) => r.id as string);

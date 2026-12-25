@@ -105,6 +105,7 @@ async function prodLikeDb(): Promise<{ url: string; pool: pg.Pool; snap: () => P
 const ids = RECONCILE_MIGRATIONS.map((m) => m.id);
 const exists = async (pool: pg.Pool, sql: string) => (await pool.query(sql)).rows[0]?.x;
 const downs: Array<[string, string[]]> = [
+  ["036_billing_details.down.sql", ["-v", "confirm_drop_billing_details=yes"]],
   ["035_pending_signups_language.down.sql", ["-v", "confirm_drop_pending_signups_language=yes"]],
   ["034_organizations_owner_email_unique.down.sql", []],
   ["033_sso_providers_provider_nullable.down.sql", []],
@@ -436,6 +437,30 @@ describe("serialisation, interruption et 034", () => {
       if (psqlOk) {
         psql(d.url, "035_pending_signups_language.down.sql", ["-v", "confirm_drop_pending_signups_language=yes"]);
         expect(await exists(d.pool, `SELECT count(*)::int AS x FROM information_schema.columns WHERE table_name='pending_signups' AND column_name='language'`)).toBe(0);
+      }
+    } finally { await d.done(); }
+  }, 60_000);
+});
+
+describe("036 billing_details (collecte de facturation au paiement)", () => {
+  it("036 ajoute pending_signups.billing_details et organizations.billing_details (NULL), sans toucher aux donnees ; retour arriere confirme", async (ctx) => {
+    if (!canCreate) return ctx.skip();
+    const d = await prodLikeDb();
+    try {
+      await d.pool.query(`CREATE TABLE pending_signups (token TEXT PRIMARY KEY, email TEXT NOT NULL)`);
+      await d.pool.query(`INSERT INTO pending_signups VALUES ('t1','a@b.fr')`);
+      const orgsBefore = (await d.pool.query(`SELECT count(*)::int AS n FROM organizations`)).rows[0].n;
+      await applyReconcileMigrations(d.pool, { dir: MIG_DIR, only: ids.filter((i) => i.includes("036")) });
+      expect((await d.pool.query(`SELECT token, email, billing_details FROM pending_signups`)).rows).toEqual([{ token: "t1", email: "a@b.fr", billing_details: null }]);
+      expect((await d.pool.query(`SELECT count(*)::int AS n FROM organizations WHERE billing_details IS NOT NULL`)).rows[0].n).toBe(0);
+      expect((await d.pool.query(`SELECT count(*)::int AS n FROM organizations`)).rows[0].n).toBe(orgsBefore);
+      // rejeu : sans effet
+      const replay = await applyReconcileMigrations(d.pool, { dir: MIG_DIR, only: ids.filter((i) => i.includes("036")) });
+      expect(replay.every((r) => r.outcome === "already-applied")).toBe(true);
+      if (psqlOk) {
+        expect(() => psql(d.url, "036_billing_details.down.sql")).toThrow(); // refuse sans confirmation
+        psql(d.url, "036_billing_details.down.sql", ["-v", "confirm_drop_billing_details=yes"]);
+        expect(await exists(d.pool, `SELECT count(*)::int AS x FROM information_schema.columns WHERE column_name='billing_details' AND table_name IN ('pending_signups','organizations')`)).toBe(0);
       }
     } finally { await d.done(); }
   }, 60_000);

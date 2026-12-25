@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type Stripe from "stripe";
+import { ensureCustomerTaxId, parseBillingDetails, stripePreferredLocale, toStripeAddress, type BillingDetails } from "./billing-details.js";
 
 type PendingSignup = {
   email: string;
@@ -11,6 +12,9 @@ type PendingSignup = {
   city: string | null;
   postal_code: string | null;
   stripe_customer_id: string | null;
+  /** Saisie validee de l'etape de paiement (migration 036) : prioritaire sur les colonnes historiques. */
+  billing_details?: Record<string, unknown> | null;
+  language?: string | null;
 };
 
 function stableKey(value: string): string {
@@ -45,15 +49,29 @@ export async function ensurePendingSignupStripeCustomer(
     const reader = await pool.connect();
     let signup: PendingSignup | undefined;
     try {
-      const result = await reader.query<PendingSignup>(
-        `SELECT email, first_name, last_name, company_name, country, address,
-                city, postal_code, stripe_customer_id
-           FROM pending_signups
-          WHERE token = $1
-          LIMIT 1`,
-        [preRegisterToken],
-      );
-      signup = result.rows[0];
+      try {
+        const result = await reader.query<PendingSignup>(
+          `SELECT email, first_name, last_name, company_name, country, address,
+                  city, postal_code, stripe_customer_id, billing_details, language
+             FROM pending_signups
+            WHERE token = $1
+            LIMIT 1`,
+          [preRegisterToken],
+        );
+        signup = result.rows[0];
+      } catch (e) {
+        // Colonnes billing_details / language absentes (migrations 035-036 non appliquees) : lecture historique.
+        if ((e as { code?: string })?.code !== "42703") throw e;
+        const result = await reader.query<PendingSignup>(
+          `SELECT email, first_name, last_name, company_name, country, address,
+                  city, postal_code, stripe_customer_id
+             FROM pending_signups
+            WHERE token = $1
+            LIMIT 1`,
+          [preRegisterToken],
+        );
+        signup = result.rows[0];
+      }
     } finally {
       reader.release();
     }
@@ -124,11 +142,22 @@ export async function ensurePendingSignupStripeCustomer(
       `${signup.first_name ?? ""} ${signup.last_name ?? ""}`.trim() ||
       signup.company_name ||
       signup.email;
+    // Informations de facturation saisies au paiement : nom de facturation (societe), adresse complete, Tax ID.
+    let billing: BillingDetails | null = null;
+    if (signup.billing_details && typeof signup.billing_details === "object") {
+      const parsed = parseBillingDetails({
+        billingAddress: signup.billing_details, companyName: signup.billing_details["company"], taxId: signup.billing_details["taxId"],
+      });
+      if (parsed.ok) billing = parsed.value;
+    }
+    const billingAddress = billing ? toStripeAddress(billing) : undefined;
     const customerUpdate: Parameters<typeof stripe.customers.update>[1] = {
-      name: displayName,
-      preferred_locales: ["fr"],
-      ...(signup.company_name ? { description: signup.company_name } : {}),
-      ...(signup.address || signup.city || signup.country
+      name: billing?.company || displayName,
+      preferred_locales: [stripePreferredLocale(signup.language)],
+      ...(signup.company_name || billing?.company ? { description: billing?.company || signup.company_name || undefined } : {}),
+      ...(billingAddress
+        ? { address: billingAddress }
+        : signup.address || signup.city || signup.country
         ? {
             address: {
               line1: signup.address ?? "",
@@ -159,6 +188,8 @@ export async function ensurePendingSignupStripeCustomer(
     if (Object.keys(customerUpdate).length > 0) {
       await stripe.customers.update(customerId, customerUpdate);
     }
+    // Tax ID (numero de TVA) : ajoute une seule fois, jamais bloquant.
+    if (billing?.taxId) await ensureCustomerTaxId(stripe, customerId, billing.taxId);
 
     // Ancrage conditionnel : reussit si la ligne est vide, deja sur ce Customer,
     // ou encore sur la valeur lue au depart. Sinon, un autre processus a ancre

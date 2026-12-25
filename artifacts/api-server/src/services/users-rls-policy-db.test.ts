@@ -33,9 +33,7 @@ beforeAll(async () => {
   try {
     const has = await c.query("SELECT 1 FROM pg_roles WHERE rolname = 'app_user'");
     if (has.rowCount === 0) await c.query("CREATE ROLE app_user NOLOGIN");
-    await c.query(`CREATE TABLE IF NOT EXISTS users (
-      id UUID NOT NULL PRIMARY KEY DEFAULT gen_random_uuid(), email TEXT NOT NULL UNIQUE,
-      first_name TEXT, last_name TEXT)`);
+    // `users` est creee par `pnpm run migrate` (schema canonique) : aucune fixture factice.
     await c.query("GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO app_user");
     for (const t of ["users", "organizations", "team_members"]) await c.query(`ALTER TABLE public.${t} ENABLE ROW LEVEL SECURITY`);
     try { await c.query("SET ROLE app_user"); await c.query("RESET ROLE"); roleUsable = true; } catch { roleUsable = false; }

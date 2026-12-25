@@ -25,6 +25,7 @@ export default defineConfig({
       "src/services/rls-backend-only-classification.test.ts",
       "src/services/inbound-webhook-signature.test.ts",
       "src/lib/security-lot3b.test.ts",
+      "src/routes/security-test-session.test.ts",
       "src/services/stripe-factory.test.ts",
       "src/routes/stripe-webhook-secret-test-seul.test.ts",
       "src/routes/stripe-webhook-signature.test.ts",
@@ -552,6 +553,10 @@ export default defineConfig({
       "src/services/org-data-colonnes-absentes.test.ts",
       // Revue ChatGPT #641 : preuve de paiement exigee avant `active` (identifiant d'abonnement seul insuffisant).
       "src/lib/subscription-state-preuve.test.ts",
+      // Facturation collectee a l'etape de paiement (adresse, societe, TVA) : validation, persistance, Customer Stripe simule.
+      "src/services/billing-details.test.ts",
+      "src/services/billing-details-db.test.ts",
+      "src/tests/checkout-billing-front.test.ts",
       "src/lib/paid-access-enforce-anchor.test.ts",
       "src/middlewares/paid-access-get-side-effects.test.ts",
       "src/services/billing-context-preuve-db.test.ts",

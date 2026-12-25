@@ -12,7 +12,7 @@
  *  F. limitation de débit conservée (429 au-delà de 10 requêtes / 15 min par IP).
  * Ignoré sans DATABASE_URL.
  */
-import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, vi, afterAll } from "vitest";
 import express from "express";
 import cookieParser from "cookie-parser";
 import request from "supertest";
@@ -45,9 +45,6 @@ describe.skipIf(!HAS_DB)("lot 4 — inscription 4 champs (PostgreSQL réel)", as
   const row = async (email: string) =>
     (await pool.query(`SELECT * FROM pending_signups WHERE lower(email)=lower($1) AND consumed_at IS NULL`, [email])).rows[0];
 
-  beforeAll(async () => {
-    await pool.query(`ALTER TABLE pending_signups ADD COLUMN IF NOT EXISTS language TEXT`);
-  });
   afterAll(async () => {
     await pool.query(`DELETE FROM pending_signups WHERE lower(email) = ANY($1)`, [emails.map(e => e.toLowerCase())]);
     await pool.query(`DELETE FROM users WHERE lower(email) = ANY($1)`, [emails.map(e => e.toLowerCase())]);

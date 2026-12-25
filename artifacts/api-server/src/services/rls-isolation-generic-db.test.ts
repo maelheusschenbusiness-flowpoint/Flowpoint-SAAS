@@ -356,11 +356,8 @@ describe("tentatives d'acces croise explicites — tables critiques", () => {
 
   it("users : non expose (seule la ligne du proprietaire de l'org courante est lisible), aucune ecriture", async (ctx) => {
     if (!roleUsable) return ctx.skip();
-    // `users` est creee par l'initialisation du serveur, pas par les migrations (CI) : le banc cree SA fixture
-    // (meme forme que users-rls-policy-db.test.ts) et pose les politiques reellement attendues, sans dependre
-    // de l'ordre des fichiers ni neutraliser le garde-fou « aucun test ignore involontairement ».
-    await pool.query(`CREATE TABLE IF NOT EXISTS users (
-      id UUID NOT NULL PRIMARY KEY DEFAULT gen_random_uuid(), email TEXT NOT NULL UNIQUE, first_name TEXT, last_name TEXT)`);
+    // `users` est creee par `pnpm run migrate` (schema canonique) : aucune fixture factice ; le banc pose seulement les
+    // politiques reellement attendues (comme le demarrage de l'application).
     await pool.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON public.users TO app_user`);
     await pool.query(`ALTER TABLE public.users ENABLE ROW LEVEL SECURITY`);
     await pool.query(`ALTER TABLE public.organizations ENABLE ROW LEVEL SECURITY`);

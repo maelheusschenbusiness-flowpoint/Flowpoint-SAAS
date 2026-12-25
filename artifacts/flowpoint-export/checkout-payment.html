@@ -100,6 +100,13 @@
 
     /* ── Stripe elements ── */
     #fp-payment-element { margin-bottom: 18px; }
+    #fp-address-element { margin-bottom: 14px; }
+    .fp-section-title { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--text-muted); margin: 4px 0 8px; }
+    .fp-field { margin-bottom: 14px; }
+    .fp-field label { display: block; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--text-muted); margin-bottom: 6px; }
+    .fp-field input { width: 100%; box-sizing: border-box; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--border); background: transparent; color: inherit; font-size: 14px; }
+    .fp-field input:focus { outline: none; border-color: var(--blue); box-shadow: 0 0 0 3px rgba(37,99,235,.15); }
+    .fp-field small { display: block; margin-top: 5px; font-size: 11.5px; color: var(--text-muted); }
 
     /* ── Alert ── */
     .fp-alert { display: none; border-radius: 10px; padding: 12px 14px; font-size: 13px; line-height: 1.5; margin-bottom: 14px; }
@@ -158,10 +165,25 @@
   <!-- Payment + Address -->
   <div class="fp-card" id="fp-payment-card">
 
-    <!-- Payment Element -->
     <div class="fp-card-title">Informations de paiement</div>
     <div id="fp-trial-note" class="fp-trial-note" style="display:none"></div>
     <div class="fp-alert fp-alert-error" id="fp-alert"></div>
+
+    <!-- Facturation : collectee ICI (étape de paiement), jamais dans le formulaire d'inscription à 4 champs -->
+    <div class="fp-section-title" id="fp-billing-title">Adresse de facturation</div>
+    <div class="fp-field">
+      <label for="fp-company" id="fp-company-label">Raison sociale (facultatif)</label>
+      <input id="fp-company" type="text" maxlength="150" autocomplete="organization" />
+    </div>
+    <div id="fp-address-element" role="group" aria-label="Adresse de facturation"></div>
+    <div class="fp-field" id="fp-vat-field" style="display:none">
+      <label for="fp-vat" id="fp-vat-label">N° de TVA intracommunautaire (facultatif)</label>
+      <input id="fp-vat" type="text" maxlength="24" autocomplete="off" inputmode="text" placeholder="FR12345678901" />
+      <small id="fp-vat-help">Pour une facture avec autoliquidation de la TVA (entreprise de l'UE).</small>
+    </div>
+
+    <!-- Payment Element -->
+    <div class="fp-section-title" id="fp-pay-title">Moyen de paiement</div>
     <div id="fp-payment-element" role="group" aria-label="Informations de paiement"></div>
 
     <span id="fp-pay-desc" hidden>Confirme et finalise votre abonnement FlowPoint. Paiement sécurisé par Stripe.</span>
@@ -202,8 +224,60 @@
 
   /* ── État ── */
   var quote         = null;   /* devis serveur — seule source de montants */
-  var stripe, elements;
+  var stripe, elements, addressElement;
   var _paymentReady = false;
+
+  /* ── Facturation (etape de paiement) : libelles selon la langue de l'interface (anglais par defaut) ── */
+  function _isFr() { try { return window.fpResolveLanguage && window.fpResolveLanguage() === 'fr'; } catch (e) { return false; } }
+  function tr(fr, en) { return _isFr() ? fr : en; }
+  (function localizeBillingBlock() {
+    function set(id, fr, en) { var el = document.getElementById(id); if (el) el.textContent = tr(fr, en); }
+    set('fp-billing-title', 'Adresse de facturation', 'Billing address');
+    set('fp-company-label', 'Raison sociale (facultatif)', 'Company name (optional)');
+    set('fp-vat-label', 'N° de TVA intracommunautaire (facultatif)', 'VAT number (optional)');
+    set('fp-vat-help', 'Pour une facture avec autoliquidation de la TVA (entreprise de l\'UE).', 'For a VAT-exempt (reverse-charge) invoice if you are an EU business.');
+    set('fp-pay-title', 'Moyen de paiement', 'Payment method');
+  })();
+  /* Pays pour lesquels un numero de TVA / Tax ID est pertinent (UE, Royaume-Uni, Suisse, Norvege). */
+  var VAT_COUNTRIES = ['AT','BE','BG','CY','CZ','DE','DK','EE','GR','ES','FI','FR','HR','HU','IE','IT','LT','LU','LV','MT','NL','PL','PT','RO','SE','SI','SK','GB','CH','NO'];
+  function toggleVatField(country) {
+    var box = document.getElementById('fp-vat-field');
+    if (!box) return;
+    box.style.display = country && VAT_COUNTRIES.indexOf(String(country).toUpperCase()) !== -1 ? 'block' : 'none';
+  }
+  /* Envoie les informations de facturation au serveur (validation stricte cote serveur). Retourne null si OK, sinon un message. */
+  async function saveBillingDetails(addr, preRegToken) {
+    var vatEl = document.getElementById('fp-vat');
+    var vatBox = document.getElementById('fp-vat-field');
+    var vat = vatEl && vatBox && vatBox.style.display !== 'none' ? String(vatEl.value || '').trim() : '';
+    var payload = {
+      preRegisterToken: preRegToken || undefined,
+      companyName: String((document.getElementById('fp-company') || {}).value || '').trim() || undefined,
+      billingAddress: {
+        line1: addr.address.line1, line2: addr.address.line2 || undefined, city: addr.address.city,
+        state: addr.address.state || undefined, postal_code: addr.address.postal_code, country: addr.address.country,
+      },
+    };
+    if (vat) payload.taxId = { value: vat };
+    var r;
+    try {
+      r = await fetch('/api/public/billing-details', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify(payload) });
+    } catch (e) { return null; /* reseau : jamais bloquant, l'adresse part aussi dans billing_details de la confirmation */ }
+    if (r.status === 400) {
+      var body = {}; try { body = await r.json(); } catch (e) {}
+      var f = (body.fields || []).indexOf('taxId') !== -1
+        ? tr('Le numéro de TVA semble invalide (format : code pays + chiffres, ex. FR12345678901).', 'The VAT number looks invalid (country code + digits, e.g. FR12345678901).')
+        : tr('Adresse de facturation invalide. Vérifiez les champs.', 'Invalid billing address. Please check the fields.');
+      return f;
+    }
+    return null; /* 2xx, 410, 5xx : le paiement n'est jamais bloque par la sauvegarde des informations de facturation */
+  }
+  function currentPreRegToken() {
+    var t = '';
+    try { t = sessionStorage.getItem('fp_pre_reg_token') || ''; } catch (e) {}
+    if (!t) { try { var st = JSON.parse(localStorage.getItem('fp_pre_reg_token') || 'null'); if (st && st.token && st.exp > Date.now()) t = st.token; } catch (e) {} }
+    return t;
+  }
   var _payBtnLabel  = 'Confirmer →';
   var _mode         = 'setup';
   function authHeaders() {
@@ -371,7 +445,7 @@
         plan:             plan,
         addons:           addons,
         preRegisterToken: preRegToken,
-        billingAddress:   null,
+        /* L'adresse est saisie apres la creation de l'intent (Address Element) : envoyee a /api/public/billing-details. */
       })
     });
 
@@ -456,9 +530,26 @@
     }
     var paymentElement;
     try {
+      /* Adresse de facturation (Address Element, mode billing) : collectee a l'etape de paiement. Elle est envoyee au
+         serveur (/api/public/billing-details) puis transmise a Stripe comme billing_details ; le Payment Element ne la
+         redemande donc pas (fields.billingDetails 'never'). */
+      var _adDefaults = {};
+      if (data.defaultValues && data.defaultValues.name)    _adDefaults.name = data.defaultValues.name;
+      if (data.defaultValues && data.defaultValues.country) _adDefaults.address = { country: data.defaultValues.country };
+      addressElement = elements.create('address', {
+        mode: 'billing',
+        fields: { phone: 'never' },
+        defaultValues: Object.keys(_adDefaults).length ? _adDefaults : undefined,
+      });
+      addressElement.mount('#fp-address-element');
+      addressElement.on('change', function (ev) {
+        var c = ev && ev.value && ev.value.address && ev.value.address.country;
+        toggleVatField(c);
+      });
       paymentElement = elements.create('payment', {
         layout: { type: 'tabs', defaultCollapsed: false },
         wallets: { googlePay: 'never', applePay: 'never' },
+        fields: { billingDetails: { name: 'never', address: 'never' } },
         defaultValues: Object.keys(_peDefaultValues).length ? _peDefaultValues : undefined,
       });
       paymentElement.mount('#fp-payment-element');
@@ -502,18 +593,33 @@
 
     var mode      = this.getAttribute('data-mode') || 'payment';
     var returnUrl = window.location.origin + '/checkout-return.html';
+    function _resetBtn() {
+      setLoading(false, mode === 'payment' ? 'Payer ' + eur(quote ? quote.totalMinor : 0) + ' →' : 'Démarrer l\'essai gratuit →');
+    }
 
     try {
+      /* 1. Adresse de facturation (Address Element) : obligatoire a ce stade (facture, Stripe Tax). */
+      var addr = addressElement ? await addressElement.getValue() : null;
+      if (!addr || !addr.complete || !addr.value || !addr.value.address) {
+        showAlert(tr('Complétez l\'adresse de facturation (pays, adresse, ville, code postal).', 'Please complete the billing address (country, address, city, postal code).'));
+        _resetBtn();
+        return;
+      }
+      var saveError = await saveBillingDetails(addr.value, currentPreRegToken());
+      if (saveError) { showAlert(saveError); _resetBtn(); return; }
+      var _companyVal = String((document.getElementById('fp-company') || {}).value || '').trim();
+      var billingDetailsForStripe = { name: _companyVal || addr.value.name || undefined, address: addr.value.address };
+
       var result;
       if (mode === 'payment') {
         result = await stripe.confirmPayment({
           elements: elements,
-          confirmParams: { return_url: returnUrl },
+          confirmParams: { return_url: returnUrl, payment_method_data: { billing_details: billingDetailsForStripe } },
         });
       } else {
         result = await stripe.confirmSetup({
           elements: elements,
-          confirmParams: { return_url: returnUrl },
+          confirmParams: { return_url: returnUrl, payment_method_data: { billing_details: billingDetailsForStripe } },
         });
       }
       if (result.error) {

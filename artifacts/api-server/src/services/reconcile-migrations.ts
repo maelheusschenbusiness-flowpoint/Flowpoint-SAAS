@@ -32,6 +32,7 @@ export const RECONCILE_MIGRATIONS: readonly ReconcileMigration[] = [
   { id: "reconcile-033-sso-providers-provider-nullable", file: "033_sso_providers_provider_nullable.sql", transactional: true },
   { id: "reconcile-034-organizations-owner-email-unique", file: "034_organizations_owner_email_unique.sql", transactional: false },
   { id: "reconcile-035-pending-signups-language", file: "035_pending_signups_language.sql", transactional: true },
+  { id: "reconcile-036-billing-details", file: "036_billing_details.sql", transactional: true },
 ];
 
 export const OWNER_EMAIL_INDEX = "organizations_owner_email_active_uniq";

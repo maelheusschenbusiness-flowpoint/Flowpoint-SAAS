@@ -17,7 +17,7 @@ beforeEach(() => { vi.clearAllMocks(); mod._resetAccessConfigLogs(); });
 describe("PAID_ACCESS_MODE : le defaut est `report`", () => {
   it("DEFAUT = report, aucune activation d'enforce par defaut (aucune variable, vide, blanche, production)", () => {
     expect(mod.DEFAULT_PAID_ACCESS_MODE).toBe("report");
-    for (const e of [{}, { PAID_ACCESS_MODE: "" }, { PAID_ACCESS_MODE: "  " }, { ...PROD }, { ...PROD, PAID_ACCESS_MODE: "" }, { NODE_ENV: "test" }]) {
+    for (const e of <Record<string, string>[]>[{}, { PAID_ACCESS_MODE: "" }, { PAID_ACCESS_MODE: "  " }, { ...PROD }, { ...PROD, PAID_ACCESS_MODE: "" }, { NODE_ENV: "test" }]) {
       expect(mod.getPaidAccessMode(env(e))).toBe("report");
     }
     expect(mod.getPaidAccessMode(env({ PAID_ACCESS_MODE: "valeur-inconnue" }))).toBe("report");
