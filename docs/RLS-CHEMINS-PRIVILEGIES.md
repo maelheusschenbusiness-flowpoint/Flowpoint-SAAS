@@ -64,3 +64,17 @@ Faisabilite : bonne mais ~2-3 j avec tests ; recommande APRES migration des clas
 - **A2** Webhooks Slack/GitHub non signes (`connectors.ts`) : evenements attribues desormais seulement si UNE organisation a le fournisseur connecte, sinon `default`. Signature a ajouter (secret par organisation).
 - **A3** Politiques `COALESCE(org_id,'default') = GUC` non sargables : voir `RLS-PERFORMANCE.md` (index ignore sans filtre explicite ; ×5-7 plus lent a 60 000 lignes, lineaire).
 - Cout reseau : `req.orgDb` = 5 allers-retours ; `BEGIN; SET LOCAL ...; SET LOCAL ROLE ...` en un message (protocole simple) en ramenerait 3 a 1 (non implemente).
+
+## 7. Lot IA (`routes/ai.ts`, `services/ai-prefs.ts`, `ai-economy.ts`, `ai-engine.ts`) — branche `claude/rls-mig-ai`
+Migres sous RLS (filtre `org_id` explicite conserve) : `routes/ai.ts` (≈40 sites : historique, config, `/ai/actions`, revendication `confirm` de la proposition « reclamee », timeline, `/ai/audit`, `/ai/seo`, `/ai/reports`, contexte `buildFlowpointContext` y compris les deux lectures Drizzle `audits`/`monitors`, langue de l'organisation, ecriture de l'historique `persistChatMessage`) via `req.orgDb` / `reqDb(req)` ; `loadOrgAIPrefs`, `selectOptimalModel`, `loadOrgEconomyThresholds` acceptent un `db: Queryable = pool` (requetes : executeur lie ; workers `automation-service`, `mission-engine`, `keyword-engine` : defaut prive, inchange) ; `ai-engine` : `triggerAIAlert` et `enqueueAiUsageOutbox` en `withOrgDb`, suppression / replanification des lignes de la file en `withOrgDb(org de la ligne)`. Le bail d'operation et l'enregistrement d'usage (`ai_usage_logs`, `ai_monthly_usage`) etaient deja sous `withOrgDb`.
+
+Reste PRIVILEGIE, justifie :
+| Acces | Pourquoi |
+|---|---|
+| `ai-engine.resolveCanonicalOrgUuid` (`organizations` par `owner_email`) | resolution e-mail → organisation, anterieure a tout contexte (comme le webhook Stripe) ; ne renvoie que l'identifiant |
+| `ai-engine.ensureAiUsageOutboxTable` | DDL (creation de table + politiques), hors contexte d'organisation |
+| `ai-engine.processAiUsageOutboxOnce` : `SELECT ... WHERE next_retry_at <= NOW()` | balayage multi-organisations d'un worker ; le rejeu, la suppression et la replanification de chaque ligne passent en `withOrgDb` |
+| `routes/ai.ts` : 3 lectures `psi_cache` (`buildFlowpointContext`, `/ai/audit`, `/ai/seo`) | cache PSI PARTAGE, cle `(url, strategy)`, ecrit par `pagespeed-service` sans `org_id` (valeur par defaut) : sous `app_user` ces lignes seraient invisibles pour toute organisation (perte silencieuse des problemes PSI du contexte IA). Borne par la jointure `audits.org_id = $org` |
+| `routes/ai.ts` : 2 lectures `information_schema.tables` | catalogue systeme, aucune donnee d'organisation |
+
+Anomalie corrigee : `ai_usage_pending_writes` etait creee avec `org_isolation USING (org_id = current_setting('app.org_id'))` ; ce GUC n'est jamais positionne (l'application utilise `app.current_org_id`) : sous `app_user`, tout INSERT de la file de compensation de facturation IA etait refuse jusqu'a ce que `init-rls-migration` repasse (au redemarrage suivant). `services/init-ai-usage-pending-writes-rls-policy.ts` retire cette politique et pose les 4 politiques `tenant_*` standard ; appelee a la creation de la table et au demarrage du worker. Test : `services/ai-rls-isolation-db.test.ts`. Non migres (hors lot) : `agent/*` (`executeTool`, `undoAction`, `createNavigationProposal`, `resolveEffectivePermissions`), `resolvePlanFromDB`, `loadOrgData` appeles depuis `routes/ai.ts`.
