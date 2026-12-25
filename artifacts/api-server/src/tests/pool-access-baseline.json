@@ -1,6 +1,5 @@
 {
   "middlewares/dbContext.ts": 1,
-  "middlewares/planGate.ts": 5,
   "routes/admin.ts": 101,
   "routes/ai.ts": 5,
   "routes/audit.ts": 2,

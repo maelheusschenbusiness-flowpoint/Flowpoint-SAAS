@@ -15,7 +15,7 @@
 
 import type { Request, Response, NextFunction } from "express";
 import { enforcePaidAccess } from "./requirePaidAccess.js";
-import { pool } from "@workspace/db";
+import { orgScopedDb } from "../lib/org-scoped-queryable.js";
 import { logger } from "../lib/logger.js";
 import { planAtLeast, getFeature, getQuota, normalizePlan, type PlanTier, type FeatureFlags, type CoreQuotas } from "../lib/config.js";
 import { planRequired, quotaExceeded } from "../lib/response.js";
@@ -48,18 +48,15 @@ export async function resolvePlanFromDB(req: Request): Promise<string | null> {
     logger.warn({ orgIdShape: orgId.includes("@") ? "email" : "non-uuid" },
       "[PlanGate] non-UUID orgId — routing to org_settings only (legacy session)");
     try {
-      const client = await pool.connect();
-      try {
-        const legacy = await client.query<{ plan: string }>(
-          `SELECT plan FROM org_settings WHERE org_id = $1 LIMIT 1`,
-          [orgId],
-        );
-        return legacy.rows.length > 0
-          ? (legacy.rows[0].plan || "standard").toLowerCase()
-          : "standard";
-      } finally {
-        client.release();
-      }
+      // Lecture SOUS RLS : executeur lie a l'organisation de la session verifiee (orgId).
+      const client = orgScopedDb(orgId);
+      const legacy = await client.query<{ plan: string }>(
+        `SELECT plan FROM org_settings WHERE org_id = $1 LIMIT 1`,
+        [orgId],
+      );
+      return legacy.rows.length > 0
+        ? (legacy.rows[0].plan || "standard").toLowerCase()
+        : "standard";
     } catch (err) {
       logger.error({ err }, "[PlanGate] org_settings fallback failed for non-UUID orgId");
       if (isProd()) return null;
@@ -68,28 +65,25 @@ export async function resolvePlanFromDB(req: Request): Promise<string | null> {
   }
 
   try {
-    const client = await pool.connect();
-    try {
-      // Source primaire : organizations
-      const r = await client.query<{ plan: string }>(
-        `SELECT plan FROM organizations WHERE id = $1 LIMIT 1`,
-        [orgId],
-      );
-      if (r.rows.length > 0) {
-        return (r.rows[0].plan || "standard").toLowerCase();
-      }
-      // Fallback : org_settings pour les comptes legacy
-      const legacy = await client.query<{ plan: string }>(
-        `SELECT plan FROM org_settings WHERE org_id = $1 LIMIT 1`,
-        [orgId],
-      );
-      if (legacy.rows.length > 0) {
-        return (legacy.rows[0].plan || "standard").toLowerCase();
-      }
-      return "standard";
-    } finally {
-      client.release();
+    // Lectures SOUS RLS (executeur lie a l'organisation de la session verifiee) : seule sa propre ligne est visible.
+    const client = orgScopedDb(orgId);
+    // Source primaire : organizations
+    const r = await client.query<{ plan: string }>(
+      `SELECT plan FROM organizations WHERE id = $1 LIMIT 1`,
+      [orgId],
+    );
+    if (r.rows.length > 0) {
+      return (r.rows[0].plan || "standard").toLowerCase();
     }
+    // Fallback : org_settings pour les comptes legacy
+    const legacy = await client.query<{ plan: string }>(
+      `SELECT plan FROM org_settings WHERE org_id = $1 LIMIT 1`,
+      [orgId],
+    );
+    if (legacy.rows.length > 0) {
+      return (legacy.rows[0].plan || "standard").toLowerCase();
+    }
+    return "standard";
   } catch (err) {
     logger.error({ err, orgId }, "[PlanGate] Échec résolution plan depuis DB");
     if (isProd()) return null;
@@ -220,16 +214,11 @@ export function requireAddon(
       // la bascule de matrice conservent les inclusions qu'elles avaient (jamais retirées).
       if (GRANDFATHERED_INCLUDED_ADDONS[plan]?.has(addonKey)) {
         try {
-          const gClient = await pool.connect();
-          try {
-            const g = await gClient.query<{ created_at: string | Date | null }>(
-              `SELECT created_at FROM organizations WHERE id = $1 LIMIT 1`,
-              [orgId],
-            );
-            if (g.rows.length > 0 && isGrandfatheredOrg(g.rows[0].created_at)) { next(); return; }
-          } finally {
-            gClient.release();
-          }
+          const g = await orgScopedDb(orgId).query<{ created_at: string | Date | null }>(
+            `SELECT created_at FROM organizations WHERE id = $1 LIMIT 1`,
+            [orgId],
+          );
+          if (g.rows.length > 0 && isGrandfatheredOrg(g.rows[0].created_at)) { next(); return; }
         } catch (gErr) {
           logger.warn({ gErr }, "[PlanGate] grandfathering lookup failed — falling back to org_addons check");
         }
@@ -237,16 +226,11 @@ export function requireAddon(
 
       // Check 2: purchased in org_addons
       try {
-        const client = await pool.connect();
-        try {
-          const r = await client.query<{ active: boolean }>(
-            `SELECT active FROM org_addons WHERE org_id = $1 AND addon_key = $2 LIMIT 1`,
-            [orgId, addonKey],
-          );
-          if (r.rows.length > 0 && r.rows[0].active) { next(); return; }
-        } finally {
-          client.release();
-        }
+        const r = await orgScopedDb(orgId).query<{ active: boolean }>(
+          `SELECT active FROM org_addons WHERE org_id = $1 AND addon_key = $2 LIMIT 1`,
+          [orgId, addonKey],
+        );
+        if (r.rows.length > 0 && r.rows[0].active) { next(); return; }
       } catch (err) {
         logger.error({ err, addonKey, orgId }, "[PlanGate] requireAddon DB query failed");
         if (isProd()) {
@@ -295,16 +279,11 @@ export async function resolveOrgAddonEntitlement(orgId: string, addonKey: string
     value = "granted";
   } else {
     try {
-      const client = await pool.connect();
-      try {
-        const r = await client.query<{ active: boolean }>(
-          `SELECT active FROM org_addons WHERE org_id = $1 AND addon_key = $2 LIMIT 1`,
-          [orgId, addonKey],
-        );
-        if (r.rows.length > 0 && r.rows[0].active) value = "granted";
-      } finally {
-        client.release();
-      }
+      const r = await orgScopedDb(orgId).query<{ active: boolean }>(
+        `SELECT active FROM org_addons WHERE org_id = $1 AND addon_key = $2 LIMIT 1`,
+        [orgId, addonKey],
+      );
+      if (r.rows.length > 0 && r.rows[0].active) value = "granted";
     } catch (err) {
       logger.error({ err, addonKey, orgId }, "[PlanGate] resolveOrgAddonEntitlement DB query failed");
       return isProd() ? "unavailable" : "granted";
