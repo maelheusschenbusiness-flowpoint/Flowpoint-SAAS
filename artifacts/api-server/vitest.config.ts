@@ -63,6 +63,11 @@ export default defineConfig({
       "src/lib/file-validation-corrections.test.ts",
       "src/services/funnel-events.test.ts",
       "src/services/funnel-transactionnel-db.test.ts",
+      // Reconciliation des migrations Test-Replit -> Flowpoint (029+) : base simulant la production,
+      // aucune perte, rejeu, retour arriere, doublons owner_email, numerotation, schema reel de production.
+      "src/services/reconcile-migrations-db.test.ts",
+      "src/services/migrations-numbering.test.ts",
+      "src/services/prod-schema-compat-db.test.ts",
       "src/tests/checkout-payment-echec-mesure.test.ts",
       // Attribution fine Instagram (UTM) : route, webhook, agregats admin.
       "src/routes/attribution-utm-db.test.ts",

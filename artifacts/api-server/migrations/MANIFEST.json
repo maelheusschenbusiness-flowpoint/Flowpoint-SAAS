@@ -1,0 +1,169 @@
+{
+  "_doc": "Fichiers de migration FIGES. Une entree existante ne se modifie jamais (voir docs/MIGRATIONS-RECONCILIATION.md). Roles: migrate-ts = lu par migrate.ts a chaque execution ; reconcile-runner = applique une fois par reconcile-migrations.ts (registre schema_migrations) ; reference = trace historique, executee par rien.",
+  "grandfatheredDuplicateNumbers": [
+    "010",
+    "014"
+  ],
+  "files": [
+    {
+      "file": "001_auth_tables.sql",
+      "sha256": "288a110104aafd8ebe6d7fb2d862252b1ea9cfbda8fc89542ee1fc56faa509e0",
+      "role": "reference"
+    },
+    {
+      "file": "002_dashboard_tables.sql",
+      "sha256": "73424d54fb7aa67033b16844b74120cb68d1a247368dd7457efeee7524fd192a",
+      "role": "reference"
+    },
+    {
+      "file": "003_fix_monitors_notifications.sql",
+      "sha256": "ab7ce9977d1f9f236dedfcbc6e72a358ca78f51b19d682081b72e354c0ad771d",
+      "role": "reference"
+    },
+    {
+      "file": "004_org_settings_activity_logs.sql",
+      "sha256": "74fe21ffb344f9d3cfd0fee7bb12270d940d8254a88d8a7978000ba17a76ca97",
+      "role": "reference"
+    },
+    {
+      "file": "005_missing_tables.sql",
+      "sha256": "28f22cc801e84ed619e14efe46d256c1c08623a9009130c32178123e1a2b4e4f",
+      "role": "migrate-ts"
+    },
+    {
+      "file": "006_location.sql",
+      "sha256": "49232d5ba3e7bb1820e1d82a15bb48980745ea78a0cfe28655d188a339114289",
+      "role": "reference"
+    },
+    {
+      "file": "007_missing_tables_2.sql",
+      "sha256": "f3be8cbe8afee9debe8a98698989d67750be6e2842315560c737f2a61e5bc7b4",
+      "role": "reference"
+    },
+    {
+      "file": "008_automation_missions.sql",
+      "sha256": "87f705bf35d1fa542b7cffffcb459ad9143807b449f2ea4d6339710e0ef12ca2",
+      "role": "reference"
+    },
+    {
+      "file": "009_ai_credit_purchases.sql",
+      "sha256": "21dc537709062464a4b017ff48c0298a661b8b01cfefe3194736fd9a0acaabe2",
+      "role": "reference"
+    },
+    {
+      "file": "010_rls_hardening.sql",
+      "sha256": "240568a251238c67b4493c3db6e90d96ad53c060e6d024dd50c8379b8fdf44dc",
+      "role": "reference"
+    },
+    {
+      "file": "010_rls_hardening_clean.sql",
+      "sha256": "5fa914c3f5d35883ec04406469ff9c9cc10297209ded23a3fef961a80a47c47c",
+      "role": "reference"
+    },
+    {
+      "file": "011_app_user.sql",
+      "sha256": "1e933a0931eec0b7354f1bb82e4fbf47a4033588019fdf793bcdd1f49eda7054",
+      "role": "reference"
+    },
+    {
+      "file": "012_supabase_rls_tenant_isolation.sql",
+      "sha256": "639c246eda957b686e4bc65ab2e5da9728b4287fc8a2767fcbf9bb952169947a",
+      "role": "reference"
+    },
+    {
+      "file": "013_supabase_cloud_rls.sql",
+      "sha256": "1aef8e470a233306f0b5d00ed398ad9f3dc3b3a93c4f501aaa348de91a575763",
+      "role": "reference"
+    },
+    {
+      "file": "014_ai_monthly_usage_columns.sql",
+      "sha256": "504182eeb17fb11f09037c656caa98b97fec10476a91ea9d68092f5075ac6b2e",
+      "role": "reference"
+    },
+    {
+      "file": "014_rls_new_tables.sql",
+      "sha256": "2854f057528d90eba287a3f6437a0c5e40a6752d09480cdd2f72ef9cc99b61e8",
+      "role": "reference"
+    },
+    {
+      "file": "015_fix_google_oauth_states_rls.sql",
+      "sha256": "1f56b001b42ef686d2b519431dea569db542bc76bc5061df06cf093907d91521",
+      "role": "reference"
+    },
+    {
+      "file": "016_ai_recommendations.sql",
+      "sha256": "74119439c86ff50b9159f9bca0d27cd118d627151a8ceef4032bef467c288c54",
+      "role": "reference"
+    },
+    {
+      "file": "017_drop_users_id_fkey.sql",
+      "sha256": "76f5c39613ad3bd79994c88a73d9e126081ad088d8086cda970dc3091a12317a",
+      "role": "reference"
+    },
+    {
+      "file": "018_seller_financial_ledger.sql",
+      "sha256": "489346b6a389821dfd098bc377b4138950f2d10e537cf9cd057520e15167c44e",
+      "role": "reference"
+    },
+    {
+      "file": "019_funnel_events.sql",
+      "sha256": "c47e1d0134dd0f6f4d9957ff78db4306998e2c49cd13d883acdc8a420668cdbe",
+      "role": "migrate-ts"
+    },
+    {
+      "file": "020_funnel_events_utm.sql",
+      "sha256": "1a17a6575e3d7a351aae5622194beacc830a72543a4388fb88dfd0af4c33bcdd",
+      "role": "migrate-ts"
+    },
+    {
+      "file": "021_funnel_events_etapes_transactionnelles.sql",
+      "sha256": "5d0038ec14c048c482c7b994162380bc2979b3d12de897239dc684249a624bd5",
+      "role": "migrate-ts"
+    },
+    {
+      "file": "024_bs_monitor_ownership.sql",
+      "sha256": "c84b5bbde0174ff765e9c923c345f15469c6d1ae87b799e520a20d4ac9767617",
+      "role": "reference"
+    },
+    {
+      "file": "029_organizations_billing_state_columns.sql",
+      "sha256": "98287a535effe5322123cb1a2cacfb2bba71bf0c5d517fcfb056ffdae0024234",
+      "role": "reconcile-runner"
+    },
+    {
+      "file": "030_organizations_past_due_since.sql",
+      "sha256": "42163106c5d8be494535086b74b044bb9e00cc040b5e7aeacb4a0a293adbd1a6",
+      "role": "reconcile-runner"
+    },
+    {
+      "file": "031_ai_credit_refunds.sql",
+      "sha256": "210ae7c06ec24b21e044235c9906f72ad0a42421f1253b666f6ffff545834484",
+      "role": "reconcile-runner"
+    },
+    {
+      "file": "032_ai_usage_logs_idempotency_org_scope.sql",
+      "sha256": "7d95614f663cbcfa7264c4d1fd15029875b01a9df680401609ce5fbef6adfdd4",
+      "role": "reconcile-runner"
+    },
+    {
+      "file": "033_sso_providers_provider_nullable.sql",
+      "sha256": "521c8dd6b0b17503b806fea83f284967205eb43aa71701b306a4f2d138a7854f",
+      "role": "reconcile-runner"
+    },
+    {
+      "file": "034_organizations_owner_email_unique.sql",
+      "sha256": "0bb0477df614eb48feb872686865ee726d08d405711ef64b8646e593fd2db8b7",
+      "role": "reconcile-runner"
+    },
+    {
+      "file": "035_pending_signups_language.sql",
+      "sha256": "16aea939dee0a2c52e7dfda66fa4f582a9d7363d9443d278131e5300dd9ced0b",
+      "role": "reconcile-runner"
+    },
+    {
+      "file": "20260720_align_team_and_organization_schema.sql",
+      "sha256": "380ee4e5024e7c57dc09ff4de04f3f9cfe7191e3fd8ee06509609ec65e474eea",
+      "role": "reference"
+    }
+  ]
+}
