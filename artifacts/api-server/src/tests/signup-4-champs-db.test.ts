@@ -68,7 +68,8 @@ describe.skipIf(!HAS_DB)("lot 4 — inscription 4 champs (PostgreSQL réel)", as
       expect([p.country, p.address, p.city, p.postal_code]).toEqual([null, null, null, null]);
       expect(p.language).toBe("de");
       const u = await pool.query(`SELECT status FROM users WHERE lower(email)=lower($1)`, [email]);
-      expect(u.rows[0]?.status).toBe("pending");
+      // Pré-inscription = ligne pending_signups uniquement : AUCUN utilisateur avant paiement / essai.
+      expect(u.rows).toHaveLength(0);
     });
     it.each([["fr-FR", "fr"], ["pt-BR", "pt-br"], ["xx", "en"], ["", "en"], [undefined, "en"], ["<script>", "en"]])(
       "langue %s → %s (liste fermée)", async (raw, want) => {
@@ -124,16 +125,18 @@ describe.skipIf(!HAS_DB)("lot 4 — inscription 4 champs (PostgreSQL réel)", as
       expect(r.body.error).toBe("Temporary email addresses are not accepted.");
       expect(await row(email)).toBeUndefined();
     });
-    it("doublon : compte actif → 409 + redirection login ; compte « pending » → reprise autorisée", async () => {
+    it("doublon : compte actif → 409 + redirection login ; inscription en cours → reprise (même jeton)", async () => {
       const active = mail("c2"); emails.push(active);
       await pool.query(`INSERT INTO users (id, email, status) VALUES ($1,$2,'active')`, [randomUUID(), active]);
       const r = await post({ firstName: "A", lastName: "B", email: active, language: "en" });
       expect(r.status).toBe(409);
       expect(r.body.redirectTo).toBe("/login.html");
       const pend = mail("c3"); emails.push(pend);
-      expect((await post({ firstName: "A", lastName: "B", email: pend, language: "en" })).status).toBe(200);
+      const first = await post({ firstName: "A", lastName: "B", email: pend, language: "en" });
+      expect(first.status).toBe(200);
       const again = await post({ firstName: "A2", lastName: "B2", email: pend, language: "es" });
       expect(again.status).toBe(200);
+      expect(again.body.preRegisterToken).toBe(first.body.preRegisterToken);
       const rows = await pool.query(`SELECT first_name, language FROM pending_signups WHERE lower(email)=lower($1) AND consumed_at IS NULL`, [pend]);
       expect(rows.rows).toEqual([{ first_name: "A2", language: "es" }]);
     });
@@ -156,7 +159,7 @@ describe.skipIf(!HAS_DB)("lot 4 — inscription 4 champs (PostgreSQL réel)", as
         const token = r.body.preRegisterToken as string;
         process.env["TEST_MAIL_DIR"] = MAIL_DIR; process.env["ENABLE_TEST_MAILER"] = "true";
         const { activateNewSignup } = await import("../routes/stripe-webhook.js");
-        await activateNewSignup({ preRegToken: token, orgId: email, selectedPlan: "standard", isTrial: false });
+        await activateNewSignup({ preRegToken: token, orgId: email, selectedPlan: "standard", isTrial: false, subscriptionId: `sub_fake_${lang}` });
         const org = (await pool.query(`SELECT id::text AS id, name, language FROM organizations WHERE lower(owner_email)=lower($1)`, [email])).rows[0];
         expect(org).toBeTruthy();
         expect(org.language).toBe(lang);
@@ -194,7 +197,7 @@ describe.skipIf(!HAS_DB)("lot 4 — inscription 4 champs (PostgreSQL réel)", as
       const email = mail("g1"); emails.push(email);
       const r = await post({ firstName: "Old", lastName: "Client", email, companyName: "Société Ancienne SARL", country: "FR", address: "1 rue X", city: "Paris", postalCode: "75001" });
       const { activateNewSignup } = await import("../routes/stripe-webhook.js");
-      await activateNewSignup({ preRegToken: r.body.preRegisterToken, orgId: email, selectedPlan: "standard", isTrial: false });
+      await activateNewSignup({ preRegToken: r.body.preRegisterToken, orgId: email, selectedPlan: "standard", isTrial: false, subscriptionId: "sub_fake_g1" });
       const org = (await pool.query(`SELECT id::text AS id, name, language FROM organizations WHERE lower(owner_email)=lower($1)`, [email])).rows[0];
       expect(org.language).toBe("en");
       expect(org.name).toBe("Société Ancienne SARL"); // société fournie : conservée
