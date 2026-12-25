@@ -76,6 +76,9 @@ export default defineConfig({
       "src/lib/startup-retry.test.ts",
       "src/startup-bootstrap.test.ts",
       "src/tests/pdf_white_label.test.ts",
+      // C-04 : garde d'ecriture par defaut + inventaire des routes non-GET.
+      "src/tests/write-role-guard.test.ts",
+      "src/tests/write-role-inventory.test.ts",
       "src/tests/session_restore_precedence.test.ts",
       "src/tests/signup-session-dashboard-refresh.test.ts",
       // P0 anti-double-facturation : un checkout = un abonnement.
