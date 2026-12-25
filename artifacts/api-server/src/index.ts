@@ -19,6 +19,7 @@ import { initBehavioralCroTables } from "./services/init-behavioral-cro-tables.j
 import { loadBehavioralCorsAllowlist } from "./routes/behavioral.js";
 import { initCrmTables } from "./services/init-crm-tables.js";
 import { initGbpPostingTables } from "./services/init-gbp-posting-tables.js";
+import { assertMigrationsIntact } from "./services/reconcile-migrations.js";
 import { startBackgroundJobs } from "./services/background-jobs.js";
 import { startPoolMonitor } from "./services/pool-monitor.js";
 import { runCriticalStartupStep, getErrorCode, getSafeErrorMessage } from "./lib/startup-retry.js";
@@ -340,6 +341,16 @@ async function main() {
       .catch((err: unknown) => {
         logger.warn({ err }, "[startup] init-data-tables step failed (non-fatal)");
       });
+    // Mode strict (FP_MIGRATIONS_STRICT=1) : refuse de demarrer si un fichier de migration enregistre au registre
+    // schema_migrations a ete modifie apres application (docs/MIGRATIONS-RECONCILIATION.md). Inactif par defaut.
+    if (process.env["FP_MIGRATIONS_STRICT"] === "1") {
+      try {
+        await assertMigrationsIntact(pool, new URL("../migrations/", import.meta.url));
+      } catch (err: unknown) {
+        logger.error({ err }, "[startup] FP_MIGRATIONS_STRICT : migration modifiee apres application — arret");
+        process.exit(1);
+      }
+    }
     await runCriticalStartupStep("init-gbp-posting-tables", initGbpPostingTables)
       .catch((err: unknown) => {
         logger.warn({ err }, "[startup] init-gbp-posting-tables step failed (non-fatal)");

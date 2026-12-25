@@ -27,6 +27,7 @@ import { initMonitorsTables }    from "./services/init-monitors.js";
 import { initDataTables }        from "./services/init-data-tables.js";
 import { initAiMigration }       from "./services/init-ai-migration.js";
 import { runCanonicalSystemSeeds } from "./services/canonical-system-seeds.js";
+import { applyReconcileMigrations, bootstrapLegacyLedger } from "./services/reconcile-migrations.js";
 
 function section(label: string) {
   console.log("\n" + "─".repeat(60));
@@ -182,6 +183,32 @@ async function migrate() {
     console.log(`  ✓ global connectors   : ${seeded.connectors}`);
   } catch (err: any) {
     console.error(`  ✗ canonical system seeds failed: ${err.message}`);
+    process.exit(1);
+  }
+
+  // ── 14. Reconciliation Test-Replit -> Flowpoint (migrations additives 029+) ─────
+  // Voir docs/MIGRATIONS-RECONCILIATION.md. En PRODUCTION (NODE_ENV=production) rien n'est applique
+  // sans FP_RECONCILE_MIGRATIONS=apply : par defaut on liste seulement l'etat (mode report).
+  section("[14/14] Reconciliation migrations (029+)");
+  try {
+    const explicit = process.env["FP_RECONCILE_MIGRATIONS"];
+    const mode: "apply" | "report" =
+      explicit === "apply" ? "apply"
+      : explicit === "off" || explicit === "report" ? "report"
+      : process.env["NODE_ENV"] === "production" ? "report" : "apply";
+    if (mode === "report") console.log("  (mode report : aucune migration appliquee ; FP_RECONCILE_MIGRATIONS=apply pour appliquer)");
+    const strict = process.env["FP_MIGRATIONS_STRICT"] === "1" || process.env["CI"] === "true";
+    const migDir = new URL("../migrations/", import.meta.url);
+    if (mode === "apply") await bootstrapLegacyLedger(pool, migDir, { strict, log: (l) => console.log(l) });
+    await applyReconcileMigrations(pool, {
+      dir: migDir,
+      mode,
+      onDuplicateOwnerEmail: process.env["FP_RECONCILE_OWNER_EMAIL_ON_DUPLICATE"] === "skip" ? "skip" : "fail",
+      log: (l) => console.log(l),
+    });
+    console.log("  ✓ Done");
+  } catch (err: any) {
+    console.error(`  ✗ reconciliation migrations failed: ${err.message}`);
     process.exit(1);
   }
 
