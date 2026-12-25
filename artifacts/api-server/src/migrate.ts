@@ -203,7 +203,8 @@ async function migrate() {
     await applyReconcileMigrations(pool, {
       dir: migDir,
       mode,
-      onDuplicateOwnerEmail: process.env["FP_RECONCILE_OWNER_EMAIL_ON_DUPLICATE"] === "skip" ? "skip" : "fail",
+      // 034 (index unique e-mail proprietaire) dormante tant que le code 23505 n'est pas deploye.
+      enableOwnerEmailUnique: process.env["FP_RECONCILE_OWNER_EMAIL_UNIQUE"] === "apply",
       log: (l) => console.log(l),
     });
     console.log("  ✓ Done");

@@ -156,6 +156,11 @@
       "role": "reconcile-runner"
     },
     {
+      "file": "035_pending_signups_language.sql",
+      "sha256": "16aea939dee0a2c52e7dfda66fa4f582a9d7363d9443d278131e5300dd9ced0b",
+      "role": "reconcile-runner"
+    },
+    {
       "file": "20260720_align_team_and_organization_schema.sql",
       "sha256": "380ee4e5024e7c57dc09ff4de04f3f9cfe7191e3fd8ee06509609ec65e474eea",
       "role": "reference"

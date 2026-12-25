@@ -31,10 +31,14 @@ export const RECONCILE_MIGRATIONS: readonly ReconcileMigration[] = [
   { id: "reconcile-032-ai-usage-logs-idempotency-org-scope", file: "032_ai_usage_logs_idempotency_org_scope.sql", transactional: true },
   { id: "reconcile-033-sso-providers-provider-nullable", file: "033_sso_providers_provider_nullable.sql", transactional: true },
   { id: "reconcile-034-organizations-owner-email-unique", file: "034_organizations_owner_email_unique.sql", transactional: false },
+  { id: "reconcile-035-pending-signups-language", file: "035_pending_signups_language.sql", transactional: true },
 ];
 
 export const OWNER_EMAIL_INDEX = "organizations_owner_email_active_uniq";
-const OWNER_EMAIL_MIGRATION_ID = "reconcile-034-organizations-owner-email-unique";
+export const OWNER_EMAIL_MIGRATION_ID = "reconcile-034-organizations-owner-email-unique";
+
+/** Cle du verrou consultatif qui serialise les runners (hashtext('flowpoint:reconcile-migrations')). */
+const LOCK_KEY_SQL = `hashtext('flowpoint:reconcile-migrations')::bigint`;
 
 export type ReconcileOutcome = "applied" | "already-applied" | "skipped" | "pending";
 export interface ReconcileResult { id: string; outcome: ReconcileOutcome; detail?: string }
@@ -45,7 +49,7 @@ export class ReconcileDuplicateOwnerEmailError extends Error {
       `034 owner_email : ${groups} adresse(s) proprietaire(s) ont plusieurs organisations non supprimees ` +
       `(plus grand groupe : ${maxGroupSize}). Index ${OWNER_EMAIL_INDEX} NON cree ; AUCUNE donnee modifiee. ` +
       `Lancer migrations/diagnostics/034_detect_duplicate_org_owner_email.sql (lecture seule), traiter les ` +
-      `doublons a la main, puis relancer. (FP_RECONCILE_OWNER_EMAIL_ON_DUPLICATE=skip pour passer outre.)`,
+      `doublons a la main, puis relancer. Il n'existe volontairement aucune option pour ignorer ce blocage.`,
     );
     this.name = "ReconcileDuplicateOwnerEmailError";
   }
@@ -54,10 +58,18 @@ export class ReconcileDuplicateOwnerEmailError extends Error {
 export interface ReconcileOptions {
   /** Dossier des fichiers .sql (URL de migrations/ ou chemin). */
   dir: URL | string;
-  /** "apply" (defaut) | "report" : ne rien appliquer, lister l'etat. */
+  /**
+   * "apply" (defaut) | "report" : STRICTEMENT lecture seule (transaction READ ONLY, aucune creation/ALTER du
+   * registre, aucun UPDATE). Les etapes historiques de migrate.ts ne sont pas concernees (voir docs).
+   */
   mode?: "apply" | "report";
-  /** Comportement si l'e-mail proprietaire a des doublons : "fail" (defaut) | "skip". */
-  onDuplicateOwnerEmail?: "fail" | "skip";
+  /**
+   * 034 (index unique de l'e-mail proprietaire) est DORMANTE par defaut : a n'activer qu'une fois le code
+   * qui gere 23505 / verrou par e-mail deploye (lots 3/4). Env : FP_RECONCILE_OWNER_EMAIL_UNIQUE=apply.
+   */
+  enableOwnerEmailUnique?: boolean;
+  /** Attente maximale du verrou des runners (ms, defaut 120 000). */
+  lockTimeoutMs?: number;
   /** Sous-ensemble d'identifiants (tests). */
   only?: readonly string[];
   log?: (line: string) => void;
@@ -82,6 +94,44 @@ async function ensureLedger(client: PoolClient): Promise<void> {
     )`);
   await client.query(`ALTER TABLE schema_migrations ADD COLUMN IF NOT EXISTS checksum TEXT`);
   await client.query(`ALTER TABLE schema_migrations ADD COLUMN IF NOT EXISTS duration_ms INTEGER`);
+}
+
+
+/**
+ * VERROU DES RUNNERS. Choix : verrou consultatif TRANSACTIONNEL (pg_try_advisory_xact_lock) pris sur une
+ * connexion DEDIEE qui garde sa transaction ouverte pendant tout le run (le travail utilise une AUTRE connexion).
+ * Raisons : (1) compatible avec le pooler Supabase en mode transaction, qui epingle le backend tant que la
+ * transaction est ouverte (un verrou de SESSION n'y est pas fiable) ; (2) 034 (CREATE INDEX CONCURRENTLY) ne peut
+ * pas s'executer dans une transaction englobante, donc le verrou ne peut pas etre pris sur la connexion de travail.
+ * Le verrou disparait de lui-meme si le runner meurt (transaction annulee). Avant chaque etape on verifie que la
+ * transaction du verrou est toujours vivante (idle_in_transaction_session_timeout, coupure...) et on s'arrete sinon.
+ */
+type LockHolder = PoolClient;
+async function acquireRunnerLock(pool: Pick<Pool, "connect">, timeoutMs: number, log: (l: string) => void): Promise<LockHolder> {
+  const holder = await pool.connect();
+  const deadline = Date.now() + timeoutMs;
+  let warned = false;
+  let acquired = false;
+  try {
+    for (;;) {
+      await holder.query("BEGIN");
+      const r = await holder.query<{ ok: boolean }>(`SELECT pg_try_advisory_xact_lock(${LOCK_KEY_SQL}) AS ok`);
+      if (r.rows[0]?.ok) { acquired = true; return holder; }
+      await holder.query("ROLLBACK");
+      if (!warned) { log("  ... un autre runner de migrations est en cours : attente du verrou"); warned = true; }
+      if (Date.now() > deadline) throw new Error(`verrou des migrations indisponible apres ${timeoutMs} ms : un autre runner est en cours`);
+      await new Promise((res) => setTimeout(res, 200));
+    }
+  } finally {
+    if (!acquired) { await holder.query("ROLLBACK").catch(() => undefined); holder.release(); }
+  }
+}
+async function assertLockHeld(holder: LockHolder): Promise<void> {
+  try { await holder.query("SELECT 1"); }
+  catch { throw new Error("le verrou des migrations n'est plus tenu (connexion du verrou interrompue) : arret avant toute ecriture supplementaire."); }
+}
+async function releaseRunnerLock(holder: LockHolder): Promise<void> {
+  try { await holder.query("ROLLBACK").catch(() => undefined); } finally { holder.release(); }
 }
 
 async function ownerEmailDuplicates(client: PoolClient): Promise<{ groups: number; maxGroupSize: number }> {
@@ -121,10 +171,12 @@ export async function bootstrapLegacyLedger(
 ): Promise<ReconcileResult[]> {
   const log = opts.log ?? (() => undefined);
   const out: ReconcileResult[] = [];
+  const holder = await acquireRunnerLock(pool, 120_000, log);
   const client = await pool.connect();
   try {
     await ensureLedger(client);
     for (const m of LEGACY_TRACKED) {
+      await assertLockHeld(holder);
       const checksum = reconcileChecksum(await readMigration(dir, m.file));
       const prior = await client.query<{ checksum: string | null }>(`SELECT checksum FROM schema_migrations WHERE migration_id = $1`, [m.id]);
       if (prior.rows[0]) {
@@ -143,7 +195,7 @@ export async function bootstrapLegacyLedger(
       out.push({ id: m.id, outcome: "applied", detail: "bootstrap" });
     }
     return out;
-  } finally { client.release(); }
+  } finally { client.release(); await releaseRunnerLock(holder); }
 }
 
 /** Mode strict (FP_MIGRATIONS_STRICT=1) : echoue si un fichier enregistre au registre a ete modifie. */
@@ -161,16 +213,54 @@ export async function assertMigrationsIntact(pool: Pick<Pool, "connect">, dir: U
   } finally { client.release(); }
 }
 
+
+/** Lecture seule du registre : ne cree ni ne modifie rien (table/colonnes eventuellement absentes). */
+async function reportOnly(pool: Pick<Pool, "connect">, wanted: readonly ReconcileMigration[], opts: ReconcileOptions): Promise<ReconcileResult[]> {
+  const log = opts.log ?? (() => undefined);
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN READ ONLY");
+    const has = (await client.query<{ t: boolean; c: boolean }>(`
+      SELECT to_regclass('public.schema_migrations') IS NOT NULL AS t,
+             EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='schema_migrations' AND column_name='checksum') AS c`)).rows[0]!;
+    const byId = new Map<string, string | null>();
+    if (has.t) {
+      const rows = await client.query<{ migration_id: string; checksum: string | null }>(
+        has.c ? `SELECT migration_id, checksum FROM schema_migrations` : `SELECT migration_id, NULL::text AS checksum FROM schema_migrations`);
+      for (const r of rows.rows) byId.set(r.migration_id, r.checksum);
+    }
+    const results: ReconcileResult[] = [];
+    for (const m of wanted) {
+      const checksum = reconcileChecksum(await readMigration(opts.dir, m.file));
+      if (byId.has(m.id)) {
+        const old = byId.get(m.id);
+        if (old && old !== checksum) throw new Error(`${m.id} : le fichier ${m.file} a ete MODIFIE apres application (checksum different).`);
+        results.push({ id: m.id, outcome: "already-applied" });
+        log(`  = ${m.id} deja appliquee`);
+      } else {
+        results.push({ id: m.id, outcome: "pending" });
+        log(`  ? ${m.id} EN ATTENTE (non appliquee : mode report)`);
+      }
+    }
+    return results;
+  } finally {
+    await client.query("ROLLBACK").catch(() => undefined);
+    client.release();
+  }
+}
+
 export async function applyReconcileMigrations(pool: Pick<Pool, "connect">, opts: ReconcileOptions): Promise<ReconcileResult[]> {
   const log = opts.log ?? (() => undefined);
-  const mode = opts.mode ?? "apply";
-  const onDup = opts.onDuplicateOwnerEmail ?? "fail";
   const wanted = opts.only ? RECONCILE_MIGRATIONS.filter((m) => opts.only!.includes(m.id)) : RECONCILE_MIGRATIONS;
+  if ((opts.mode ?? "apply") === "report") return reportOnly(pool, wanted, opts);
+
   const results: ReconcileResult[] = [];
+  const holder = await acquireRunnerLock(pool, opts.lockTimeoutMs ?? 120_000, log);
   const client = await pool.connect();
   try {
     await ensureLedger(client);
     for (const m of wanted) {
+      await assertLockHeld(holder);
       const sql = await readMigration(opts.dir, m.file);
       const checksum = reconcileChecksum(sql);
       const prior = await client.query<{ checksum: string | null }>(
@@ -187,15 +277,14 @@ export async function applyReconcileMigrations(pool: Pick<Pool, "connect">, opts
         log(`  = ${m.id} deja appliquee`);
         continue;
       }
-      if (mode === "report") {
-        results.push({ id: m.id, outcome: "pending" });
-        log(`  ? ${m.id} EN ATTENTE (non appliquee : mode report)`);
-        continue;
-      }
 
       if (m.id === OWNER_EMAIL_MIGRATION_ID) {
-        const out = await applyOwnerEmailUnique(client, m, sql, checksum, onDup, log);
-        results.push(out);
+        if (!opts.enableOwnerEmailUnique) {
+          log(`  - ${m.id} DORMANTE (non activee : FP_RECONCILE_OWNER_EMAIL_UNIQUE=apply apres deploiement du code 23505)`);
+          results.push({ id: m.id, outcome: "skipped", detail: "dormante" });
+          continue;
+        }
+        results.push(await applyOwnerEmailUnique(client, m, sql, checksum, log));
         continue;
       }
 
@@ -216,12 +305,30 @@ export async function applyReconcileMigrations(pool: Pick<Pool, "connect">, opts
     return results;
   } finally {
     client.release();
+    await releaseRunnerLock(holder);
   }
 }
 
+/** Etat reel d'un index existant du nom attendu (null si absent). */
+async function ownerEmailIndexState(client: PoolClient) {
+  const r = await client.query<{ valid: boolean; unique: boolean; col: string; pred: string | null; building: boolean }>(`
+    SELECT i.indisvalid AS valid, i.indisunique AS "unique",
+           pg_get_indexdef(i.indexrelid, 1, true) AS col, pg_get_expr(i.indpred, i.indrelid) AS pred,
+           EXISTS (SELECT 1 FROM pg_stat_progress_create_index p WHERE p.index_relid = i.indexrelid) AS building
+      FROM pg_index i WHERE i.indexrelid = to_regclass('public.${OWNER_EMAIL_INDEX}')`);
+  return r.rows[0] ?? null;
+}
+/** Expression ET predicat reels : lower(owner_email) WHERE owner_email IS NOT NULL AND <> '' AND status IS DISTINCT FROM 'deleted'. */
+export function ownerEmailIndexConforms(s: { unique: boolean; col: string; pred: string | null }): boolean {
+  const col = s.col.replace(/[\s()]/g, "").replace(/::text/g, "");
+  const pred = (s.pred ?? "").replace(/\s+/g, " ");
+  return s.unique && col === "lowerowner_email" &&
+    /owner_email IS NOT NULL/.test(pred) && /owner_email\)?::text\)? <> ''::text|owner_email\)? <> ''/.test(pred) &&
+    /status\)?::text\)? IS DISTINCT FROM 'deleted'::text|status IS DISTINCT FROM 'deleted'/.test(pred);
+}
+
 async function applyOwnerEmailUnique(
-  client: PoolClient, m: ReconcileMigration, sql: string, checksum: string,
-  onDup: "fail" | "skip", log: (l: string) => void,
+  client: PoolClient, m: ReconcileMigration, sql: string, checksum: string, log: (l: string) => void,
 ): Promise<ReconcileResult> {
   const prereq = await client.query<{ ok: boolean }>(`
     SELECT to_regclass('public.organizations') IS NOT NULL
@@ -231,37 +338,42 @@ async function applyOwnerEmailUnique(
     log(`  - ${m.id} ignoree : organizations/owner_email/status absents`);
     return { id: m.id, outcome: "skipped", detail: "prerequis absents" };
   }
-  // Index invalide (construction CONCURRENTLY interrompue) : a supprimer avant recreation.
-  const idx = await client.query<{ indisvalid: boolean }>(
-    `SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass('public.${OWNER_EMAIL_INDEX}')`);
-  if (idx.rows[0]?.indisvalid === false) {
-    log(`  ! index ${OWNER_EMAIL_INDEX} INVALIDE : suppression puis recreation`);
+  const existing = await ownerEmailIndexState(client);
+  if (existing?.valid) {
+    // Index VALIDE : jamais supprime. Conforme => on l'adopte (registre) ; different => erreur, intervention humaine.
+    if (!ownerEmailIndexConforms(existing)) {
+      throw new Error(`${m.id} : un index VALIDE nomme ${OWNER_EMAIL_INDEX} existe mais sa definition differe (expression/predicat/unicite) : ` +
+        `il n'est PAS supprime ; le renommer ou le remplacer a la main apres verification.`);
+    }
+    await record(client, m.id, checksum, 0);
+    log(`  = ${m.id} index conforme deja present : adopte (non recree)`);
+    return { id: m.id, outcome: "applied", detail: "index conforme preexistant" };
+  }
+  if (existing && !existing.valid) {
+    if (existing.building) throw new Error(`${m.id} : l'index ${OWNER_EMAIL_INDEX} est en cours de construction par une autre session : rien n'est supprime, relancer ensuite.`);
+    log(`  ! index ${OWNER_EMAIL_INDEX} INVALIDE (construction interrompue) : suppression puis recreation`);
     await client.query(`DROP INDEX CONCURRENTLY IF EXISTS public.${OWNER_EMAIL_INDEX}`);
   }
   const dup = await ownerEmailDuplicates(client);
-  if (dup.groups > 0 && !(idx.rows[0]?.indisvalid === true)) {
-    const err = new ReconcileDuplicateOwnerEmailError(dup.groups, dup.maxGroupSize);
-    if (onDup === "fail") throw err;
-    log(`  ! ${err.message}`);
-    return { id: m.id, outcome: "skipped", detail: `doublons: ${dup.groups}` };
-  }
+  if (dup.groups > 0) throw new ReconcileDuplicateOwnerEmailError(dup.groups, dup.maxGroupSize);
   // Pas de SET de session (pooler Supabase en mode transaction) : CREATE INDEX CONCURRENTLY ne bloque pas les ecritures.
   const t0 = Date.now();
   try {
     await client.query(sql);
   } catch (err) {
-    await client.query(`DROP INDEX CONCURRENTLY IF EXISTS public.${OWNER_EMAIL_INDEX}`).catch(() => undefined);
+    // On tient le verrou des runners : un index INVALIDE du nom attendu est un residu de CETTE tentative. Un index valide n'est jamais supprime.
+    const left = await ownerEmailIndexState(client).catch(() => null);
+    if (left && !left.valid && !left.building) await client.query(`DROP INDEX CONCURRENTLY IF EXISTS public.${OWNER_EMAIL_INDEX}`).catch(() => undefined);
     const e = err as { code?: string; message: string };
     throw new Error(
       e.code === "23505"
-        ? `${m.id} : un doublon est apparu pendant la construction de l'index (23505). Index invalide supprime, rien d'autre modifie : relancer apres traitement.`
+        ? `${m.id} : un doublon est apparu pendant la construction de l'index (23505). Index invalide residuel supprime, rien d'autre modifie : relancer apres traitement.`
         : `${m.id} : ${e.message} (index invalide eventuel supprime, rien d'autre modifie)`);
   }
-  const ok = await client.query<{ indisvalid: boolean }>(
-    `SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass('public.${OWNER_EMAIL_INDEX}')`);
-  if (ok.rows[0]?.indisvalid !== true) {
-    await client.query(`DROP INDEX CONCURRENTLY IF EXISTS public.${OWNER_EMAIL_INDEX}`).catch(() => undefined);
-    throw new Error(`${m.id} : l'index est invalide apres creation ; supprime, relancer.`);
+  const ok = await ownerEmailIndexState(client);
+  if (!ok?.valid || !ownerEmailIndexConforms(ok)) {
+    if (ok && !ok.valid && !ok.building) await client.query(`DROP INDEX CONCURRENTLY IF EXISTS public.${OWNER_EMAIL_INDEX}`).catch(() => undefined);
+    throw new Error(`${m.id} : l'index n'est pas valide/conforme apres creation ; relancer.`);
   }
   await record(client, m.id, checksum, Date.now() - t0);
   log(`  + ${m.id} appliquee`);

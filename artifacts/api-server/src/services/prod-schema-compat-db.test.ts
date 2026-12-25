@@ -60,7 +60,7 @@ function runMigrate(): string {
   return execFileSync("pnpm", ["run", "migrate"], {
     cwd: API_DIR, encoding: "utf8", timeout: 240_000, stdio: ["ignore", "pipe", "pipe"],
     env: {
-      ...process.env, DATABASE_URL: url, NODE_ENV: "test", FP_RECONCILE_MIGRATIONS: "apply", FP_MIGRATIONS_STRICT: "1",
+      ...process.env, DATABASE_URL: url, NODE_ENV: "test", FP_RECONCILE_MIGRATIONS: "apply", FP_RECONCILE_OWNER_EMAIL_UNIQUE: "apply", FP_MIGRATIONS_STRICT: "1",
       JWT_SECRET: "ci-jwt-secret-pour-verification-automatique-32c", SESSION_SECRET: "ci-session-secret-pour-verification-automatique",
       ADMIN_KEY: "ci-admin-key-pour-verification-automatique-32car", STRIPE_TEST_MODE: "true",
     },
