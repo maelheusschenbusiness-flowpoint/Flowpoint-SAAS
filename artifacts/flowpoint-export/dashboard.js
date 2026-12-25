@@ -16137,6 +16137,68 @@ function render() {
   if (_renderTimer) clearTimeout(_renderTimer);
   _renderTimer = setTimeout(() => { _renderTimer = null; _doRender(); }, 30);
 }
+// ── Banniere d'etat d'acces (lot 2b) : lecture seule / grace past_due / annulation programmee ──
+// Source : /api/me. N'apparait que si le serveur APPLIQUE la regle (paidAccessMode === 'enforce') : en mode report
+// (defaut) l'interface ne change pas. Textes FR/EN, repli anglais ; construction DOM sans innerHTML.
+const FP_ACCESS_TEXT = {
+  fr: {
+    readOnlyTitle: 'Espace en lecture seule',
+    readOnlyBody: 'Votre abonnement n\u2019est plus actif : vos donn\u00e9es sont conserv\u00e9es et consultables, mais les modifications, g\u00e9n\u00e9rations et actions premium sont d\u00e9sactiv\u00e9es.',
+    readOnlyPastDue: 'Le paiement de votre abonnement a \u00e9chou\u00e9 et le d\u00e9lai de gr\u00e2ce est \u00e9coul\u00e9. Vos donn\u00e9es sont conserv\u00e9es en lecture seule.',
+    graceTitle: 'Paiement \u00e0 r\u00e9gulariser',
+    graceBody: 'Le dernier paiement a \u00e9chou\u00e9. Votre acc\u00e8s reste complet jusqu\u2019au {date}, puis l\u2019espace passera en lecture seule.',
+    cancelTitle: 'Abonnement annul\u00e9',
+    cancelBody: 'Votre acc\u00e8s reste complet jusqu\u2019au {date}, puis l\u2019espace passera en lecture seule (donn\u00e9es conserv\u00e9es).',
+    action: 'G\u00e9rer mon abonnement'
+  },
+  en: {
+    readOnlyTitle: 'Workspace is read-only',
+    readOnlyBody: 'Your subscription is no longer active: your data is kept and can be viewed, but edits, generation and premium actions are disabled.',
+    readOnlyPastDue: 'Your subscription payment failed and the grace period has ended. Your data is kept in read-only mode.',
+    graceTitle: 'Payment needs attention',
+    graceBody: 'The last payment failed. You keep full access until {date}, after which the workspace becomes read-only.',
+    cancelTitle: 'Subscription canceled',
+    cancelBody: 'You keep full access until {date}, after which the workspace becomes read-only (your data is kept).',
+    action: 'Manage my subscription'
+  }
+};
+function fpAccessText(key, vars) {
+  const lang = String(document.documentElement.lang || (navigator.language || 'en')).slice(0, 2).toLowerCase() === 'fr' ? 'fr' : 'en';
+  let text = (FP_ACCESS_TEXT[lang] && FP_ACCESS_TEXT[lang][key]) || FP_ACCESS_TEXT.en[key] || '';
+  if (vars) text = text.replace(/\{(\w+)\}/g, function (_, k) { return vars[k] !== undefined ? vars[k] : '{' + k + '}'; });
+  return text;
+}
+function fpSyncAccessBanner() {
+  const me = STATE.me || {};
+  const enforced = me.paidAccessMode === 'enforce';
+  let title = '', body = '';
+  if (enforced && me.accessMode === 'read_only') {
+    title = fpAccessText('readOnlyTitle');
+    body = (String(me.accessReason || '').indexOf('past_due') === 0) ? fpAccessText('readOnlyPastDue') : fpAccessText('readOnlyBody');
+  } else if (enforced && me.accessMode === 'full' && me.accessReason === 'past_due_grace' && me.graceEndsAt) {
+    title = fpAccessText('graceTitle'); body = fpAccessText('graceBody', { date: fmtDate(me.graceEndsAt) });
+  } else if (enforced && me.accessMode === 'full' && me.cancelAtPeriodEnd && me.currentPeriodEnd) {
+    title = fpAccessText('cancelTitle'); body = fpAccessText('cancelBody', { date: fmtDate(me.currentPeriodEnd) });
+  }
+  let el = document.getElementById('fp-access-banner');
+  document.body.classList.toggle('fp-read-only', enforced && me.accessMode === 'read_only');
+  if (!title) { if (el) el.remove(); return; }
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'fp-access-banner';
+    el.setAttribute('role', 'status');
+    el.style.cssText = 'position:sticky;top:0;z-index:9000;display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:10px 16px;background:#78350f;color:#fffbeb;font:13px/1.45 system-ui,sans-serif;border-bottom:1px solid #f59e0b';
+    document.body.insertBefore(el, document.body.firstChild);
+  }
+  el.replaceChildren();
+  const strong = document.createElement('strong'); strong.textContent = title;
+  const span = document.createElement('span'); span.textContent = body; span.style.flex = '1';
+  const btn = document.createElement('button');
+  btn.type = 'button'; btn.textContent = fpAccessText('action');
+  btn.style.cssText = 'padding:5px 12px;border:1px solid #fbbf24;border-radius:6px;background:transparent;color:inherit;font:inherit;font-weight:600;cursor:pointer';
+  btn.addEventListener('click', function () { try { navigate('billing'); } catch (_) { window.location.href = '/pricing.html'; } });
+  el.append(strong, span, btn);
+}
 let _fpLastRenderedKey = null;
 
 // Garde d'acces des panneaux d'add-ons : un panneau ouvert directement (URL, favori) sans add-on actif affiche un
@@ -16204,6 +16266,7 @@ const FP_SELF_RENDERED_ADDON_ROUTES = new Set([
 function _doRender() {
   const page = $('#fp-page');
   if (!page) return;
+  try { fpSyncAccessBanner(); } catch (_) {}
 
   // Route-change detection: the overlay spinner + loading bar are ONLY for real
   // navigation. Background data refreshes re-render the same route — showing the

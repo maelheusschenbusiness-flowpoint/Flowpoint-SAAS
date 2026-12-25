@@ -239,6 +239,7 @@ export type AccessReason =
   | "canceled_paid_period"
   | "past_due_grace"
   | "canceled_period_ended"
+  | "canceled_period_unknown_grace"
   | "cancel_scheduled_period_ended"
   | "past_due_grace_expired"
   | "unpaid"
@@ -251,7 +252,14 @@ export interface AccessConfig {
   pastDueGraceDays: number;
   /** Ancre de grace pour les past_due sans past_due_since (date d'activation de la regle). */
   legacyPastDueAnchor: Date;
+  /**
+   * Jours de grace pour un abonnement `canceled` dont la fin de periode est INCONNUE (current_period_end absent :
+   * annulation anterieure a la persistance de la date). Mesuree depuis legacyPastDueAnchor. Defaut 14. Une donnee
+   * manquante ne bascule jamais un client existant en lecture seule le jour de l'activation.
+   */
+  canceledUnknownEndGraceDays?: number;
 }
+export const DEFAULT_CANCELED_UNKNOWN_END_GRACE_DAYS = 14;
 
 export const DEFAULT_PAST_DUE_GRACE_DAYS = 3;
 export const MAX_PAST_DUE_GRACE_DAYS = 30;
@@ -304,6 +312,13 @@ export function resolveAccessMode(state: AccessState, now: Date, config: AccessC
     case "canceled": {
       if (periodEnd && periodEnd > now) {
         return { mode: "full", reason: "canceled_paid_period", accessEndsAt: periodEnd.toISOString() };
+      }
+      if (!state.currentPeriodEnd) {
+        // Fin de periode INCONNUE (pas illisible) : grace ancree sur l'activation de la regle, puis lecture seule.
+        const days = Math.max(0, config.canceledUnknownEndGraceDays ?? DEFAULT_CANCELED_UNKNOWN_END_GRACE_DAYS);
+        const graceEnd = new Date(config.legacyPastDueAnchor.getTime() + days * MS_DAY);
+        if (now < graceEnd) return { mode: "full", reason: "canceled_period_unknown_grace", accessEndsAt: graceEnd.toISOString() };
+        return { mode: "read_only", reason: "canceled_period_ended", accessEndsAt: graceEnd.toISOString() };
       }
       return { mode: "read_only", reason: "canceled_period_ended", accessEndsAt: periodEnd ? periodEnd.toISOString() : null };
     }

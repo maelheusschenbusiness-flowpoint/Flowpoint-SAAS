@@ -16,6 +16,7 @@ import { errorHandler } from "./middlewares/errorHandler.js";
 import { requestId } from "./middlewares/requestId.js";
 import { orgContext }    from "./middlewares/orgContext.js";
 import { dbContext }      from "./middlewares/dbContext.js";
+import { requirePaidAccess } from "./middlewares/requirePaidAccess.js";
 import { globalRateLimit } from "./middlewares/rateLimiter.js";
 import { withCarriedParams } from "./lib/carry-params.js";
 
@@ -451,6 +452,13 @@ app.get(["/api/dashboard", "/api/dashboard/", "/api/dashboard/dashboard.html"], 
 });
 
 app.use("/", staticCache, express.static(dashboardDir, { index: false }));
+
+// ── 9b. Acces aux fonctionnalites payantes (PAID_ACCESS_MODE=off|report|enforce, defaut report) ─────────────────
+// Monte avant le router : la regle s'applique a TOUTES les routes payantes, y compris les appels directs a l'API.
+// En mode report (defaut) la decision est seulement journalisee (PAID_ACCESS_WOULD_BLOCK) : aucune requete refusee.
+// L'allowlist du middleware preserve authentification, compte, facturation, reactivation, routes publiques et
+// webhooks. Voir middlewares/requirePaidAccess.ts et docs/portage-lot2/PAID-ACCESS.md.
+app.use("/api", requirePaidAccess);
 
 // ── 10. All API routes ────────────────────────────────────────────────────────
 app.use("/api", router);
