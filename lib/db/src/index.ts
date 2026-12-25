@@ -1,4 +1,5 @@
 import { Pool } from "pg";
+import { optionsSslPostgres } from "./ssl-supabase.js";
 import { instrumentPool } from "./pool-metrics.js";
 import { drizzle } from "drizzle-orm/node-postgres";
 import {
@@ -7,9 +8,21 @@ import {
 
 // ── Connection ────────────────────────────────────────────────────────────────
 
+// Rétablit la configuration de Test-Replit : deux instances de 6 clients
+// restent sous la limite de 15 du pooler Supabase, avec marge pour migrate.
+const sslPostgres = optionsSslPostgres();
+const TAILLE_POOL = (() => {
+  const brut = Number(process.env["PG_POOL_MAX"] ?? "");
+  // Conserver la capacité de Flowpoint en production tant qu’aucun réglage n’est fourni.
+  const defaut = process.env["NODE_ENV"] === "production" ? 20 : 6;
+  return Number.isSafeInteger(brut) && brut >= 1 ? brut : defaut;
+})();
+export const TAILLE_POOL_RETENUE = TAILLE_POOL;
+
 export const pool = new Pool({
   connectionString: process.env["DATABASE_URL"] ?? process.env["MONGO_URI"],
-  max: 20,
+  ...(sslPostgres === undefined ? {} : { ssl: sslPostgres }),
+  max: TAILLE_POOL,
   idleTimeoutMillis: 30_000,
   connectionTimeoutMillis: 5_000,
 });
@@ -17,7 +30,7 @@ export const pool = new Pool({
 /**
  * Metriques du pool (totalCount, idleCount, waitingCount, temps d'attente,
  * erreurs de connexion). Compteurs uniquement : aucune donnee sensible.
- * La taille du pool n'est PAS modifiee ici : elle reste celle de la production.
+ * La taille est configurable via PG_POOL_MAX ; défaut de 6 en TEST, comportement production conservé.
  */
 const poolMetrics = instrumentPool(pool, pool.options.max ?? 20);
 /** Interface commune d'execution de requetes : `pool` (privilegie) OU un executeur lie a une organisation (`req.orgDb`, client de `withOrgDb`). Les services partages recoivent un `Queryable` de l'appelant. */

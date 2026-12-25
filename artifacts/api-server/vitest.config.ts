@@ -19,6 +19,12 @@ export default defineConfig({
     },
     // Run only files that are self-contained (pure functions / no live DB required)
     include: [
+      // Portage du contrat Render TEST : aucun accès distant.
+      "src/lib/url-base.test.ts",
+      "src/lib/render-test-config.test.ts",
+      "src/services/garde-cible-base.test.ts",
+      "src/services/db-startup-attestation.test.ts",
+      "src/tests/render-test-startup-contract.test.ts",
       // Lot 3b securite : checkout_post_tokens (#602), webhooks Slack/GitHub signes (A2), isolation TEST/LIVE (#311),
       // secret Behavioral sans repli, /admin/test-session ferme en production.
       "src/services/checkout-post-tokens-rls-db.test.ts",

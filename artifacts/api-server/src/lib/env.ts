@@ -1,9 +1,11 @@
+// Avant la validation et la création du pool : résolution PG + garde de cible.
+import "./url-base.js";
 import { z } from "zod";
 
 const envSchema = z.object({
   NODE_ENV: z.enum(["development", "production", "test"]).default("development"),
   PORT: z.coerce.number().default(8080),
-  DATABASE_URL: z.string().url("DATABASE_URL must be a valid PostgreSQL connection string"),
+  DATABASE_URL: z.string().url("DATABASE_URL doit être une URL PostgreSQL valide (les mots de passe dans une URL doivent être encodés)."),
   JWT_SECRET: z.string().min(32, "JWT_SECRET must be at least 32 characters"),
   STRIPE_SECRET_KEY: z.string().startsWith("sk_").optional(),
   STRIPE_WEBHOOK_SECRET: z.string().startsWith("whsec_").optional(),

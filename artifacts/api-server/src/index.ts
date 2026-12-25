@@ -2,7 +2,7 @@ import { env } from "./lib/env.js";
 import { logger } from "./lib/logger.js";
 import { getStripeKey } from "./services/stripe-factory.js";
 import { enforceSecurityConfig } from "./lib/security-config.js";
-import app from "./app.js";
+import { assertDbStartupReady, assertRenderTestMigrationsApplied } from "./services/render-test-startup.js";
 import { pool, probeAppUserRole } from "@workspace/db";
 import { initMissionsTables } from "./services/init-missions.js";
 import { initAutomationTables } from "./services/init-automation.js";
@@ -59,6 +59,9 @@ async function schemaAlreadyMigrated(): Promise<boolean> {
 }
 
 async function main() {
+  await assertDbStartupReady(pool);
+  await assertRenderTestMigrationsApplied(pool, new URL("../migrations/", import.meta.url));
+  const { default: app } = await import("./app.js");
   // ── 0-pre. Google Maps key audit ───────────────────────────────────────────
   //
   // GOOGLE_MAPS_API_KEY  = server key (API-restricted, no referer restriction)

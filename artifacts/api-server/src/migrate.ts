@@ -17,7 +17,11 @@
  *   1 — fatal error (DB unreachable, unrecoverable DDL failure, etc.)
  */
 
+// Avant @workspace/db : résolution PG et vérification de la cible.
+import "./lib/url-base.js";
 import { readFile } from "node:fs/promises";
+import { assertDbStartupReady } from "./services/render-test-startup.js";
+import { isRenderTestRuntime } from "./lib/render-test-config.js";
 import { pool, probeAppUserRole } from "@workspace/db";
 import { initRlsSetup }          from "./services/init-rls-setup.js";
 import { runRlsMigrationIfNeeded } from "./services/init-rls-migration.js";
@@ -37,10 +41,14 @@ function section(label: string) {
 }
 
 async function migrate() {
+  if (isRenderTestRuntime() && process.env["FP_RECONCILE_MIGRATIONS"] !== "apply") {
+    throw new Error("Render TEST : migration explicite FP_RECONCILE_MIGRATIONS=apply obligatoire.");
+  }
+  await assertDbStartupReady(pool);
   console.log("=".repeat(60));
   console.log("FlowPoint — full migration runner");
   console.log("=".repeat(60));
-  console.log(`  DATABASE_URL host : ${process.env["DATABASE_URL"]?.replace(/\/\/[^@]+@/, "//***@") ?? "(not set)"}`);
+  console.log("  Database target: configuration checked (no connection fields logged)");
   console.log(`  Timestamp         : ${new Date().toISOString()}`);
   console.log("=".repeat(60));
 
