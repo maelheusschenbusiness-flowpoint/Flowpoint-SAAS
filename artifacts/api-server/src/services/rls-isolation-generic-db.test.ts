@@ -12,6 +12,7 @@
  * Les tables que le generateur ne sait pas remplir sont comptees et listees (cf. docs).
  * Ignore si `app_user` n'est pas utilisable (SET ROLE).
  */
+import { ensureUsersTenantPolicy } from "./init-users-rls-policy.js";
 import { vi, describe, it, expect, beforeAll, afterAll } from "vitest";
 import { randomUUID } from "node:crypto";
 
@@ -355,10 +356,19 @@ describe("tentatives d'acces croise explicites — tables critiques", () => {
 
   it("users : non expose (seule la ligne du proprietaire de l'org courante est lisible), aucune ecriture", async (ctx) => {
     if (!roleUsable) return ctx.skip();
-    // `users` est creee par l'initialisation du serveur, pas par les migrations (CI)
-    if (!(await pool.query(`SELECT to_regclass('public.users') IS NOT NULL AS e`)).rows[0].e) return ctx.skip();
+    // `users` est creee par l'initialisation du serveur, pas par les migrations (CI) : le banc cree SA fixture
+    // (meme forme que users-rls-policy-db.test.ts) et pose les politiques reellement attendues, sans dependre
+    // de l'ordre des fichiers ni neutraliser le garde-fou « aucun test ignore involontairement ».
+    await pool.query(`CREATE TABLE IF NOT EXISTS users (
+      id UUID NOT NULL PRIMARY KEY DEFAULT gen_random_uuid(), email TEXT NOT NULL UNIQUE, first_name TEXT, last_name TEXT)`);
+    await pool.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON public.users TO app_user`);
+    await pool.query(`ALTER TABLE public.users ENABLE ROW LEVEL SECURITY`);
+    await pool.query(`ALTER TABLE public.organizations ENABLE ROW LEVEL SECURITY`);
+    await ensureOrganizationsTenantPolicy(pool);
+    expect(["created", "exists"]).toContain(await ensureUsersTenantPolicy(pool));
     const cols = await pool.connect();
     const emailA = `rlsgen-a-${RUN}@example.test`, emailB = `rlsgen-b-${RUN}@example.test`, emailC = `rlsgen-c-${RUN}@example.test`;
+    const emailD = `rlsgen-d-${RUN}@example.test`; // membre de l'organisation A (autorise), via team_members
     try {
       const uc = await columns(cols, "users");
       const fake: Fixture = { table: "users", scope: "email", cols: uc, filled: false };
@@ -370,6 +380,14 @@ describe("tentatives d'acces croise explicites — tables critiques", () => {
         await cols.query(ins!.sql, ins!.params);
         void org;
       }
+      const insD = buildInsert(fake, emailD, "d", "fixture");
+      expect(insD, "membre users non remplissable").not.toBeNull();
+      await cols.query(insD!.sql, insD!.params);
+      const idD = (await cols.query<{ id: string }>(`SELECT id::text AS id FROM users WHERE email = $1`, [emailD])).rows[0]!.id;
+      await cols.query(`DELETE FROM team_members WHERE id = $1`, [`rlsgen-tm-${RUN}`]);
+      await cols.query(
+        `INSERT INTO team_members (id, org_id, email, role, status, user_id) VALUES ($1,$2,$3,'member','active',$4)`,
+        [`rlsgen-tm-${RUN}`, ORG_A, emailD, idD]);
       for (const [id, mail] of [[ORG_A, emailA], [ORG_B, emailB]] as const) {
         await cols.query(
           `INSERT INTO organizations (id, name, slug, owner_user_id, owner_email, plan, status)
@@ -377,16 +395,20 @@ describe("tentatives d'acces croise explicites — tables critiques", () => {
           [id, `rlsgen-u-${id.slice(-2)}-${RUN}`, mail]);
       }
       void ids;
-      const seen = await withOrgDb(ORG_A, (c) => c.query(`SELECT email FROM users WHERE email = ANY($1::text[])`, [[emailA, emailB, emailC]]));
-      expect(seen.rows.map((r) => r.email)).toEqual([emailA]);
-      expect((await withOrgDb(ORG_A, (c) => c.query(`SELECT count(*)::int AS n FROM users`))).rows[0].n).toBeLessThanOrEqual(1);
-      expect((await withOrgDb(ORG_A, (c) => c.query(`UPDATE users SET email = email WHERE email = ANY($1::text[])`, [[emailA, emailB]]))).rowCount).toBe(0);
-      expect((await withOrgDb(ORG_A, (c) => c.query(`DELETE FROM users WHERE email = ANY($1::text[])`, [[emailA, emailB]]))).rowCount).toBe(0);
+      const seen = await withOrgDb(ORG_A, (c) => c.query(`SELECT email FROM users WHERE email = ANY($1::text[])`, [[emailA, emailB, emailC, emailD]]));
+      // proprietaire ET membre de l'organisation courante : autorises ; tiers (B, hors organisation) : refuses
+      expect(seen.rows.map((r) => r.email).sort()).toEqual([emailA, emailD].sort());
+      const seenB = await withOrgDb(ORG_B, (c) => c.query(`SELECT email FROM users WHERE email = ANY($1::text[])`, [[emailA, emailB, emailC, emailD]]));
+      expect(seenB.rows.map((r) => r.email)).toEqual([emailB]);
+      expect((await withOrgDb(ORG_A, (c) => c.query(`SELECT count(*)::int AS n FROM users`))).rows[0].n).toBeLessThanOrEqual(2);
+      expect((await withOrgDb(ORG_A, (c) => c.query(`UPDATE users SET email = email WHERE email = ANY($1::text[])`, [[emailA, emailB, emailD]]))).rowCount).toBe(0);
+      expect((await withOrgDb(ORG_A, (c) => c.query(`DELETE FROM users WHERE email = ANY($1::text[])`, [[emailA, emailB, emailD]]))).rowCount).toBe(0);
       const noCtx = await withOrgDb("", (c) => c.query(`SELECT count(*)::int AS n FROM users WHERE email = ANY($1::text[])`, [[emailA, emailB, emailC]]));
       expect(noCtx.rows[0].n).toBe(0);
     } finally {
+      await pool.query(`DELETE FROM team_members WHERE id = $1`, [`rlsgen-tm-${RUN}`]);
       await pool.query(`DELETE FROM organizations WHERE id = ANY($1::uuid[])`, [[ORG_A, ORG_B]]);
-      await pool.query(`DELETE FROM users WHERE email = ANY($1::text[])`, [[emailA, emailB, emailC]]);
+      await pool.query(`DELETE FROM users WHERE email = ANY($1::text[])`, [[emailA, emailB, emailC, emailD]]);
       await cols.query("SET session_replication_role = origin").catch(() => {});
       cols.release();
     }
