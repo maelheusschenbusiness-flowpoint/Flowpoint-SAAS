@@ -1,5 +1,6 @@
 import { pool } from "@workspace/db";
 import { logger } from "../lib/logger.js";
+import { ensureCheckoutPostTokensSchema } from "./init-checkout-post-tokens.js";
 
 // Structural type matching pg.PoolClient — avoids importing "pg" directly
 // (pg lives in @workspace/db's private node_modules and is not hoisted).
@@ -3984,6 +3985,35 @@ export async function initDataTables(): Promise<void> {
       ALTER TABLE public.seller_commissions
         ALTER COLUMN commission_rate_bps SET DEFAULT 3500
     `);
+
+    // ── checkout_post_tokens — jeton de premiere session apres paiement ───────
+    // Schema et policies d'isolation poses ensemble, AVANT le durcissement RLS
+    // et l'audit d'isolation de migrate (voir init-checkout-post-tokens.ts).
+    await ensureCheckoutPostTokensSchema(client);
+
+    // ── inbound_webhook_deliveries — anti-rejeu des webhooks entrants Slack / GitHub ──
+    // Additive, idempotente, sans org_id ni donnee personnelle (voir inbound-webhook-signature.ts).
+    // RLS active, acces reserve a app_user (le superuser du pool la contourne) : jamais lisible via PostgREST.
+    await run(client, `
+      CREATE TABLE IF NOT EXISTS inbound_webhook_deliveries (
+        delivery_id TEXT        PRIMARY KEY,
+        expires_at  TIMESTAMPTZ NOT NULL
+      )`);
+    await run(client, `CREATE INDEX IF NOT EXISTS inbound_webhook_deliveries_exp_idx ON inbound_webhook_deliveries(expires_at)`);
+    await run(client, `ALTER TABLE inbound_webhook_deliveries ENABLE ROW LEVEL SECURITY`);
+    await run(client, `
+      DO $$ BEGIN
+        IF NOT EXISTS (
+          SELECT 1 FROM pg_roles WHERE rolname = 'app_user'
+        ) THEN NULL;
+        ELSIF NOT EXISTS (
+          SELECT 1 FROM pg_policies
+          WHERE schemaname='public' AND tablename='inbound_webhook_deliveries' AND policyname='inbound_webhook_deliveries_app_user_all'
+        ) THEN
+          CREATE POLICY inbound_webhook_deliveries_app_user_all ON public.inbound_webhook_deliveries
+            FOR ALL TO app_user USING (true) WITH CHECK (true);
+        END IF;
+      END $$`);
 
     logger.info("[init-data-tables] all tables, schema_migrations, missing-production-tables, P0-5 ALTERs, P1-2 type fixes done");
   } catch (err) {

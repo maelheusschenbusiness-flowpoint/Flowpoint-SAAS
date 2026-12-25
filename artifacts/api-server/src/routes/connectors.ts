@@ -6,6 +6,7 @@ import { requireAdmin } from "../middlewares/requireAdmin.js";
 import crypto from "crypto";
 import { SYSTEM_CONNECTOR_SEEDS } from "../services/canonical-system-seeds.js";
 import { logger } from "../lib/logger.js";
+import { guardInboundWebhook, type WebhookProvider } from "../services/inbound-webhook-signature.js";
 
 const router = Router();
 
@@ -225,7 +226,27 @@ async function resolveConnectorOrg(provider: string): Promise<string> {
   }
 }
 
+/**
+ * Verification de signature des webhooks entrants (anomalie A2). Renvoie false (reponse deja envoyee)
+ * quand la livraison est refusee ; en mode `report` (defaut) elle est journalisee puis acceptee.
+ * Le corps brut est capture par app.ts (req.rawBody) pour ces deux chemins.
+ */
+async function inboundWebhookAllowed(provider: WebhookProvider, req: Request, res: Response): Promise<boolean> {
+  const outcome = await guardInboundWebhook({
+    provider,
+    rawBody: (req as Request & { rawBody?: Buffer }).rawBody,
+    headers: req.headers as Record<string, unknown>,
+  });
+  if (outcome.allow) return true;
+  res.status(outcome.status ?? 401).json({
+    ok: false,
+    error: outcome.status === 503 ? "Webhook verification unavailable" : "Invalid webhook signature",
+  });
+  return false;
+}
+
 router.post("/connectors/slack/webhook", async (req: Request, res: Response) => {
+  if (!(await inboundWebhookAllowed("slack", req, res))) return;
   const { challenge, event, type } = req.body as { challenge?: string; event?: { type: string; text: string; user: string }; type?: string };
   if (challenge) { res.json({ challenge }); return; }
   if (type === "event_callback" && event) {
@@ -237,6 +258,7 @@ router.post("/connectors/slack/webhook", async (req: Request, res: Response) => 
 });
 
 router.post("/connectors/github/webhook", async (req: Request, res: Response) => {
+  if (!(await inboundWebhookAllowed("github", req, res))) return;
   const eventType = req.headers["x-github-event"] as string || "unknown";
   const { action, repository, pull_request, pusher } = req.body as {
     action?: string; repository?: { name: string }; pull_request?: { title: string }; pusher?: { name: string };
