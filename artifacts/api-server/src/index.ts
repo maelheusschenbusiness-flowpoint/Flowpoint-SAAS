@@ -15,6 +15,7 @@ import { ensureOrganizationsTenantPolicy } from "./services/init-organizations-r
 import { ensureUsersTenantPolicy } from "./services/init-users-rls-policy.js";
 import { ensureRlsCoveragePolicies } from "./services/init-rls-coverage-policies.js";
 import { ensureCompetitorMapResultsTenantPolicies } from "./services/init-competitor-map-results-rls-policy.js";
+import { ensureActivityLogsTenantPolicies } from "./services/init-activity-logs-rls-policy.js";
 import { ensureBsOwnershipSchema } from "./services/init-bs-ownership.js";
 import { initAiMigration } from "./services/init-ai-migration.js";
 import { initPhase1Users } from "./services/init-phase1-users.js";
@@ -163,6 +164,8 @@ async function main() {
     }).catch((err) => logger.warn({ err }, "[startup] RLS coverage policies not applied (non-fatal)"));
     await ensureCompetitorMapResultsTenantPolicies(pool).catch((err) =>
       logger.warn({ err }, "[startup] competitor_map_results RLS policies not applied (non-fatal)"));
+    await ensureActivityLogsTenantPolicies(pool).catch((err) =>
+      logger.warn({ err }, "[startup] activity_logs RLS policies not applied (non-fatal)"));
     // Always run phase1-users on fast-path: adds first_name/last_name/status columns.
     // NEVER fatal — a warning is enough; the inline self-heal in finalize-checkout is the real gate.
     try { await initPhase1Users(); } catch (_p1Err) {
@@ -423,6 +426,8 @@ async function main() {
     }).catch((err) => logger.warn({ err }, "[startup] RLS coverage policies not applied (non-fatal)"));
     await ensureCompetitorMapResultsTenantPolicies(pool).catch((err) =>
       logger.warn({ err }, "[startup] competitor_map_results RLS policies not applied (non-fatal)"));
+    await ensureActivityLogsTenantPolicies(pool).catch((err) =>
+      logger.warn({ err }, "[startup] activity_logs RLS policies not applied (non-fatal)"));
     await runCriticalStartupStep("rls-migration", runRlsMigrationIfNeeded);
     // init-data-tables MUST run first: creates organizations, users, org_settings
     // and all core tables that init-missions/automation/monitors depend on.

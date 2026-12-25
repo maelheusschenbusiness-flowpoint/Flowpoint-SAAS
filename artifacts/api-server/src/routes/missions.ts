@@ -1,6 +1,5 @@
 import { Router, Request, Response } from "express";
 import { logger } from "../lib/logger.js";
-import { pool } from "@workspace/db";
 import { store } from "../services/store.js";
 import { runMissionEngine, getMissionsStats } from "../services/mission-engine.js";
 import { canWrite } from "../middlewares/requireRole.js";
@@ -75,9 +74,9 @@ async function logHistory(
 }
 
 // GET /missions
-// Uses pool.query (superuser) with explicit org_id filter — bypasses withOrgDb/RLS which
-// can silently return [] when SET LOCAL ROLE app_user fails on Supabase pooled connections.
-// Tenant isolation is enforced by the WHERE org_id = $1 clause, same pattern as list_missions AI tool.
+// Execute sous RLS (req.orgDb) ET avec le filtre explicite WHERE org_id = $1 (defense en profondeur).
+// Ancien contournement par `pool` : il masquait un drapeau « role indisponible » colle sur erreur
+// transitoire (corrige dans lib/db : seules 42501/22023/42704 basculent en mode GUC seul).
 router.get("/missions", async (req: Request, res: Response) => {
   const _t0 = Date.now();
   logger.info({ org: orgId(req) }, "[MISSIONS] API start");
@@ -97,7 +96,7 @@ router.get("/missions", async (req: Request, res: Response) => {
     query += ` ORDER BY priority_score DESC, created_at DESC LIMIT $${p++} OFFSET $${p++}`;
     params.push(parseInt(limit) || 100, parseInt(offset) || 0);
 
-    const result = await pool.query(query, params);
+    const result = await orgDb(req)(query, params);
     const ms = Date.now() - _t0;
     logger.info({ org, rows: result.rows.length, ms }, "[MISSIONS] API end");
     res.json(result.rows.map(rowToMission));

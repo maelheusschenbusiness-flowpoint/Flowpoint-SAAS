@@ -23,6 +23,10 @@ const realConnect = pool.connect.bind(pool);
 beforeAll(async () => {
   try { await pool.query("SELECT 1"); dbOk = true; } catch { dbOk = false; return; }
   await pool.query(`CREATE SCHEMA IF NOT EXISTS ${SCHEMA}`);
+  // createIntegration s'execute desormais sous le role restreint `app_user` (RLS) : il doit pouvoir lire le schema jetable.
+  await pool.query(`DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname='app_user') THEN
+    EXECUTE 'GRANT USAGE ON SCHEMA ${SCHEMA} TO app_user';
+    EXECUTE 'ALTER DEFAULT PRIVILEGES IN SCHEMA ${SCHEMA} GRANT ALL ON TABLES TO app_user'; END IF; END $$`);
   // Chaque connexion du pool travaille dans le schema jetable.
   // pg.Pool#query rappelle connect(callback) : seul l'appel sans argument est enveloppe.
   (pool as unknown as { connect: unknown }).connect = async (...args: unknown[]) => {

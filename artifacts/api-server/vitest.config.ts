@@ -390,6 +390,7 @@ export default defineConfig({
       "src/lib/rls-mode.test.ts",
       "src/services/users-rls-policy-db.test.ts",
       "src/routes/team-me-security-rls-db.test.ts",
+      "src/services/rls-mig-misc-db.test.ts",
       "src/services/rls-isolation-security-db.test.ts",
       "src/routes/connectors-isolation-db.test.ts",
       // Lot RLS Google / GSC / GA4 / Local Maps / SEO local / keyword-engine : isolation sur base reelle sous app_user.

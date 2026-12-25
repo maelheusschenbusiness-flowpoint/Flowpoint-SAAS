@@ -12,8 +12,11 @@ const { connectMock, queryMock, releaseMock, clientMock } = vi.hoisted(() => {
   };
 });
 
+// La lecture passe par withOrgDb (RLS) : la simulation execute le callback sur le faux client lie a l'organisation.
+const withOrgDbMock = vi.hoisted(() => vi.fn());
 vi.mock("@workspace/db", () => ({
   pool: { connect: connectMock },
+  withOrgDb: withOrgDbMock,
 }));
 
 import { getCrmStatus, syncCrm } from "./crm-service.js";
@@ -22,6 +25,7 @@ describe("CRM service readiness boundaries", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     connectMock.mockResolvedValue(clientMock as never);
+    withOrgDbMock.mockImplementation(async (_org: string, cb: (c: typeof clientMock) => Promise<unknown>) => cb(clientMock));
   });
 
   it("never returns stored provider tokens in status results", async () => {
@@ -57,7 +61,9 @@ describe("CRM service readiness boundaries", () => {
       implemented: true,
     });
     expect(queryMock.mock.calls[0]?.[0]).not.toContain("SELECT *");
-    expect(releaseMock).toHaveBeenCalledOnce();
+    expect(withOrgDbMock).toHaveBeenCalledOnce();
+    expect(withOrgDbMock.mock.calls[0]?.[0]).toBe("org-a");
+    expect(connectMock).not.toHaveBeenCalled(); // jamais de connexion privilegiee directe
   });
 
   it("fails explicitly instead of logging an empty successful sync", async () => {
