@@ -1,4 +1,4 @@
-import { pool } from "@workspace/db";
+import { pool, type Queryable } from "@workspace/db";
 import { logger } from "../lib/logger.js";
 import {
   getGoogleMapsResultsAtCoordinate,
@@ -233,8 +233,7 @@ async function geocodeAddress(address: string, language = "fr"): Promise<{ lat: 
 
 // ── Load + enrich org business location ──────────────────────────────────────
 // If lat/lng are absent but an address is stored, geocode and cache into org_settings.
-async function getBusinessPoint(orgId: string): Promise<BusinessPoint | null> {
-  const client = await pool.connect();
+async function getBusinessPoint(orgId: string, client: Queryable = pool): Promise<BusinessPoint | null> {
   try {
     // Load from org_settings (canonical location store)
     const r = await client.query(
@@ -273,16 +272,14 @@ async function getBusinessPoint(orgId: string): Promise<BusinessPoint | null> {
     };
   } catch {
     return null;
-  } finally {
-    client.release();
   }
 }
 
-export async function getMapsDashboard(orgId: string): Promise<MapsDashboard> {
+export async function getMapsDashboard(orgId: string, db: Queryable = pool): Promise<MapsDashboard> {
   const [heatmaps, businessPoint, competitors] = await Promise.all([
-    getHeatmaps(orgId),
-    getBusinessPoint(orgId),
-    getCompetitorSummary(orgId),
+    getHeatmaps(orgId, db),
+    getBusinessPoint(orgId, db),
+    getCompetitorSummary(orgId, db),
   ]);
 
   const measured = summarizeLocalMaps(heatmaps, competitors);
@@ -296,8 +293,8 @@ export async function getMapsDashboard(orgId: string): Promise<MapsDashboard> {
   };
 }
 
-async function getCompetitorSummary(orgId: string): Promise<LocalCompetitorSummary> {
-  const result = await pool.query(
+async function getCompetitorSummary(orgId: string, db: Queryable = pool): Promise<LocalCompetitorSummary> {
+  const result = await db.query(
     `SELECT
        COUNT(*)::int AS result_count,
        COUNT(DISTINCT place_id)::int AS unique_competitors,
@@ -330,8 +327,7 @@ async function getCompetitorSummary(orgId: string): Promise<LocalCompetitorSumma
   };
 }
 
-export async function getHeatmaps(orgId: string): Promise<Heatmap[]> {
-  const client = await pool.connect();
+export async function getHeatmaps(orgId: string, client: Queryable = pool): Promise<Heatmap[]> {
   try {
     await client.query(
       `UPDATE local_heatmaps
@@ -348,11 +344,10 @@ export async function getHeatmaps(orgId: string): Promise<Heatmap[]> {
       [orgId]
     );
     return res.rows.map((row: Record<string, unknown>) => exposeHeatmap(row));
-  } catch { return []; } finally { client.release(); }
+  } catch { return []; }
 }
 
-export async function getHeatmapDetail(orgId: string, id: string): Promise<Heatmap | null> {
-  const client = await pool.connect();
+export async function getHeatmapDetail(orgId: string, id: string, client: Queryable = pool): Promise<Heatmap | null> {
   try {
     await client.query(
       `UPDATE local_heatmaps
@@ -366,15 +361,14 @@ export async function getHeatmapDetail(orgId: string, id: string): Promise<Heatm
     );
     const res = await client.query(`SELECT * FROM local_heatmaps WHERE id=$1 AND org_id=$2 LIMIT 1`, [id, orgId]);
     return res.rows[0] ? exposeHeatmap(res.rows[0]) : null;
-  } catch { return null; } finally { client.release(); }
+  } catch { return null; }
 }
 
 export async function createHeatmap(orgId: string, data: {
   name: string; keyword: string; businessName: string; locationId?: string;
   centerLat: number; centerLng: number; radiusKm?: number; gridSize?: number;
-}): Promise<Heatmap> {
-  const client = await pool.connect();
-  try {
+}, client: Queryable = pool): Promise<Heatmap> {
+  {
     const id = `hm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     await client.query(
       `INSERT INTO local_heatmaps
@@ -386,13 +380,13 @@ export async function createHeatmap(orgId: string, data: {
     );
     const res = await client.query(`SELECT * FROM local_heatmaps WHERE id=$1 AND org_id=$2`, [id, orgId]);
     return exposeHeatmap(res.rows[0]);
-  } finally { client.release(); }
+  }
 }
 
 /** Default target business: the first connected Google Business location of the org. */
-export async function resolveDefaultBusinessName(orgId: string): Promise<string | null> {
+export async function resolveDefaultBusinessName(orgId: string, db: Queryable = pool): Promise<string | null> {
   try {
-    const r = await pool.query(
+    const r = await db.query(
       `SELECT name FROM google_locations WHERE org_id=$1 AND COALESCE(name,'')<>'' ORDER BY name LIMIT 1`,
       [orgId],
     );
@@ -401,8 +395,8 @@ export async function resolveDefaultBusinessName(orgId: string): Promise<string 
 }
 
 /** Claim a pending/failed/unavailable scan once, then process it off the HTTP request path. */
-export async function startHeatmapScan(orgId: string, id: string): Promise<boolean> {
-  const claimed = await pool.query(
+export async function startHeatmapScan(orgId: string, id: string, db: Queryable = pool): Promise<boolean> {
+  const claimed = await db.query(
     `UPDATE local_heatmaps
         SET status='running',
             results=jsonb_set(
@@ -414,10 +408,10 @@ export async function startHeatmapScan(orgId: string, id: string): Promise<boole
   );
   const row = claimed.rows[0] as Record<string, unknown> | undefined;
   if (!row) return false;
-  void runHeatmapScan(orgId, row).catch(async error => {
+  void runHeatmapScan(orgId, row, db).catch(async error => {
     const errorMessage = error instanceof Error ? error.message : "Échec de l’analyse.";
     logger.error({ error: errorMessage, orgId, heatmapId: id }, "[local-maps] heatmap scan failed");
-    await pool.query(
+    await db.query(
       `UPDATE local_heatmaps
           SET status='failed',
               results=jsonb_set(
@@ -430,7 +424,7 @@ export async function startHeatmapScan(orgId: string, id: string): Promise<boole
   return true;
 }
 
-export async function runHeatmapScan(orgId: string, row: Record<string, unknown>): Promise<void> {
+export async function runHeatmapScan(orgId: string, row: Record<string, unknown>, db: Queryable = pool): Promise<void> {
   const id = String(row.id);
   const businessName = String((row.results as HeatmapResults | undefined)?.businessName ?? "");
   const keyword = String(row.keyword ?? "");
@@ -442,7 +436,7 @@ export async function runHeatmapScan(orgId: string, row: Record<string, unknown>
   if (!await isDataForSEOConfigured(orgId)) {
     // Fournisseur absent : état explicite « unavailable » (relançable une fois
     // les identifiants configurés), jamais de données simulées.
-    await pool.query(
+    await db.query(
       `UPDATE local_heatmaps SET status='unavailable', results=$3::jsonb WHERE id=$1 AND org_id=$2`,
       [id, orgId, JSON.stringify({
         businessName, cells: [], code: "PROVIDER_NOT_CONFIGURED",
@@ -456,7 +450,7 @@ export async function runHeatmapScan(orgId: string, row: Record<string, unknown>
   const allowed = await checkAndIncrementQuota(orgId, points.length);
   if (!allowed) {
     await refundQuota(orgId, points.length);
-    await pool.query(
+    await db.query(
       `UPDATE local_heatmaps SET status='failed', results=$3::jsonb WHERE id=$1 AND org_id=$2`,
       [id, orgId, JSON.stringify({ businessName, cells: [], error: "Le quota DataForSEO du jour ne permet pas cette grille." })],
     );
@@ -491,7 +485,7 @@ export async function runHeatmapScan(orgId: string, row: Record<string, unknown>
   const error = status === "partial"
     ? `${summary.totalPoints - summary.measuredPoints} point(s) n’ont pas pu être mesurés.`
     : status === "failed" ? "Aucun point de la grille n’a pu être mesuré." : undefined;
-  await pool.query(
+  await db.query(
     `UPDATE local_heatmaps SET status=$3, results=$4::jsonb WHERE id=$1 AND org_id=$2`,
     [id, orgId, status, JSON.stringify({
       businessName, cells, summary, generatedAt: new Date().toISOString(), error,
@@ -554,11 +548,11 @@ export interface AiLocalRecommendationsResult {
   recommendations: LocalRecommendation[];
 }
 
-export async function generateAiLocalRecommendations(orgId: string): Promise<AiLocalRecommendationsResult> {
+export async function generateAiLocalRecommendations(orgId: string, db: Queryable = pool): Promise<AiLocalRecommendationsResult> {
   const [heatmaps, competitors, locations] = await Promise.all([
-    getHeatmaps(orgId),
-    getCompetitorSummary(orgId),
-    pool.query(
+    getHeatmaps(orgId, db),
+    getCompetitorSummary(orgId, db),
+    db.query(
       `SELECT name, rating, reviews_count, phone, website FROM google_locations WHERE org_id=$1 ORDER BY name LIMIT 20`,
       [orgId],
     ).then(r => r.rows as GbpLocationFacts[]).catch(() => [] as GbpLocationFacts[]),

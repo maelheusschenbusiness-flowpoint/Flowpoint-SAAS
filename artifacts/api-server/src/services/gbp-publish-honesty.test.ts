@@ -90,9 +90,8 @@ describe("publishPost : jamais de faux succes", () => {
 });
 
 describe("publishGBPPost (google-service, fetch simule)", () => {
-  const connectClient = (rowsOut: unknown[]) => mocks.connect.mockResolvedValue({
-    query: vi.fn().mockResolvedValue({ rows: rowsOut }), release: vi.fn(),
-  });
+  // google-service lit ses jetons via `db: Queryable = pool` (defaut prive) : on simule `pool.query`.
+  const connectClient = (rowsOut: unknown[]) => { mocks.query.mockReset(); mocks.query.mockResolvedValue({ rows: rowsOut }); };
   afterEach(() => vi.unstubAllGlobals());
   // On teste l'implementation reelle : on la recupere hors du mock.
   const real = async () => (await vi.importActual<typeof import("./google-service.js")>("./google-service.js")).publishGBPPost;
@@ -107,7 +106,7 @@ describe("publishGBPPost (google-service, fetch simule)", () => {
 
   it("tables Google absentes (42P01, jamais connecte) -> GOOGLE_NOT_CONNECTED (pas GOOGLE_AUTH_FAILED), aucun fetch", async () => {
     const pgMissing = Object.assign(new Error('relation "google_tokens" does not exist'), { code: "42P01" });
-    mocks.connect.mockResolvedValue({ query: vi.fn().mockRejectedValue(pgMissing), release: vi.fn() });
+    mocks.query.mockReset(); mocks.query.mockRejectedValue(pgMissing);
     const fetchMock = vi.fn(); vi.stubGlobal("fetch", fetchMock);
     const r = await (await real())("org-1", "accounts/a/locations/l", { summary: "x" });
     expect(r).toMatchObject({ ok: false, code: "GOOGLE_NOT_CONNECTED" });
@@ -115,7 +114,7 @@ describe("publishGBPPost (google-service, fetch simule)", () => {
   });
 
   it("autre erreur SQL (hors table absente) -> toujours GOOGLE_AUTH_FAILED", async () => {
-    mocks.connect.mockResolvedValue({ query: vi.fn().mockRejectedValue(Object.assign(new Error("boom"), { code: "XX000" })), release: vi.fn() });
+    mocks.query.mockReset(); mocks.query.mockRejectedValue(Object.assign(new Error("boom"), { code: "XX000" }));
     vi.stubGlobal("fetch", vi.fn());
     expect(await (await real())("org-1", "accounts/a/locations/l", { summary: "x" })).toMatchObject({ ok: false, code: "GOOGLE_AUTH_FAILED" });
   });

@@ -27,8 +27,8 @@ let activeSite: string | null = OWNED_SITE;
 const quarantined: string[] = [];
 
 // ─── Mock DB pool — org owns only OWNED_SITE ─────────────────────────────────
-vi.mock("@workspace/db", () => ({
-  pool: {
+vi.mock("@workspace/db", () => {
+  const pool = {
     query: vi.fn(async (sql: string, params?: unknown[]) => {
       if (sql.includes("SELECT permission_level FROM gsc_sites")) {
         if (params?.[1] === OWNED_SITE)  return { rows: [{ permission_level: "siteOwner" }] };
@@ -43,8 +43,10 @@ vi.mock("@workspace/db", () => ({
       return { rows: [] };
     }),
     connect: vi.fn(),
-  },
-}));
+  };
+  // Les routes executent leurs requetes via withOrgDb (RLS) : meme simulation de base que `pool`.
+  return { pool, withOrgDb: async (_orgId: string, cb: (c: typeof pool) => Promise<unknown>) => cb(pool) };
+});
 
 // ─── Mock services ────────────────────────────────────────────────────────────
 const inspectCalls: Array<{ siteUrl?: string; inspectionUrl?: string }> = [];

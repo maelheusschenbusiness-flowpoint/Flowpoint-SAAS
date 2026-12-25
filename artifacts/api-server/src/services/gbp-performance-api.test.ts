@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ connect: vi.fn() }));
+const mocks = vi.hoisted(() => ({ query: vi.fn() }));
 
-vi.mock("@workspace/db", () => ({ pool: { connect: mocks.connect } }));
+// google-service lit ses jetons via `db: Queryable = pool` (defaut prive) : on simule `pool.query`.
+vi.mock("@workspace/db", () => ({ pool: { query: mocks.query } }));
 
 import { encryptToken } from "./google-service.js";
 import { getGbpPerformanceSeries } from "./gbp-performance-api.js";
@@ -15,9 +16,8 @@ function mockGoogleToken() {
         expires_at: new Date(Date.now() + 10 * 60_000).toISOString(),
       }],
     }),
-    release: vi.fn(),
   };
-  mocks.connect.mockResolvedValue(client);
+  mocks.query.mockImplementation(client.query);
 }
 
 describe("Google Business Profile Performance API request", () => {

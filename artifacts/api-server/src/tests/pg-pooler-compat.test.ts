@@ -58,8 +58,9 @@ describe("pool.connect() — liberation garantie", () => {
     const start = kw.indexOf("export async function generateClusters");
     const end = kw.indexOf("export async function generateOpportunities");
     const fn = kw.slice(start, end);
-    // La connexion d'ecriture n'est prise qu'APRES la reponse du fournisseur.
-    expect(fn.indexOf("await pool.connect()")).toBeGreaterThan(fn.indexOf("await aiChat("));
+    // La transaction d'ecriture (connexion dediee ou withOrgDb) n'est ouverte qu'APRES la reponse du fournisseur.
+    expect(fn).not.toContain("pool.connect()");
+    expect(fn.indexOf("await inTransaction(")).toBeGreaterThan(fn.indexOf("await aiChat("));
   });
 });
 

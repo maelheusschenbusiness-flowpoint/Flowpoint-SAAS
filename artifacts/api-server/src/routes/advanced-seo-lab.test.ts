@@ -201,7 +201,7 @@ describe("Advanced SEO Lab — analyse de contenu et génération de missions", 
       domain: "seo-test.example",
       missions: [{ keyword: "plombier urgence", difficulty: 22, volume: 410 }],
     });
-    expect(mocks.getTopKeywords).toHaveBeenCalledWith(ORG_ID, 20, 28);
+    expect(mocks.getTopKeywords).toHaveBeenCalledWith(ORG_ID, 20, 28, undefined, expect.anything());
     expect(mocks.generateSEOMissions).toHaveBeenCalledWith(
       ORG_ID,
       "seo-test.example",
