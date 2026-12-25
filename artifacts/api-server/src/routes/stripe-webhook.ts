@@ -1,4 +1,5 @@
 import { Router, type Request, type Response } from "express";
+import { applySignupLanguage, defaultOrganizationName, normalizeSignupLanguage } from "../services/signup-language.js";
 import { createHash } from "crypto";
 
 function sha256hex(s: string): string {
@@ -91,7 +92,7 @@ async function sendWelcomeOnce(orgId: string, email: string, name: string): Prom
       [orgId],
     );
     if (!claim.rowCount) return;
-    const result = await mailer.sendWelcome({ to: email, name });
+    const result = await mailer.sendWelcome({ to: email, name, orgId });
     if (result.ok) {
       await client.query(
         `UPDATE organizations
@@ -543,7 +544,7 @@ export async function activateNewSignup(opts: {
   let signupRow: Record<string, string | null> | null = null;
   try {
     const r = await dbClient.query(
-      `SELECT email, first_name, last_name, company_name, country, address, city, postal_code, phone, vat, seller_id, fp_lid
+      `SELECT email, first_name, last_name, company_name, country, address, city, postal_code, phone, vat, seller_id, fp_lid, language
        FROM pending_signups WHERE token = $1 AND consumed_at IS NULL AND expires_at > NOW() LIMIT 1`,
       [preRegToken]
     );
@@ -613,7 +614,8 @@ export async function activateNewSignup(opts: {
   if (!_existing) {
     await upsertOrgSettings(orgId, {
       email,
-      orgName:            (signupRow["company_name"] as string | undefined) ?? "",
+      orgName:            String(signupRow["company_name"] ?? "").trim() || defaultOrganizationName(signupRow["language"]),
+      language:           normalizeSignupLanguage(signupRow["language"]),
       firstName,
       lastName:           (signupRow["last_name"] as string | undefined)    ?? "",
       country:            (signupRow["country"] as string | undefined)      ?? null,
@@ -632,7 +634,8 @@ export async function activateNewSignup(opts: {
     if (orgUUID !== orgId && (signupRow["address"] || signupRow["city"])) {
       await upsertOrgSettings(orgUUID, {
         email,
-        orgName:            (signupRow["company_name"] as string | undefined) ?? "",
+        orgName:            String(signupRow["company_name"] ?? "").trim() || defaultOrganizationName(signupRow["language"]),
+        language:           normalizeSignupLanguage(signupRow["language"]),
         firstName,
         lastName:           (signupRow["last_name"] as string | undefined)    ?? "",
         country:            (signupRow["country"] as string | undefined)      ?? null,
@@ -687,7 +690,9 @@ export async function activateNewSignup(opts: {
 
     // orgUUID is a proper UUID — either the existing org's UUID or a freshly generated one.
     // Email (orgId) is stored only in owner_email; never used as the primary key.
-    const newOrgSlug = (signupRow["company_name"] ?? email).replace(/[^a-z0-9]/gi, "-").toLowerCase().slice(0, 60);
+    // Sans société : nom neutre localisé et slug opaque (jamais l'e-mail dans un nom ou une URL publics).
+    const _hasCompany = !!String(signupRow["company_name"] ?? "").trim();
+    const newOrgSlug = (_hasCompany ? String(signupRow["company_name"]).trim() : `org-${orgUUID.slice(0, 8)}`).replace(/[^a-z0-9]/gi, "-").toLowerCase().slice(0, 60);
     // Seller attribution: propagate seller_id from pending_signup → organization.
     // Pure data propagation — does not affect plan, trial, customer, or billing logic.
     const _wbSellerId = (signupRow["seller_id"] as string | null) ?? null;
@@ -710,7 +715,7 @@ export async function activateNewSignup(opts: {
        RETURNING id`,
       [
         orgUUID,
-        signupRow["company_name"] ?? email,
+        String(signupRow["company_name"] ?? "").trim() || defaultOrganizationName(signupRow["language"]),
         newOrgSlug,
         userId,
         selectedPlan,
@@ -731,6 +736,9 @@ export async function activateNewSignup(opts: {
          SET status = 'active', role = 'owner', updated_at = NOW()`,
       [newOrgId, userId]
     );
+
+    // Langue d'inscription -> user_prefs / organizations, sans écraser un choix existant.
+    await applySignupLanguage(activateClient, { orgId: newOrgId, language: signupRow["language"] });
 
     await activateClient.query(
       `UPDATE pending_signups SET consumed_at = NOW()
@@ -836,6 +844,8 @@ export async function activateNewSignup(opts: {
         plan:        selectedPlan,
         magicLinkUrl,
         isTrial,
+        // Langue choisie à l'inscription : e-mail d'activation dans la langue du formulaire.
+        language: signupRow["language"],
       }).catch((mailErr: unknown) => {
         logger.error({ mailErr, email }, "[Webhook/activate] Failed to send activation magic link email");
         return { ok: false as const, error: String(mailErr) };
