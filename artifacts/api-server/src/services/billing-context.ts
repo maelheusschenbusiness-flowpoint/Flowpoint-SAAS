@@ -8,7 +8,7 @@
  * utiliser ce contexte — jamais store.me (singleton global contaminé).
  */
 
-import { pool } from "@workspace/db";
+import { pool, type Queryable } from "@workspace/db";
 import { getIncludedAddonsForOrg, QTY_ADDONS } from "../lib/plans.js";
 import { loadOrgData } from "./org-data.js";
 import { normalizeSubscriptionStatus, statusGrantsAccess } from "../lib/subscription-state.js";
@@ -79,21 +79,18 @@ export class BillingContextUnavailableError extends Error {
  * Charge tous les champs de facturation pour l'org depuis `organizations` (source de vérité).
  * Toujours depuis la DB — jamais depuis le singleton store.me.
  * Sûr pour des requêtes concurrentes de différentes organisations.
+ *
+ * `db` : executeur de la lecture `org_addons`. `pool` (privilegie) par defaut : ce contexte est charge aussi par
+ * les webhooks Stripe, les cron et les workers (aucun contexte d'organisation). Un appelant de requete peut passer
+ * l'executeur lie a l'organisation (RLS). `loadOrgData` (resolution organisations/org_settings) reste privilegie.
  */
-export async function loadBillingContext(orgId: string): Promise<BillingContext> {
+export async function loadBillingContext(orgId: string, db: Queryable = pool): Promise<BillingContext> {
   const [orgData, addonsResult] = await Promise.all([
     loadOrgData(orgId),
-    (async () => {
-      const client = await pool.connect();
-      try {
-        return await client.query<{ addon_key: string; active: boolean; quantity: number | null }>(
-          `SELECT addon_key, active, quantity FROM org_addons WHERE org_id = $1`,
-          [orgId],
-        );
-      } finally {
-        client.release();
-      }
-    })(),
+    db.query<{ addon_key: string; active: boolean; quantity: number | null }>(
+      `SELECT addon_key, active, quantity FROM org_addons WHERE org_id = $1`,
+      [orgId],
+    ),
   ]);
   if (!orgData) {
     throw new BillingContextUnavailableError(

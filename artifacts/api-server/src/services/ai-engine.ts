@@ -5,6 +5,7 @@ import { store } from "./store.js";
 import { loadOrgData } from "./org-data.js";
 import { PLAN_AI_CREDITS, PLAN_AI_TOKENS } from "../lib/plans.js";
 import { loadOrgAIPrefs, resolveAIModel } from "./ai-prefs.js";
+import { ensureAiUsagePendingWritesPolicies } from "./init-ai-usage-pending-writes-rls-policy.js";
 import {
   getFeatureBaseCost,
   getModelConfig,
@@ -47,6 +48,9 @@ const _canonOrgCache = new Map<string, string | null>();
  * UUID org_id columns, so any non-UUID id would make PostgreSQL reject the
  * write (`invalid input syntax for type uuid`) and silently lose the usage.
  * Returns null when no canonical org can be found.
+ *
+ * LECTURE PRIVILEGIEE VOLONTAIRE : elle precede tout contexte d'organisation (resolution
+ * e-mail -> identifiant d'organisation, comme le webhook Stripe) ; elle ne renvoie que l'identifiant.
  */
 export async function resolveCanonicalOrgUuid(orgId: string): Promise<string | null> {
   if (UUID_RE.test(orgId)) return orgId;
@@ -501,6 +505,7 @@ export function recordCompletedUsageDeferred(
 let _outboxTableReady = false;
 async function ensureAiUsageOutboxTable(): Promise<void> {
   if (_outboxTableReady) return;
+  // DDL : connexion privilegiee volontaire (creation de table, hors contexte d'organisation).
   const client = await pool.connect();
   try {
     await client.query(`
@@ -514,67 +519,62 @@ async function ensureAiUsageOutboxTable(): Promise<void> {
         next_retry_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )`);
-    await client.query(`ALTER TABLE ai_usage_pending_writes ENABLE ROW LEVEL SECURITY`);
-    await client.query(`
-      DO $$ BEGIN
-        IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'ai_usage_pending_writes') THEN
-          CREATE POLICY org_isolation ON ai_usage_pending_writes
-            USING (org_id = current_setting('app.org_id', true));
-        END IF;
-      END $$`);
+    // Politiques `tenant_*` sur app.current_org_id (l'ancienne `org_isolation` visait `app.org_id`,
+    // jamais positionne : tout INSERT sous `app_user` etait refuse).
+    await ensureAiUsagePendingWritesPolicies(client);
     _outboxTableReady = true;
   } finally { client.release(); }
 }
 
 async function enqueueAiUsageOutbox(opts: Parameters<typeof recordCompletedUsage>[0]): Promise<void> {
   await ensureAiUsageOutboxTable();
-  const client = await pool.connect();
-  try {
-    await client.query(
-      `INSERT INTO ai_usage_pending_writes (id, request_id, org_id, payload)
-       VALUES ($1, $2, $3, $4)
-       ON CONFLICT (request_id) DO NOTHING`,
-      [`aup_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-       opts.requestId, opts.orgId, JSON.stringify(opts)]
-    );
-  } finally { client.release(); }
+  // Ecriture propre a une organisation : sous RLS (le GUC porte l'identifiant tel qu'enregistre dans org_id).
+  await withOrgDb(String(opts.orgId), (client) => client.query(
+    `INSERT INTO ai_usage_pending_writes (id, request_id, org_id, payload)
+     VALUES ($1, $2, $3, $4)
+     ON CONFLICT (request_id) DO NOTHING`,
+    [`aup_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+     opts.requestId, opts.orgId, JSON.stringify(opts)]
+  ));
 }
 
-/** Replay pending usage writes once. Returns number of rows recovered.
- *  Exported for the interval worker AND for restart-recovery tests. */
+/** Replay pending usage writes once.
+ *  Exported for the interval worker AND for restart-recovery tests.
+ *
+ *  Le balayage des echeances est multi-organisations : lecture PRIVILEGIEE volontaire (worker, aucun
+ *  contexte d'organisation). Chaque suppression / replanification d'une ligne repasse en revanche
+ *  sous RLS, liee a l'organisation de la ligne (`withOrgDb`). */
 export async function processAiUsageOutboxOnce(limit = 20): Promise<number> {
   await ensureAiUsageOutboxTable();
-  const client = await pool.connect();
   let recovered = 0;
-  try {
-    const due = await client.query<{ id: string; payload: Parameters<typeof recordCompletedUsage>[0]; attempts: number }>(
-      `SELECT id, payload, attempts FROM ai_usage_pending_writes
-        WHERE next_retry_at <= NOW() ORDER BY created_at LIMIT $1`,
-      [limit]
-    );
-    for (const row of due.rows) {
-      try {
-        await recordCompletedUsage(row.payload);
-        await client.query(`DELETE FROM ai_usage_pending_writes WHERE id = $1`, [row.id]);
-        recovered++;
-      } catch (err) {
-        const code = (err as Error & { code?: string })?.code;
-        if (code === "ORG_NOT_CANONICAL") {
-          // Verified absence — replay can never succeed; drop with a loud log.
-          logger.error({ id: row.id }, "[AI] outbox: org verified absent — dropping unrecoverable usage row");
-          await client.query(`DELETE FROM ai_usage_pending_writes WHERE id = $1`, [row.id]);
-          continue;
-        }
-        const backoffMin = Math.min(60, 2 ** Math.min(row.attempts, 6));
-        await client.query(
-          `UPDATE ai_usage_pending_writes
-              SET attempts = attempts + 1, last_error = $2, next_retry_at = NOW() + ($3 || ' minutes')::interval
-            WHERE id = $1`,
-          [row.id, String((err as Error)?.message ?? err), String(backoffMin)]
-        );
+  const due = await pool.query<{ id: string; org_id: string; payload: Parameters<typeof recordCompletedUsage>[0]; attempts: number }>(
+    `SELECT id, org_id, payload, attempts FROM ai_usage_pending_writes
+      WHERE next_retry_at <= NOW() ORDER BY created_at LIMIT $1`,
+    [limit]
+  );
+  for (const row of due.rows) {
+    const scoped = <T,>(fn: (c: PoolClient) => Promise<T>) => withOrgDb(String(row.org_id), fn);
+    try {
+      await recordCompletedUsage(row.payload);
+      await scoped((c) => c.query(`DELETE FROM ai_usage_pending_writes WHERE id = $1 AND org_id = $2`, [row.id, row.org_id]));
+      recovered++;
+    } catch (err) {
+      const code = (err as Error & { code?: string })?.code;
+      if (code === "ORG_NOT_CANONICAL") {
+        // Verified absence — replay can never succeed; drop with a loud log.
+        logger.error({ id: row.id }, "[AI] outbox: org verified absent — dropping unrecoverable usage row");
+        await scoped((c) => c.query(`DELETE FROM ai_usage_pending_writes WHERE id = $1 AND org_id = $2`, [row.id, row.org_id]));
+        continue;
       }
+      const backoffMin = Math.min(60, 2 ** Math.min(row.attempts, 6));
+      await scoped((c) => c.query(
+        `UPDATE ai_usage_pending_writes
+            SET attempts = attempts + 1, last_error = $2, next_retry_at = NOW() + ($3 || ' minutes')::interval
+          WHERE id = $1 AND org_id = $4`,
+        [row.id, String((err as Error)?.message ?? err), String(backoffMin), row.org_id]
+      ));
     }
-  } finally { client.release(); }
+  }
   return recovered;
 }
 
@@ -583,6 +583,8 @@ let _outboxWorkerStarted = false;
 export function startAiUsageOutboxWorker(intervalMs = 60_000): void {
   if (_outboxWorkerStarted) return;
   _outboxWorkerStarted = true;
+  // Pose / repare les politiques RLS de la file des le demarrage du worker (non fatal).
+  ensureAiUsageOutboxTable().catch((err) => logger.warn({ err }, "[AI] usage outbox: table/policy init failed (non-fatal)"));
   const t = setInterval(() => {
     processAiUsageOutboxOnce().then((n) => {
       if (n > 0) logger.info({ recovered: n }, "[AI] usage outbox: recovered pending usage writes");
@@ -597,18 +599,16 @@ async function triggerAIAlert(orgId: string, type: string, current: number, limi
     quota_90pct:  `⚠️ 90% des AI Credits consommés — pensez à recharger avant la fin du mois`,
     quota_100pct: `🚨 AI Credits épuisés — toutes les requêtes IA sont bloquées`,
   };
-  const client = await pool.connect();
   try {
     const id = `aia_${Date.now()}_${type}`;
-    await client.query(
+    // Ecriture propre a l'organisation : sous RLS.
+    await withOrgDb(orgId, (client) => client.query(
       `INSERT INTO ai_alerts (id, org_id, alert_type, message, threshold, current_value)
        VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (id) DO NOTHING`,
       [id, orgId, type, messages[type] ?? `Alerte quota IA : ${type}`, limit, current]
-    );
+    ));
     store.broadcast({ type: "ai:quota_alert", alertType: type, current, limit }, orgId);
-  } catch { /* silent */ } finally {
-    client.release();
-  }
+  } catch { /* silent */ }
 }
 
 export async function getAIUsageStats(orgId = "default"): Promise<{

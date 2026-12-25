@@ -3,6 +3,7 @@
  * Also provides aliases: /api/sessions, /api/preferences, /api/data/storage, /api/automations
  */
 import { Router, type Request, type Response } from "express";
+import { withOrgDb } from "@workspace/db";
 import { requireOrgId } from "../lib/require-org-id.js";
 import { loadOrgSettings } from "../services/org-settings.js";
 import { logger } from "../lib/logger.js";
@@ -18,12 +19,36 @@ type OrgReq = Request & {
 const orgDb  = (req: Request) => (req as OrgReq).orgDb.bind(req as OrgReq);
 const getOrg = (req: Request): string => (req as OrgReq).orgId ?? "default";
 
+/**
+ * Comptes par table de l'organisation, SOUS RLS, sur UNE connexion/transaction. Chaque comptage est protege par
+ * un SAVEPOINT : une table absente ou illisible vaut 0 (comportement historique `.catch(() => 0)`) sans faire
+ * echouer les comptages suivants. Les noms de table viennent d'une liste constante (jamais d'une entree client).
+ */
+async function countOrgTables(orgId: string, tables: readonly string[]): Promise<number[]> {
+  return withOrgDb(orgId, async (client) => {
+    const out: number[] = [];
+    for (const [i, table] of tables.entries()) {
+      const sp = `cnt_${i}`;
+      await client.query(`SAVEPOINT ${sp}`);
+      try {
+        const r = await client.query(`SELECT COUNT(*)::int AS n FROM ${table} WHERE org_id=$1`, [orgId]);
+        out.push(Number(r.rows[0]?.n ?? 0));
+        await client.query(`RELEASE SAVEPOINT ${sp}`);
+      } catch {
+        await client.query(`ROLLBACK TO SAVEPOINT ${sp}`);
+        out.push(0);
+      }
+    }
+    return out;
+  });
+}
+
 // ── GET /api/security/score ───────────────────────────────────────────────────
 router.get("/security/score", async (req: Request, res: Response): Promise<void> => {
   const orgId = requireOrgId(req, res);
   if (!orgId) return;
   try {
-    const settings = await loadOrgSettings(orgId);
+    const settings = await withOrgDb(orgId, (c) => loadOrgSettings(orgId, c));
     const twoFaOn  = !!(settings as unknown as Record<string, unknown>)?.twoFactorEnabled;
     const hasPlan  = !!settings?.plan;
 
@@ -180,22 +205,15 @@ router.get("/data/storage", async (req: Request, res: Response): Promise<void> =
   if (!orgId) return;
   // Delegate to existing /api/me/storage logic inline
   try {
-    const { pool } = await import("@workspace/db");
-    const client = await pool.connect();
-    try {
-      const counts = await Promise.all([
-        client.query(`SELECT COUNT(*)::int AS n FROM audits WHERE org_id=$1`, [orgId]).catch(() => ({ rows: [{ n: 0 }] })),
-        client.query(`SELECT COUNT(*)::int AS n FROM reports WHERE org_id=$1`, [orgId]).catch(() => ({ rows: [{ n: 0 }] })),
-        client.query(`SELECT COUNT(*)::int AS n FROM monitors WHERE org_id=$1`, [orgId]).catch(() => ({ rows: [{ n: 0 }] })),
-      ]);
-      const [audits, reports, monitors] = counts.map(r => (r.rows[0] as { n: number }).n);
+    {
+      const [audits, reports, monitors] = await countOrgTables(orgId, ["audits", "reports", "monitors"]);
       const totalItems = audits + reports + monitors;
       const estimatedBytes = totalItems * 2500;
       res.json({
         orgId, total: totalItems, audits, reports, monitors,
         size: { bytes: estimatedBytes, readable: totalItems > 0 ? `${(estimatedBytes / 1024).toFixed(1)} KB` : "0 B" },
       });
-    } finally { client.release(); }
+    }
   } catch {
     res.json({ orgId, total: 0, size: { bytes: 0, readable: "0 B" } });
   }

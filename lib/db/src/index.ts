@@ -20,6 +20,8 @@ export const pool = new Pool({
  * La taille du pool n'est PAS modifiee ici : elle reste celle de la production.
  */
 const poolMetrics = instrumentPool(pool, pool.options.max ?? 20);
+/** Interface commune d'execution de requetes : `pool` (privilegie) OU un executeur lie a une organisation (`req.orgDb`, client de `withOrgDb`). Les services partages recoivent un `Queryable` de l'appelant. */
+export type Queryable = Pick<typeof pool, "query">;
 export const getPoolStats = poolMetrics.getStats;
 export const drainPoolPeaks = poolMetrics.drainPeaks;
 export { classifyConnectionError } from "./pool-metrics.js";
@@ -532,6 +534,37 @@ export const missionsSchemaRef = {
 
 import type { PoolClient } from "pg";
 
+/**
+ * Pilotage de l'activation de la RLS (lu a CHAQUE appel : un changement de variable + redemarrage suffit,
+ * aucun privilege PostgreSQL a toucher pour revenir en arriere).
+ *
+ *  - RLS_ROLE_SWITCH=off          : interrupteur d'urgence. Jamais de SET LOCAL ROLE (mode GUC seul).
+ *  - RLS_ENFORCE_ORGS=<id,id,...> : deploiement progressif (canari). Seules ces organisations passent sous
+ *                                   le role restreint ; "*" = toutes.
+ *  - (rien)                       : toutes les organisations, des que le role est utilisable.
+ */
+export function shouldSwitchRole(
+  orgId: string,
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  if ((env["RLS_ROLE_SWITCH"] ?? "").trim().toLowerCase() === "off") return false;
+  const raw = (env["RLS_ENFORCE_ORGS"] ?? "").trim();
+  if (!raw || raw === "*") return true;
+  return raw.split(",").map((x) => x.trim().toLowerCase()).filter(Boolean).includes(String(orgId).toLowerCase());
+}
+
+/** Etat lisible de la RLS (journal de demarrage / diagnostic) : jamais d'identifiant secret. */
+export function getRlsMode(env: Record<string, string | undefined> = process.env): {
+  roleUsable: boolean; killSwitch: boolean; canaryOrgCount: number | "all";
+} {
+  const raw = (env["RLS_ENFORCE_ORGS"] ?? "").trim();
+  return {
+    roleUsable: !_appUserRoleUnavailable,
+    killSwitch: (env["RLS_ROLE_SWITCH"] ?? "").trim().toLowerCase() === "off",
+    canaryOrgCount: !raw || raw === "*" ? "all" : raw.split(",").map((x) => x.trim()).filter(Boolean).length,
+  };
+}
+
 // Populated once at server startup by probeAppUserRole().
 // When true, withOrgDb() never attempts SET LOCAL ROLE — it only sets the GUC.
 let _appUserRoleUnavailable = false;
@@ -568,7 +601,7 @@ export async function probeAppUserRole(): Promise<void> {
     await client.query("SET ROLE app_user");
     await client.query("RESET ROLE");
     // Role is present and usable — _appUserRoleUnavailable stays false.
-    console.info("[withOrgDb] app_user role present and usable — full RLS enforcement active");
+    console.info("[withOrgDb] app_user role present and usable — full RLS enforcement active", JSON.stringify(getRlsMode()));
   } catch {
     _appUserRoleUnavailable = true;
     // Role exists but membership is not granted to the connection user (managed DB).
@@ -581,6 +614,17 @@ export async function probeAppUserRole(): Promise<void> {
     client.release();
   }
 }
+
+/** 42501 insufficient_privilege, 22023 invalid_parameter_value (role inexistant), 42704 undefined_object. */
+const ROLE_UNAVAILABLE_CODES = new Set(["42501", "22023", "42704"]);
+function isRoleUnavailableError(err: unknown): boolean {
+  return ROLE_UNAVAILABLE_CODES.has((err as { code?: string } | null)?.code ?? "");
+}
+
+/** Reserve aux tests : remet le drapeau colle a son etat initial (role utilisable). */
+export function __resetAppUserRoleStateForTests(): void { _appUserRoleUnavailable = false; }
+/** Etat courant (diagnostic / tests). */
+export function isAppUserRoleUnavailable(): boolean { return _appUserRoleUnavailable; }
 
 export async function withOrgDbClient<T>(
   client: PoolClient,
@@ -601,10 +645,15 @@ export async function withOrgDbClient<T>(
     // Drop to app_user role so BYPASSRLS is inactive and RLS policies are evaluated.
     // Skipped when probeAppUserRole() determined the role is not grantable (Supabase,
     // managed DBs). In that case tenant isolation relies solely on the GUC above.
-    if (!_appUserRoleUnavailable) {
+    if (!_appUserRoleUnavailable && shouldSwitchRole(orgId)) {
       try {
         await client.query("SET LOCAL ROLE app_user");
       } catch (roleErr) {
+        // Seules les erreurs de PRIVILEGE / ROLE ABSENT sont durables. Une erreur
+        // transitoire (connexion coupee, statement_timeout, pooler...) ne doit PAS
+        // basculer tout le processus en « mode GUC seul » : ce serait une
+        // desactivation silencieuse et permanente de la RLS jusqu'au redemarrage.
+        if (!isRoleUnavailableError(roleErr)) throw roleErr; // le catch exterieur fait ROLLBACK
         _appUserRoleUnavailable = true;
         console.warn(
           "[withOrgDb] SET LOCAL ROLE app_user failed — recovering transaction, GUC-only RLS mode.",

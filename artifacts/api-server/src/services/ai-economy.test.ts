@@ -624,15 +624,14 @@ describe("Source user_prefs.settings.aiEconomyThresholds — Cas A", () => {
     expect(computeEconomyTier(90, custom)).toBe("CRITICAL");
   });
 
-  it("loadOrgEconomyThresholds lit user_prefs (pas org_settings) via pool.connect", async () => {
-    const { pool } = await import("@workspace/db");
+  it("loadOrgEconomyThresholds lit user_prefs (pas org_settings) via l'executant lie a l'organisation", async () => {
     const custom: EconomyThresholds = { optimizedAt: 60, economyAt: 78, criticalAt: 91, exhaustedAt: 100 };
     const mockQuery   = vi.fn().mockResolvedValue({ rows: [{ settings: { aiEconomyThresholds: custom } }] });
     const mockRelease = vi.fn();
-    vi.mocked(pool.connect).mockResolvedValueOnce({ query: mockQuery, release: mockRelease } as never);
 
+    // L'executant lie a l'organisation (req.orgDb / withOrgDb) est injecte : la lecture n'utilise plus pool.connect.
     const { loadOrgEconomyThresholds } = await import("./ai-economy.js");
-    const result = await loadOrgEconomyThresholds("org-test-prefs-42");
+    const result = await loadOrgEconomyThresholds("org-test-prefs-42", { query: mockQuery } as never);
 
     // Vérifie le SQL cible user_prefs et NON org_settings
     const sqlCall = mockQuery.mock.calls[0]?.[0] as string;
@@ -646,13 +645,11 @@ describe("Source user_prefs.settings.aiEconomyThresholds — Cas A", () => {
   });
 
   it("loadOrgEconomyThresholds fallback sur DEFAULT si settings vides", async () => {
-    const { pool } = await import("@workspace/db");
     const mockQuery   = vi.fn().mockResolvedValue({ rows: [{ settings: {} }] });
     const mockRelease = vi.fn();
-    vi.mocked(pool.connect).mockResolvedValueOnce({ query: mockQuery, release: mockRelease } as never);
 
     const { loadOrgEconomyThresholds } = await import("./ai-economy.js");
-    const result = await loadOrgEconomyThresholds("org-empty-prefs");
+    const result = await loadOrgEconomyThresholds("org-empty-prefs", { query: mockQuery } as never);
     expect(result).toEqual(DEFAULT_THRESHOLDS);
     mockRelease();
   });

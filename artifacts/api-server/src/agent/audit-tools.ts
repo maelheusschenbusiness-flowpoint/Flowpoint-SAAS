@@ -10,7 +10,7 @@
  */
 import { z } from "zod";
 import type { ToolDef } from "./mission-tools.js";
-import type { Pool } from "pg";
+import type { Queryable } from "@workspace/db";
 
 // ── Catalogue d'outils — Phase 4 : Audits SEO ─────────────────────────────
 export const AUDIT_TOOLS: ToolDef[] = [
@@ -318,7 +318,7 @@ export const AUDIT_ARG_SCHEMAS = {
 export async function snapAudit(
   auditId: string,
   orgId: string,
-  pool: Pool
+  pool: Queryable
 ): Promise<Record<string, unknown> | null> {
   try {
     const r = await pool.query(

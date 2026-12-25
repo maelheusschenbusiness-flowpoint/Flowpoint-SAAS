@@ -1,7 +1,8 @@
 import { Router } from "express";
 import { canWrite } from "../middlewares/requireRole.js";
 import { requireAddon } from "../middlewares/planGate.js";
-import { pool } from "@workspace/db";
+import { withOrgDb } from "@workspace/db";
+import { orgScopedDb } from "../lib/org-scoped-queryable.js";
 import {
   isDataForSEOConfigured,
   checkAndIncrementQuota,
@@ -69,7 +70,7 @@ const backlinkCooldown = (kind: string) => (req: import("express").Request, res:
 // WHERE org_id filter.
 async function getRankingUsage(orgId: string): Promise<{ used: number; limit: number }> {
   const { limit } = getQuotaUsage(orgId);
-  const r = await pool.query<{ n: string }>(
+  const r = await orgScopedDb(orgId).query<{ n: string }>(
     `SELECT COUNT(*)::int AS n
      FROM local_seo_ranking_history
      WHERE org_id=$1 AND searched_at::date = (NOW())::date`,
@@ -91,11 +92,9 @@ async function reserveRankingSearch(
   location: string,
 ): Promise<{ reserved: boolean; used: number; limit: number }> {
   const { limit } = getQuotaUsage(orgId);
-  const client = await pool.connect();
-  let txActive = false;
-  try {
-    await client.query("BEGIN");
-    txActive = true;
+  // Transaction sous RLS : le verrou consultatif de transaction et le decompte voient la meme
+  // transaction (meme connexion), COMMIT/ROLLBACK sont geres par `withOrgDb`.
+  return withOrgDb(orgId, async (client) => {
     await client.query(
       `SELECT pg_advisory_xact_lock(hashtext($1)::bigint)`,
       [`local-seo-rankings:${orgId}`],
@@ -108,8 +107,6 @@ async function reserveRankingSearch(
     );
     const usedBefore = Number(count.rows[0]?.n ?? 0);
     if (usedBefore >= limit) {
-      await client.query("ROLLBACK");
-      txActive = false;
       return { reserved: false, used: usedBefore, limit };
     }
     await client.query(
@@ -117,20 +114,12 @@ async function reserveRankingSearch(
        VALUES ($1,$2,$3,$4,$5::jsonb,NOW())`,
       [id, orgId, keyword, location, JSON.stringify({ _status: "pending" })],
     );
-    await client.query("COMMIT");
-    txActive = false;
     return { reserved: true, used: usedBefore + 1, limit };
-  } catch (err) {
-    // Only ROLLBACK if the transaction is still open — prevents 25P01 in Supabase logs
-    if (txActive) { await client.query("ROLLBACK").catch(() => {}); }
-    throw err;
-  } finally {
-    client.release();
-  }
+  });
 }
 
 async function finalizeRankingSearch(orgId: string, id: string, rankings: unknown[]): Promise<void> {
-  const result = await pool.query(
+  const result = await orgScopedDb(orgId).query(
     `UPDATE local_seo_ranking_history
      SET results=$3::jsonb
      WHERE id=$1 AND org_id=$2
@@ -144,7 +133,7 @@ async function finalizeRankingSearch(orgId: string, id: string, rankings: unknow
 }
 
 async function releaseRankingSearch(orgId: string, id: string): Promise<void> {
-  await pool.query(
+  await orgScopedDb(orgId).query(
     `DELETE FROM local_seo_ranking_history
      WHERE id=$1 AND org_id=$2
        AND jsonb_typeof(results)='object'
@@ -436,7 +425,7 @@ router.post("/seo/generate-missions", canWrite, requireAddon("advancedSeoLab", "
       const { domain } = req.body as { domain?: string };
       if (!domain || typeof domain !== "string" || domain.length > 253) { res.status(400).json({ ok: false, code: "INVALID_DOMAIN", error: "domain required" }); return; }
       try {
-        const rows = await getTopKeywords(orgId, 20, 28);
+        const rows = await getTopKeywords(orgId, 20, 28, undefined, orgScopedDb(orgId));
         const keywords = rows.map(row => String((row as { keyword?: unknown })?.keyword ?? "").trim()).filter(Boolean).slice(0, 20);
         if (!keywords.length) { res.status(422).json({ ok: false, code: "SEO_KEYWORDS_UNAVAILABLE", error: "Aucun mot-clé Google Search Console récent n'est disponible pour générer des missions." }); return; }
         const missions = await generateSEOMissions(orgId, domain, keywords);
@@ -570,7 +559,7 @@ router.post("/local-seo/rankings", canWrite, async (req, res) => {
 router.get("/local-seo/rankings/history", async (req, res) => {
   const orgId = (req as unknown as Record<string, unknown>)["orgId"] as string ?? "default";
   try {
-    const r = await pool.query(
+    const r = await orgScopedDb(orgId).query(
       `SELECT id, keyword, location, results, searched_at
        FROM local_seo_ranking_history
        WHERE org_id=$1 AND jsonb_typeof(results)='array'
@@ -609,7 +598,7 @@ router.delete("/local-seo/rankings/history/:id", canWrite, async (req, res) => {
   const { id } = req.params;
   if (!id) { res.status(400).json({ error: "id required" }); return; }
   try {
-    const r = await pool.query(
+    const r = await orgScopedDb(orgId).query(
       `DELETE FROM local_seo_ranking_history WHERE id = $1 AND org_id = $2 RETURNING id`,
       [id, orgId]
     );

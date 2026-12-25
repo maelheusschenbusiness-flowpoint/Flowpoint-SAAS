@@ -1,4 +1,4 @@
-import { pool } from "@workspace/db";
+import { withOrgDb } from "@workspace/db";
 
 export const CRM_PROVIDERS = [
   { id: 'hubspot',    name: 'HubSpot',     color: '#ff7a59', icon: '🎯', authUrl: 'https://app.hubspot.com/oauth/authorize', scopes: ['contacts','crm.objects.contacts.read','crm.objects.deals.read'] },
@@ -64,8 +64,8 @@ export async function getCrmStatus(orgId: string): Promise<{
   slotsUsed: number;
   stats: Record<string, unknown>;
 }> {
-  const client = await pool.connect();
-  try {
+  // Sous RLS (organisation de la requete) : une transaction, deux lectures coherentes.
+  return withOrgDb(orgId, async (client) => {
     const r = await client.query(
       `SELECT id, provider, name, status, connected_at AS created_at, updated_at, last_sync_at, last_sync_status, synced_contacts
          FROM crm_integrations
@@ -96,18 +96,13 @@ export async function getCrmStatus(orgId: string): Promise<{
         avgDurationMs: Math.round(parseFloat(s.avg_duration_ms || '0')),
       },
     };
-  } finally {
-    client.release();
-  }
+  });
 }
 
 export async function disconnectCrm(orgId: string, provider: CrmProvider): Promise<void> {
-  const client = await pool.connect();
-  try {
+  await withOrgDb(orgId, async (client) => {
     await client.query(`UPDATE crm_integrations SET status='disconnected', access_token=null, refresh_token=null, updated_at=now() WHERE org_id=$1 AND provider=$2`, [orgId, provider]);
-  } finally {
-    client.release();
-  }
+  });
 }
 
 export async function syncCrm(orgId: string, provider: CrmProvider, entityType = 'contacts'): Promise<{
@@ -124,23 +119,17 @@ export async function syncCrm(orgId: string, provider: CrmProvider, entityType =
 }
 
 export async function getSyncLogs(orgId: string, limit = 50): Promise<unknown[]> {
-  const client = await pool.connect();
-  try {
+  return withOrgDb(orgId, async (client) => {
     const r = await client.query(`SELECT csl.*, ci.provider, ci.name as integration_name FROM crm_sync_logs csl LEFT JOIN crm_integrations ci ON ci.id=csl.crm_integration_id WHERE csl.org_id=$1 ORDER BY csl.started_at DESC LIMIT $2`, [orgId, limit]);
     return r.rows;
-  } finally {
-    client.release();
-  }
+  });
 }
 
 export async function getFieldMappings(orgId: string, crmId: string): Promise<unknown[]> {
-  const client = await pool.connect();
-  try {
+  return withOrgDb(orgId, async (client) => {
     const r = await client.query(`SELECT * FROM crm_field_mappings WHERE crm_integration_id IN (SELECT id FROM crm_integrations WHERE org_id=$1 AND id=$2)`, [orgId, crmId]);
     return r.rows;
-  } finally {
-    client.release();
-  }
+  });
 }
 
 /**
@@ -150,11 +139,9 @@ export async function getFieldMappings(orgId: string, crmId: string): Promise<un
  */
 export async function upsertFieldMapping(orgId: string, crmId: string, entityType: string, fpField: string, crmField: string): Promise<boolean> {
   const id = `fm_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
-  const client = await pool.connect();
-  try {
-    await client.query("BEGIN");
+  return withOrgDb(orgId, async (client) => {
     const owner = await client.query(`SELECT id FROM crm_integrations WHERE org_id=$1 AND id=$2 FOR UPDATE`, [orgId, crmId]);
-    if (owner.rows.length === 0) { await client.query("ROLLBACK"); return false; }
+    if (owner.rows.length === 0) return false;
     await client.query(
       `DELETE FROM crm_field_mappings WHERE org_id=$1 AND crm_integration_id=$2 AND entity_type=$3 AND flowpoint_field=$4`,
       [orgId, crmId, entityType, fpField],
@@ -163,12 +150,6 @@ export async function upsertFieldMapping(orgId: string, crmId: string, entityTyp
       `INSERT INTO crm_field_mappings (id,crm_integration_id,entity_type,flowpoint_field,crm_field,org_id) VALUES ($1,$2,$3,$4,$5,$6)`,
       [id, crmId, entityType, fpField, crmField, orgId],
     );
-    await client.query("COMMIT");
     return true;
-  } catch (error) {
-    await client.query("ROLLBACK").catch(() => undefined);
-    throw error;
-  } finally {
-    client.release();
-  }
+  });
 }

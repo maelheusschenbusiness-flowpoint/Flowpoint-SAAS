@@ -1,4 +1,5 @@
-import { pool } from "@workspace/db";
+import type { Queryable } from "@workspace/db";
+import { orgExecutor } from "../lib/rls-misc-db.js";
 import { marketReportTitleKey } from "./market-report-i18n.js";
 import { randomUUID } from "node:crypto";
 
@@ -126,100 +127,89 @@ export function marketDashboardSource(d: Pick<MarketDashboard, "trends" | "compe
   return d.competitor_movements.length > 0 ? "competitor_rankings" : "no_data";
 }
 
-export async function getMarketDashboard(orgId: string): Promise<MarketDashboard> {
-  const client = await pool.connect();
-  try {
-    const [trendRows, signals, rankingRows] = await Promise.all([
-      client.query<GscTrendInput>(
-        `SELECT keyword,
-                SUM(clicks) FILTER (WHERE NULLIF(date, '')::date > CURRENT_DATE - 28)::int AS recent_clicks,
-                SUM(clicks) FILTER (WHERE NULLIF(date, '')::date > CURRENT_DATE - 56
-                                    AND NULLIF(date, '')::date <= CURRENT_DATE - 28)::int AS previous_clicks,
-                SUM(impressions) FILTER (WHERE NULLIF(date, '')::date > CURRENT_DATE - 28)::int AS recent_impressions
-           FROM gsc_keyword_data
-          WHERE org_id=$1 AND NULLIF(date, '')::date > CURRENT_DATE - 56
-          GROUP BY keyword
-         HAVING SUM(impressions) FILTER (WHERE NULLIF(date, '')::date > CURRENT_DATE - 28) > 0
-          ORDER BY recent_impressions DESC LIMIT 100`,
-        [orgId]
-      ),
-      client.query(`SELECT * FROM industry_signals WHERE org_id=$1 AND (expires_at IS NULL OR expires_at > NOW()) ORDER BY created_at DESC LIMIT 10`, [orgId]),
-      client.query<CompetitorSnapshot>(
-        `WITH recent AS (
-           SELECT competitor_domain, keyword, position, checked_at,
-                  ROW_NUMBER() OVER (PARTITION BY competitor_domain, keyword ORDER BY checked_at DESC, id DESC) AS rn
-             FROM competitor_rankings
-            WHERE org_id=$1 AND checked_at >= NOW() - INTERVAL '90 days'
-              AND keyword IS NOT NULL AND position IS NOT NULL
-         )
-         SELECT competitor_domain, keyword, position, checked_at
-           FROM recent WHERE rn <= 2
-          ORDER BY checked_at DESC LIMIT 2000`,
-        [orgId]
-      ),
-    ]);
-    const trends = deriveMarketTrends(trendRows.rows);
-    const opportunities = deriveMarketOpportunities(trends);
-    const competitorMovements = deriveCompetitorMovements(rankingRows.rows);
-    const avgOpportunityScore = trends.length > 0
-      ? Math.round(trends.reduce((sum, trend) => sum + trend.opportunity_score, 0) / trends.length)
-      : 0;
-    const emergingTrends = trends.filter((trend) => trend.growth_rate !== null && trend.growth_rate > 0).length;
-    return {
-      trends, opportunities, signals: signals.rows, competitor_movements: competitorMovements,
-      summary: {
-        score: avgOpportunityScore,
-        trendingUp: emergingTrends,
-        opportunities: opportunities.length,
-        threats: competitorMovements.filter((movement) => movement.type === "ranking_gain").length,
-      },
-      stats: { avgOpportunityScore, emergingTrends },
-    };
-  } finally { client.release(); }
-}
-
-export async function generateMarketReport(orgId: string): Promise<Record<string, unknown>> {
-  const dashboard = await getMarketDashboard(orgId);
-  const id = randomUUID();
-  const title = marketReportTitleKey();
-  const summary = `${dashboard.trends.length} tendances mesurées, ${dashboard.opportunities.length} opportunités calculées`;
-  const client = await pool.connect();
-  try {
-    const saved = await client.query<{ generated_at: string }>(
-      `INSERT INTO ai_market_reports (id, org_id, title, summary, data, generated_at)
-       VALUES ($1,$2,$3,$4,$5,NOW())
-       RETURNING generated_at`,
-      [id, orgId, title, summary, JSON.stringify(dashboard)]
-    );
-    if (!saved.rows[0]) throw new Error("Market Intelligence report was not persisted.");
-    return { id, org_id: orgId, title, summary, data: dashboard, generated_at: saved.rows[0].generated_at };
-  } finally { client.release(); }
-}
-
-export async function detectCompetitorMovements(orgId: string, domain?: string): Promise<CompetitorMovement[]> {
-  const client = await pool.connect();
-  try {
-    const values: unknown[] = [orgId];
-    let filter = "";
-    if (domain) {
-      values.push(domain.trim().toLowerCase());
-      filter = " AND LOWER(competitor_domain)=$2";
-    }
-    const result = await client.query<CompetitorSnapshot>(
+export async function getMarketDashboard(orgId: string, db: Queryable = orgExecutor(orgId)): Promise<MarketDashboard> {
+  const [trendRows, signals, rankingRows] = await Promise.all([
+    db.query<GscTrendInput>(
+      `SELECT keyword,
+              SUM(clicks) FILTER (WHERE NULLIF(date, '')::date > CURRENT_DATE - 28)::int AS recent_clicks,
+              SUM(clicks) FILTER (WHERE NULLIF(date, '')::date > CURRENT_DATE - 56
+                                  AND NULLIF(date, '')::date <= CURRENT_DATE - 28)::int AS previous_clicks,
+              SUM(impressions) FILTER (WHERE NULLIF(date, '')::date > CURRENT_DATE - 28)::int AS recent_impressions
+         FROM gsc_keyword_data
+        WHERE org_id=$1 AND NULLIF(date, '')::date > CURRENT_DATE - 56
+        GROUP BY keyword
+       HAVING SUM(impressions) FILTER (WHERE NULLIF(date, '')::date > CURRENT_DATE - 28) > 0
+        ORDER BY recent_impressions DESC LIMIT 100`,
+      [orgId]
+    ),
+    db.query(`SELECT * FROM industry_signals WHERE org_id=$1 AND (expires_at IS NULL OR expires_at > NOW()) ORDER BY created_at DESC LIMIT 10`, [orgId]),
+    db.query<CompetitorSnapshot>(
       `WITH recent AS (
          SELECT competitor_domain, keyword, position, checked_at,
                 ROW_NUMBER() OVER (PARTITION BY competitor_domain, keyword ORDER BY checked_at DESC, id DESC) AS rn
            FROM competitor_rankings
-          WHERE org_id=$1${filter} AND checked_at >= NOW() - INTERVAL '90 days'
+          WHERE org_id=$1 AND checked_at >= NOW() - INTERVAL '90 days'
             AND keyword IS NOT NULL AND position IS NOT NULL
        )
        SELECT competitor_domain, keyword, position, checked_at
          FROM recent WHERE rn <= 2
         ORDER BY checked_at DESC LIMIT 2000`,
-      values,
-    );
-    return deriveCompetitorMovements(result.rows);
-  } finally {
-    client.release();
+      [orgId]
+    ),
+  ]);
+  const trends = deriveMarketTrends(trendRows.rows);
+  const opportunities = deriveMarketOpportunities(trends);
+  const competitorMovements = deriveCompetitorMovements(rankingRows.rows);
+  const avgOpportunityScore = trends.length > 0
+    ? Math.round(trends.reduce((sum, trend) => sum + trend.opportunity_score, 0) / trends.length)
+    : 0;
+  const emergingTrends = trends.filter((trend) => trend.growth_rate !== null && trend.growth_rate > 0).length;
+  return {
+    trends, opportunities, signals: signals.rows, competitor_movements: competitorMovements,
+    summary: {
+      score: avgOpportunityScore,
+      trendingUp: emergingTrends,
+      opportunities: opportunities.length,
+      threats: competitorMovements.filter((movement) => movement.type === "ranking_gain").length,
+    },
+    stats: { avgOpportunityScore, emergingTrends },
+  };
+}
+
+export async function generateMarketReport(orgId: string, db: Queryable = orgExecutor(orgId)): Promise<Record<string, unknown>> {
+  const dashboard = await getMarketDashboard(orgId, db);
+  const id = randomUUID();
+  const title = marketReportTitleKey();
+  const summary = `${dashboard.trends.length} tendances mesurées, ${dashboard.opportunities.length} opportunités calculées`;
+  const saved = await db.query<{ generated_at: string }>(
+    `INSERT INTO ai_market_reports (id, org_id, title, summary, data, generated_at)
+     VALUES ($1,$2,$3,$4,$5,NOW())
+     RETURNING generated_at`,
+    [id, orgId, title, summary, JSON.stringify(dashboard)]
+  );
+  if (!saved.rows[0]) throw new Error("Market Intelligence report was not persisted.");
+  return { id, org_id: orgId, title, summary, data: dashboard, generated_at: saved.rows[0].generated_at };
+}
+
+export async function detectCompetitorMovements(orgId: string, domain?: string, db: Queryable = orgExecutor(orgId)): Promise<CompetitorMovement[]> {
+  const values: unknown[] = [orgId];
+  let filter = "";
+  if (domain) {
+    values.push(domain.trim().toLowerCase());
+    filter = " AND LOWER(competitor_domain)=$2";
   }
+  const result = await db.query<CompetitorSnapshot>(
+    `WITH recent AS (
+       SELECT competitor_domain, keyword, position, checked_at,
+              ROW_NUMBER() OVER (PARTITION BY competitor_domain, keyword ORDER BY checked_at DESC, id DESC) AS rn
+         FROM competitor_rankings
+        WHERE org_id=$1${filter} AND checked_at >= NOW() - INTERVAL '90 days'
+          AND keyword IS NOT NULL AND position IS NOT NULL
+     )
+     SELECT competitor_domain, keyword, position, checked_at
+       FROM recent WHERE rn <= 2
+      ORDER BY checked_at DESC LIMIT 2000`,
+    values,
+  );
+  return deriveCompetitorMovements(result.rows);
 }

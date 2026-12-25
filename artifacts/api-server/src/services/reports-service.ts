@@ -1,4 +1,4 @@
-import { pool } from "@workspace/db";
+import { pool, type Queryable } from "@workspace/db";
 
 export interface ReportRow {
   id: string;
@@ -15,10 +15,9 @@ export interface ReportRow {
   date_end: string | null;
 }
 
-export async function listReports(orgId: string, limit = 200): Promise<ReportRow[]> {
-  const client = await pool.connect();
+export async function listReports(orgId: string, limit = 200, db: Queryable = pool): Promise<ReportRow[]> {
   try {
-    const r = await client.query(
+    const r = await db.query(
       `SELECT id, name, type, date, pages, shared, client, audit_id, white_label, pdf_ready, date_start, date_end
        FROM reports WHERE org_id=$1 ORDER BY date DESC LIMIT $2`,
       [orgId, limit]
@@ -39,20 +38,17 @@ export async function listReports(orgId: string, limit = 200): Promise<ReportRow
     }));
   } catch {
     return [];
-  } finally {
-    client.release();
   }
 }
 
-export async function getReportStats(orgId: string): Promise<{
+export async function getReportStats(orgId: string, db: Queryable = pool): Promise<{
   total: number;
   shared: number;
   client_type: number;
   last_created: string | null;
 }> {
-  const client = await pool.connect();
   try {
-    const r = await client.query(
+    const r = await db.query(
       `SELECT COUNT(*) as total, COUNT(*) FILTER (WHERE shared=true) as shared,
        COUNT(*) FILTER (WHERE type='client') as client_type, MAX(date) as last_created
        FROM reports WHERE org_id=$1`,
@@ -67,7 +63,5 @@ export async function getReportStats(orgId: string): Promise<{
     };
   } catch {
     return { total: 0, shared: 0, client_type: 0, last_created: null };
-  } finally {
-    client.release();
   }
 }
