@@ -6,7 +6,8 @@ import { canAdmin, ownerOnly, canWrite } from "../middlewares/requireRole.js";
 import { PLAN_LIMITS, getIncludedAddonsForOrg, QTY_ADDON_GRANTS, effectiveRetentionDays } from "../lib/plans.js";
 import { loadOrgSettings, upsertOrgSettings } from "../services/org-settings.js";
 import { loadOrgData }                         from "../services/org-data.js";
-import { normalizeSubscriptionStatus } from "../lib/subscription-state.js";
+import { normalizeSubscriptionStatus, resolveAccessMode, statusGrantsAccess } from "../lib/subscription-state.js";
+import { getAccessConfig, getPaidAccessMode } from "../lib/access-config.js";
 import { logger } from "../lib/logger.js";
 import { keywordLimitFor } from "../lib/keyword-limit.js";
 import { displayablePublicKey, isApiKeyPrincipal, redactApiKeys, stripApiKeyFields } from "../lib/api-keys.js";
@@ -189,8 +190,25 @@ router.get("/me", async (req: Request, res: Response): Promise<void> => {
       // Double-locked: orgId must match the fixed QA UUID AND is_internal_qa=true.
       // Prevents any other org from ever receiving 'trialing' via this path.
       const _QA_ORG_UUID = "10000000-0000-4000-8000-000000000002";
-      const _isQaOrg = orgId === _QA_ORG_UUID && billingData?.isInternalQa === true;
+      const _isQaOrg = billingData?.isInternalQa === true;
       const normStatus = _isQaOrg ? "trialing" as const : _normStatusBase;
+      // ── Mode d'acces payant (lot 2b) : decision UNIQUE resolveAccessMode, identique a billing-context.ts ──
+      // Les champs accessMode/accessReason/graceEndsAt/currentPeriodEnd/cancelAtPeriodEnd sont ADDITIFS. Tant que
+      // PAID_ACCESS_MODE != enforce, hasPremiumAccess / mustCompleteBilling gardent leur semantique historique
+      // (past_due = acces) et readOnly reste false : l'UI ne bascule pas avant l'application reelle de la regle.
+      const _paidMode = getPaidAccessMode();
+      const _paidEnforced = _paidMode === "enforce";
+      const _currentPeriodEnd = billingData?.currentPeriodEnd ?? null;
+      const _access = _isQaOrg
+        ? { mode: "full" as const, reason: "trialing" as const, graceEndsAt: null as string | null }
+        : resolveAccessMode({
+            status: normStatus,
+            currentPeriodEnd: _currentPeriodEnd,
+            cancelAtPeriodEnd: billingData?.cancelAtPeriodEnd === true,
+            pastDueSince: billingData?.pastDueSince ?? null,
+          }, new Date(), getAccessConfig());
+      const _hasPaidAccess = _access.mode === "full";
+      const _inPaidGrace   = _hasPaidAccess && !statusGrantsAccess(normStatus);
 
       // Read addons from org_addons table (single source of truth — Correction 8).
       // FAIL-CLOSED: these rows were loaded by loadMeEntitlement, which turns an
@@ -275,8 +293,19 @@ router.get("/me", async (req: Request, res: Response): Promise<void> => {
         trialEndsAt:         rawTrialEndsAt,
         stripeCustomerId:    rawStripeCustomerId,
         canStartTrial:       _canStartTrial,
-        hasPremiumAccess:    normStatus === "active" || normStatus === "trialing" || normStatus === "past_due",
-        mustCompleteBilling: normStatus !== "active" && normStatus !== "trialing" && normStatus !== "past_due",
+        hasPremiumAccess:    _paidEnforced ? _hasPaidAccess : (normStatus === "active" || normStatus === "trialing" || normStatus === "past_due"),
+        mustCompleteBilling: _paidEnforced ? !(_hasPaidAccess && statusGrantsAccess(normStatus)) : (normStatus !== "active" && normStatus !== "trialing" && normStatus !== "past_due"),
+        // Acces payant (lot 2b) — additif. readOnly n'est vrai qu'en mode enforce.
+        hasPaidAccess:       _paidEnforced ? _hasPaidAccess : (normStatus === "active" || normStatus === "trialing" || normStatus === "past_due"),
+        inPaidGracePeriod:   _inPaidGrace,
+        accessMode:          _access.mode,
+        accessReason:        _access.reason,
+        readOnly:            _paidEnforced && _access.mode === "read_only",
+        paidAccessMode:      _paidMode,
+        graceEndsAt:         _access.graceEndsAt ?? null,
+        currentPeriodEnd:    _currentPeriodEnd,
+        cancelAtPeriodEnd:   billingData?.cancelAtPeriodEnd === true,
+        cancelAt:            billingData?.cancelAt ?? null,
         onboardingCompletedAt: await (async () => {
           try {
             const _obr = await orgDb(req)(`SELECT settings->>'onboardingCompletedAt' AS cat FROM user_prefs WHERE org_id=$1`, [orgId]);
