@@ -135,7 +135,17 @@ describe("CA-9 — abandoned signup creates no account or Stripe Customer", () =
   );
   const customerResolution = publicBillingTs.slice(customerResolutionStart, authenticatedResolutionStart);
 
-  // NON PORTE (pre-register (auth.ts) = lot 4 : INSERT users/customers Stripe encore presents dans /auth/pre-register) : voir docs/portage-lot2/README.md
+  it("pre-register persists only a pending_signups row: no users INSERT, no Stripe Customer, no stale-customer deletion", () => {
+    expect(preRegisterStart).toBeGreaterThan(-1);
+    expect(preRegisterEnd).toBeGreaterThan(preRegisterStart);
+    expect(preRegister).toMatch(/INSERT INTO pending_signups/);
+    expect(preRegister).not.toMatch(/INSERT INTO users/i);
+    expect(preRegister).not.toMatch(/INSERT INTO organizations/i);
+    expect(preRegister).not.toMatch(/stripe\.customers\.|customers\.(create|del|update)|createStripeClient/i);
+    // Un retry réutilise le jeton non consommé (aucun DELETE qui orphelinerait un paiement en vol).
+    expect(preRegister).not.toMatch(/DELETE FROM pending_signups/i);
+    expect(preRegister).toMatch(/FOR UPDATE/);
+  });
 
   it("opening checkout performs no Customer creation, search, or mutation", () => {
     expect(customerResolutionStart).toBeGreaterThan(-1);

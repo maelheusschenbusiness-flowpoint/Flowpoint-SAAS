@@ -40,6 +40,7 @@ export default defineConfig({
       "src/services/mailer-lot4-localise.test.ts",
       "src/services/mailer-ci-no-real-send.test.ts",
       "src/tests/signup-4-champs-db.test.ts",
+      "src/tests/signup-preregister-sans-compte-db.test.ts",
       "src/tests/tunnel-inscription-anglais-themes.test.ts",
       "src/tests/signin-session-restore-regressions.test.ts",
       "src/tests/funnel-language-continuity.test.ts",

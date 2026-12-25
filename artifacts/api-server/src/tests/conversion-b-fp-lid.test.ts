@@ -30,10 +30,17 @@ type Pending = { token: string; email: string; fp_lid: string | null; seller_id:
 let pending: Pending[];
 let orgs: Map<string, { id: string; owner_email: string; fp_lid: string | null; subscription_status: string }>;
 let preRegInserts: unknown[][];
+let preRegUpdates: unknown[][];
+let queryLog: string[];
 
 function answer(sql: string, v: unknown[] = []) {
   const s = sql.replace(/\s+/g, " ").trim();
+  queryLog.push(s);
   if (/^(BEGIN|COMMIT|ROLLBACK)/i.test(s)) return { rows: [], rowCount: 0 };
+  if (/SELECT token, fp_lid FROM pending_signups/i.test(s)) {
+    const row = pending.find(p => p.email === String(v[0]).toLowerCase() && !p.consumed);
+    return { rows: row ? [{ token: row.token, fp_lid: row.fp_lid }] : [], rowCount: row ? 1 : 0 };
+  }
   if (/DELETE FROM pending_signups WHERE lower\(email\)/i.test(s)) {
     const gone = pending.filter(p => p.email === String(v[0]).toLowerCase() && !p.consumed);
     pending = pending.filter(p => !gone.includes(p));
@@ -41,9 +48,15 @@ function answer(sql: string, v: unknown[] = []) {
   }
   if (/^INSERT INTO pending_signups/i.test(s)) {
     preRegInserts.push(v);
-    pending.push({ token: String(v[0]), email: String(v[1]), seller_id: (v[11] as string) ?? null,
+    pending.push({ token: String(v[0]), email: String(v[1]).toLowerCase(), seller_id: (v[11] as string) ?? null,
                    fp_lid: (v[12] as string) ?? null, consumed: false });
-    return { rows: [], rowCount: 1 };
+    return { rows: [{ created_at: new Date("2026-01-01T00:00:00.000Z"), fp_lid: (v[12] as string) ?? null }], rowCount: 1 };
+  }
+  if (/^UPDATE pending_signups SET first_name/i.test(s)) {
+    preRegUpdates.push(v);
+    const row = pending.find(p => p.token === v[11]);
+    if (row) row.fp_lid = row.fp_lid ?? (v[10] as string | null);
+    return { rows: row ? [{ created_at: new Date("2026-01-01T00:00:00.000Z"), fp_lid: row.fp_lid }] : [], rowCount: row ? 1 : 0 };
   }
   if (/FROM pending_signups WHERE token = \$1 AND consumed_at IS NULL/i.test(s)) {
     const row = pending.find(p => p.token === v[0] && !p.consumed);
@@ -119,7 +132,7 @@ const signupBody = (extra: Record<string, unknown> = {}) => ({
 const read = (p: string) => readFileSync(resolve(__dirname, p), "utf8");
 
 beforeEach(() => {
-  pending = []; orgs = new Map(); preRegInserts = [];
+  pending = []; orgs = new Map(); preRegInserts = []; preRegUpdates = []; queryLog = [];
   process.env["GOOGLE_CLIENT_ID"] = "test-client";
 });
 
@@ -138,6 +151,9 @@ describe("B/C — pre-register", () => {
     expect(r.status).toBe(200);
     expect(preRegInserts).toHaveLength(1);
     expect(preRegInserts[0]![12]).toBe(VALID);
+    // Pré-inscription = ligne pending uniquement : ni utilisateur ni organisation.
+    expect(queryLog.some(sql => /^INSERT INTO users/i.test(sql))).toBe(false);
+    expect(queryLog.some(sql => /^INSERT INTO organizations/i.test(sql))).toBe(false);
   });
   it("stores NULL for an invalid fp_lid and still accepts the signup", async () => {
     const r = await request(app()).post("/api/auth/pre-register").send(signupBody({ fp_lid: "not-a-lead-id" }));
@@ -154,10 +170,15 @@ describe("B/C — pre-register", () => {
     expect(row[11]).toBeNull();
   });
   it("a retry keeps the first attribution", async () => {
-    await request(app()).post("/api/auth/pre-register").send(signupBody({ fp_lid: VALID }));
-    await request(app()).post("/api/auth/pre-register").send(signupBody({ fp_lid: OTHER }));
-    await request(app()).post("/api/auth/pre-register").send(signupBody());
-    expect(preRegInserts.map(r => r[12])).toEqual([VALID, VALID, VALID]);
+    const first = await request(app()).post("/api/auth/pre-register").send(signupBody({ fp_lid: VALID }));
+    const second = await request(app()).post("/api/auth/pre-register").send(signupBody({ fp_lid: OTHER }));
+    const third = await request(app()).post("/api/auth/pre-register").send(signupBody());
+    expect([first.status, second.status, third.status]).toEqual([200, 200, 200]);
+    // Le retry réutilise le jeton (et donc le Customer ancré) : une seule ligne, première attribution gagnante.
+    expect(second.body.preRegisterToken).toBe(first.body.preRegisterToken);
+    expect(third.body.preRegisterToken).toBe(first.body.preRegisterToken);
+    expect(preRegInserts.map(r => r[12])).toEqual([VALID]);
+    expect(preRegUpdates.map(r => r[10])).toEqual([VALID, VALID]);
   });
 });
 
@@ -242,8 +263,8 @@ describe("F — funnel and finalize contracts", () => {
   it("the Google callback stores the state fp_lid, the first attribution winning", () => {
     const src = read("../routes/auth.ts");
     expect(src).toMatch(/fpLidFromState: string \| null = normalizeFpLid\(oauthState\.fp_lid\)/);
-    expect(src).toMatch(/RETURNING fp_lid/);
-    expect(src).toMatch(/\.find\(\(v\): v is string => v !== null\) \?\? fpLidFromState/);
+    expect(src).toMatch(/SELECT token, fp_lid FROM pending_signups/);
+    expect(src).toMatch(/normalizeFpLid\(_gpExisting\.rows\[0\]\?\.fp_lid\) \?\? fpLidFromState/);
     expect(src).toMatch(/postal_code, seller_id, fp_lid, created_at, expires_at/);
   });
   it("signin.html and pricing.html capture fp_lid first-touch, validated, in sessionStorage", () => {

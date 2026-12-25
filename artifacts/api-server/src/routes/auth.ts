@@ -1054,54 +1054,41 @@ router.post("/auth/pre-register", authRateLimit, async (req: Request, res: Respo
     return;
   }
 
-  // ── Atomic cleanup + insert in a single serialized transaction ───────────────
-  // DELETE all non-consumed rows for this email (including expired ones) then
-  // INSERT the new row.  Expired rows have consumed_at IS NULL but
-  // expires_at < NOW(); they are unusable yet block the unique index.  Removing
-  // them unconditionally avoids the window where the index prevents a legitimate
-  // retry while the cleanup cron hasn't fired yet.
+  // ── Reuse ou création atomique de la ligne d'inscription temporaire ─────────
+  // PRÉ-INSCRIPTION = UNE LIGNE `pending_signups` ET RIEN D'AUTRE : ni utilisateur,
+  // ni organisation, ni Customer Stripe. Ils ne naissent qu'à l'activation, après
+  // paiement ou essai (webhook Stripe ou finalize-checkout, idempotents).
   //
-  // If a concurrent request races to INSERT at the same moment, PostgreSQL
-  // returns error code 23505 (unique_violation).  We catch it and return a
-  // controlled 409 so the frontend can prompt the user to wait a moment and retry
-  // rather than showing a generic 500.
-  const preToken = generateToken();
+  // Un retry RÉUTILISE son jeton non consommé au lieu de le supprimer : un
+  // PaymentIntent peut encore livrer son webhook « paiement réussi » pendant que le
+  // navigateur est rouvert ; remplacer le jeton orphelinerait ce paiement. Le
+  // Customer Stripe déjà ancré sur la ligne est conservé (un seul Customer par
+  // inscription). Une ligne expirée mais non encore purgée est ressuscitée
+  // (expires_at jamais raccourci) ; la purge horaire supprime les abandons.
+  //
+  // PRIVILEGIE VOLONTAIRE : pool.connect() avant tout contexte d'organisation
+  // (classe B — route publique, aucun orgId n'existe encore).
+  //
+  // Si deux premières requêtes se croisent avant qu'une ligne existe à verrouiller,
+  // l'index unique sur l'e-mail arbitre l'INSERT : la perdante reçoit un 409 contrôlé.
+  let preToken = generateToken();
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
 
-    // DELETE all non-consumed rows for this email (expired or abandoned checkouts).
-    // RETURNING lets us collect Stripe customer IDs for async cleanup.
-    const _cleaned = await client.query<{ stripe_customer_id: string | null; fp_lid: string | null }>(
-      `DELETE FROM pending_signups
+    const _existingSignup = await client.query<{ token: string; fp_lid: string | null }>(
+      `SELECT token, fp_lid
+       FROM pending_signups
        WHERE lower(email) = lower($1) AND consumed_at IS NULL
-       RETURNING stripe_customer_id, fp_lid`,
-      [normalizedEmail]
+       ORDER BY created_at DESC
+       LIMIT 1
+       FOR UPDATE`,
+      [normalizedEmail],
     );
+    const _existingToken = _existingSignup.rows[0]?.token ?? null;
+    if (_existingToken) preToken = _existingToken;
     // Conversion B: the first attribution wins — a retry never replaces it.
-    const _earlierFpLid = (_cleaned.rows as { fp_lid?: string | null }[])
-      .map(r => normalizeFpLid(r.fp_lid))
-      .find((v): v is string => v !== null) ?? null;
-    const _staleCustomerIds = (_cleaned.rows as { stripe_customer_id: string | null }[])
-      .map(r => r.stripe_customer_id)
-      .filter((id): id is string => Boolean(id));
-
-    if (_staleCustomerIds.length > 0 || _cleaned.rowCount) {
-      logger.info(
-        { email: normalizedEmail, deletedRows: _cleaned.rowCount },
-        "[Auth/PreRegister] stale pending signups deleted — user retrying or first signup after expired attempt"
-      );
-      // Non-fatal: remove any stale org_settings shell (pending_billing) left by old Render code.
-      await client.query(
-        `DELETE FROM org_settings
-         WHERE lower(org_id::text) = lower($1)
-           AND (subscription_status IS NULL
-             OR subscription_status = ''
-             OR subscription_status = 'pending_billing'
-             OR subscription_status = 'none')`,
-        [normalizedEmail]
-      ).catch((e: unknown) => logger.warn({ e }, "[Auth/PreRegister] stale org_settings cleanup failed (non-fatal)"));
-    }
+    const _earlierFpLid = normalizeFpLid(_existingSignup.rows[0]?.fp_lid);
 
     // Seller attribution (beta): validate seller_code server-side — never trust raw code from caller.
     let _preRegSellerId: string | null = null;
@@ -1118,25 +1105,46 @@ router.post("/auth/pre-register", authRateLimit, async (req: Request, res: Respo
       }
     }
 
+    const _submittedFpLid = _earlierFpLid ?? normalizeFpLid(_rawFpLid);
     // `created_at` est relu : c'est l'horodatage que l'emission AI Lab doit porter.
     // AI Lab exige qu'un meme `event_id` decrive un evenement immuable, horodatage
-    // compris — un `Date.now()` cote emetteur transformerait un rejeu en collision.
-    const _preRegInserted = await client.query<{ created_at: Date; fp_lid: string | null }>(
-      `INSERT INTO pending_signups
-         (token, email, first_name, last_name, company_name, country, address, city, postal_code, phone, vat, seller_id, fp_lid, language, created_at, expires_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,NOW(),NOW() + INTERVAL '2 hours')
-       RETURNING created_at, fp_lid`,
-      [
-        preToken, normalizedEmail, fn, ln, company,
-        countryVal || null, addressVal || null, cityVal || null, postalVal || null,
-        String(phone || "").trim() || null,
-        String(vat   || "").trim() || null,
-        _preRegSellerId,
-        // Conversion B: opaque lead id, strictly validated; anything else is NULL.
-        _earlierFpLid ?? normalizeFpLid(_rawFpLid),
-        _preRegLanguage,
-      ]
-    );
+    // compris. Sur retry, created_at et le jeton d'origine sont conserves (le
+    // jalon `signup` reste idempotent) et une expiration prolongee n'est pas raccourcie.
+    const _preRegInserted = _existingToken
+      ? await client.query<{ created_at: Date; fp_lid: string | null }>(
+          `UPDATE pending_signups
+           SET first_name = $1, last_name = $2, company_name = $3,
+               country = $4, address = $5, city = $6, postal_code = $7,
+               phone = $8, vat = $9,
+               seller_id = COALESCE(seller_id, $10),
+               fp_lid = COALESCE(fp_lid, $11),
+               language = $13,
+               expires_at = GREATEST(expires_at, NOW() + INTERVAL '2 hours')
+           WHERE token = $12
+           RETURNING created_at, fp_lid`,
+          [
+            fn, ln, company,
+            countryVal || null, addressVal || null, cityVal || null, postalVal || null,
+            String(phone || "").trim() || null,
+            String(vat || "").trim() || null,
+            _preRegSellerId, _submittedFpLid, _existingToken, _preRegLanguage,
+          ],
+        )
+      : await client.query<{ created_at: Date; fp_lid: string | null }>(
+          `INSERT INTO pending_signups
+             (token, email, first_name, last_name, company_name, country, address, city, postal_code, phone, vat, seller_id, fp_lid, language, created_at, expires_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,NOW(),NOW() + INTERVAL '2 hours')
+           RETURNING created_at, fp_lid`,
+          [
+            preToken, normalizedEmail, fn, ln, company,
+            countryVal || null, addressVal || null, cityVal || null, postalVal || null,
+            String(phone || "").trim() || null,
+            String(vat   || "").trim() || null,
+            _preRegSellerId,
+            _submittedFpLid,
+            _preRegLanguage,
+          ],
+        );
 
     await client.query("COMMIT");
 
@@ -1163,30 +1171,13 @@ router.post("/auth/pre-register", authRateLimit, async (req: Request, res: Respo
         });
       }
     }
-
-    // Fire-and-forget: delete any orphaned Stripe customers from abandoned checkouts.
-    if (_staleCustomerIds.length > 0) {
-      (async () => {
-        try {
-          const { createStripeClient: _csClient, getStripeKey: _getKey } = await import("../services/stripe-factory.js");
-          const _stripe = await _csClient(_getKey());
-          for (const cid of _staleCustomerIds) {
-            await _stripe.customers.del(cid).catch((e: unknown) =>
-              logger.warn({ customerId: cid, err: e }, "[Auth/PreRegister] Stale Stripe customer cleanup failed (non-fatal)")
-            );
-          }
-        } catch (e) {
-          logger.warn({ err: e }, "[Auth/PreRegister] Stale Stripe customers batch cleanup failed (non-fatal)");
-        }
-      })();
-    }
   } catch (_insertErr) {
     await client.query("ROLLBACK").catch(() => {});
     // 23505 = unique_violation: two concurrent requests for the same email
     // managed to both DELETE 0 existing rows and both attempt INSERT simultaneously.
     // Safe to ask the user to wait a moment — no data loss, just a retry signal.
     if ((_insertErr as { code?: string }).code === "23505") {
-      logger.warn({ email: normalizedEmail }, "[Auth/PreRegister] concurrent signup race (23505) — user asked to retry");
+      logger.warn({ email: normalizedEmail }, "[Auth/PreRegister] concurrent first-time signup race (23505) — user asked to retry");
       res.status(409).json({
         ..._errLang,
         error: _msg("Une inscription est déjà en cours pour cet email. Patientez quelques secondes puis réessayez.", "A sign-up is already in progress for this email. Please wait a few seconds and try again."),
@@ -1199,25 +1190,7 @@ router.post("/auth/pre-register", authRateLimit, async (req: Request, res: Respo
     client.release();
   }
 
-  // Create users row with status='pending' — no session, no magic link yet.
-  // Stripe webhook is the only path that activates this account.
-  try {
-    const { pool: pgPool } = await import("@workspace/db");
-    await pgPool.query(
-      `INSERT INTO users (email, first_name, last_name, auth_provider, email_verified, status)
-       VALUES ($1, $2, $3, 'magic_link', FALSE, 'pending')
-       ON CONFLICT (email) DO UPDATE
-         SET first_name = EXCLUDED.first_name,
-             last_name  = EXCLUDED.last_name
-         WHERE users.status = 'pending'`,
-      [normalizedEmail, fn, ln]
-    );
-    logger.info({ email: normalizedEmail }, "[Auth/PreRegister] users row created (status=pending)");
-  } catch (usersErr) {
-    logger.warn({ usersErr, email: normalizedEmail }, "[Auth/PreRegister] users row creation failed (non-fatal)");
-  }
-
-  logger.info({ email: normalizedEmail, company }, "[Auth/PreRegister] Pre-registration stored — awaiting plan + payment");
+  logger.info({ email: normalizedEmail, company }, "[Auth/PreRegister] inscription temporaire enregistrée — aucun compte ni Customer Stripe créé");
   const funnelAttribution = normaliserAttributionFunnel(
     req.cookies?.["fp_analytics_consent"],
     req.body?.visiteurId,
@@ -2102,28 +2075,50 @@ router.get("/auth/google/callback", async (req: Request, res: Response) => {
           try {
             const _gpClient = await pool.connect();
             try {
-              // Invalidate any existing non-consumed pending signup for this email
-              const _gpInvalidated = await _gpClient.query<{ fp_lid: string | null }>(
-                `UPDATE pending_signups SET consumed_at = NOW()
-                 WHERE email = $1 AND consumed_at IS NULL
-                 RETURNING fp_lid`,
-                [resolvedEmail],
-              );
-              // Conversion B: the first attribution wins over the one in this OAuth state.
-              const _gpFpLid = ((_gpInvalidated?.rows ?? []) as { fp_lid?: string | null }[])
-                .map(r => normalizeFpLid(r.fp_lid))
-                .find((v): v is string => v !== null) ?? fpLidFromState;
-              // Insert a fresh pending_signups row
-              googlePreRegToken = generateToken();
-              await _gpClient.query(
-                `INSERT INTO pending_signups
-                   (token, email, first_name, last_name, company_name, country, address, city, postal_code, seller_id, fp_lid, created_at, expires_at, language)
-                 VALUES ($1,$2,$3,$4,$5,NULL,NULL,NULL,NULL,$6,$7,NOW(),NOW() + INTERVAL '2 hours',$8)
-                 ON CONFLICT (token) DO NOTHING`,
-                // Google ne fournit ni société, ni pays, ni adresse : ils restent vides/NULL (plus de
-                // « FR / — / 00000 » recopiés ensuite comme une vraie adresse de facturation).
-                [googlePreRegToken, resolvedEmail, googleFirstName, googleLastName, "", sellerIdFromState, _gpFpLid, signupLanguageFromCookie],
-              );
+              // Reprise : la ligne non consommée de cet e-mail est RÉUTILISÉE (jeton et Customer
+              // Stripe conservés, première attribution gagnante) au lieu d'être invalidée, pour ne
+              // pas orpheliner un paiement en vol. Verrou consultatif par e-mail + transaction :
+              // deux callbacks simultanés ne créent jamais deux lignes actives.
+              // PRIVILEGIE VOLONTAIRE (classe B) : callback OAuth public, avant tout contexte d'organisation.
+              await _gpClient.query("BEGIN");
+              try {
+                await _gpClient.query(`SELECT pg_advisory_xact_lock(hashtext(lower($1)))`, [resolvedEmail]);
+                const _gpExisting = await _gpClient.query<{ token: string; fp_lid: string | null }>(
+                  `SELECT token, fp_lid FROM pending_signups
+                   WHERE lower(email) = lower($1) AND consumed_at IS NULL
+                   ORDER BY created_at DESC LIMIT 1 FOR UPDATE`,
+                  [resolvedEmail],
+                );
+                // Conversion B: the first attribution wins over the one in this OAuth state.
+                const _gpFpLid = normalizeFpLid(_gpExisting.rows[0]?.fp_lid) ?? fpLidFromState;
+                if (_gpExisting.rows[0]) {
+                  googlePreRegToken = _gpExisting.rows[0].token;
+                  await _gpClient.query(
+                    `UPDATE pending_signups
+                     SET first_name = $1, last_name = $2,
+                         seller_id = COALESCE(seller_id, $3), fp_lid = COALESCE(fp_lid, $4),
+                         language = $5,
+                         expires_at = GREATEST(expires_at, NOW() + INTERVAL '2 hours')
+                     WHERE token = $6`,
+                    [googleFirstName, googleLastName, sellerIdFromState, _gpFpLid, signupLanguageFromCookie, googlePreRegToken],
+                  );
+                } else {
+                  googlePreRegToken = generateToken();
+                  await _gpClient.query(
+                    `INSERT INTO pending_signups
+                       (token, email, first_name, last_name, company_name, country, address, city, postal_code, seller_id, fp_lid, created_at, expires_at, language)
+                     VALUES ($1,$2,$3,$4,$5,NULL,NULL,NULL,NULL,$6,$7,NOW(),NOW() + INTERVAL '2 hours',$8)`,
+                    // Google ne fournit ni société, ni pays, ni adresse : ils restent vides/NULL (plus de
+                    // « FR / — / 00000 » recopiés ensuite comme une vraie adresse de facturation).
+                    [googlePreRegToken, resolvedEmail, googleFirstName, googleLastName, "", sellerIdFromState, _gpFpLid, signupLanguageFromCookie],
+                  );
+                }
+                await _gpClient.query("COMMIT");
+              } catch (txErr) {
+                await _gpClient.query("ROLLBACK").catch(() => {});
+                googlePreRegToken = "";
+                throw txErr;
+              }
               logger.info({ email: resolvedEmail }, "[Auth] Google signup — pending_signups record created for checkout");
             } finally {
               _gpClient.release();
