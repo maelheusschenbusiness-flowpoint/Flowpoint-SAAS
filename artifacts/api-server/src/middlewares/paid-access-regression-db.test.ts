@@ -38,17 +38,17 @@ const orgs: Org[] = [];
 
 async function creerOrg(etat: {
   status: string; plan?: string; subId?: string | null; periodEnd?: string | null; pastDueSince?: string | null;
-  trialEndsAt?: string | null; cancelAtPeriodEnd?: boolean;
+  trialEndsAt?: string | null; cancelAtPeriodEnd?: boolean; qa?: boolean;
 }): Promise<Org> {
   const { createSession } = await import("../services/sessions.js");
   const id = randomUUID();
   await pool.query(
     `INSERT INTO organizations (id, name, plan, subscription_status, owner_email, stripe_customer_id, stripe_subscription_id,
-                                current_period_end, past_due_since, trial_ends_at, trial_consumed_at, cancel_at_period_end)
-     VALUES ($1,'Test acces payant',$2,$3,$4,$5,$6,$7,$8,$9,NOW() - INTERVAL '40 days',$10)`,
+                                current_period_end, past_due_since, trial_ends_at, trial_consumed_at, cancel_at_period_end, is_internal_qa)
+     VALUES ($1,'Test acces payant',$2,$3,$4,$5,$6,$7,$8,$9,NOW() - INTERVAL '40 days',$10,$11)`,
     [id, etat.plan ?? "pro", etat.status, `paid-${id.slice(0, 8)}@test.invalid`, `cus_t_${id.slice(0, 8)}`,
      etat.subId === undefined ? `sub_t_${id.slice(0, 8)}` : etat.subId,
-     etat.periodEnd ?? null, etat.pastDueSince ?? null, etat.trialEndsAt ?? null, etat.cancelAtPeriodEnd === true]);
+     etat.periodEnd ?? null, etat.pastDueSince ?? null, etat.trialEndsAt ?? null, etat.cancelAtPeriodEnd === true, etat.qa === true]);
   const token = await createSession({ userId: randomUUID(), userUuid: randomUUID(), orgId: id, email: `owner-${id.slice(0, 8)}@test.invalid`, role: "owner" });
   const o = { id, token };
   orgs.push(o);
@@ -103,6 +103,19 @@ describe("1. compte ACTIF : jamais bloque", () => {
     expect(bloque(r)).toBe(false);
     const me = await request(app).get("/api/me").set(bearer(o.token));
     expect(me.body).toMatchObject({ accessMode: "full", cancelAtPeriodEnd: true, accessReason: "active_cancel_scheduled" });
+  });
+});
+
+describe("1b. organisation QA interne (is_internal_qa) : jamais bloquee", () => {
+  it("statut none, sans abonnement, plan ultra : toutes les routes representatives restent ouvertes ; sans le drapeau elle est bloquee", async () => {
+    if (!dbOk) return;
+    const qa = await creerOrg({ status: "none", plan: "ultra", subId: null, qa: true });
+    for (const [m, p, body] of ROUTES) {
+      const r = await (request(app) as any)[m](p).set(bearer(qa.token)).send(body ?? {});
+      expect(bloque(r), `QA ${m.toUpperCase()} ${p} → ${r.status}`).toBe(false);
+    }
+    const sans = await creerOrg({ status: "none", plan: "ultra", subId: null });
+    expect((await request(app).get("/api/overview").set(bearer(sans.token))).status).toBe(402);
   });
 });
 

@@ -7,6 +7,8 @@
  *                        processus (le backfill de initDataTables pose de toute
  *                        facon past_due_since = NOW() au premier deploiement).
  *
+ *  CANCELED_UNKNOWN_END_GRACE_DAYS  entier 0..60, defaut 14 : grace d'un `canceled` SANS current_period_end,
+ *                        ancree sur PAST_DUE_RULE_ACTIVATED_AT (a FIXER avant enforce, sinon demarrage du processus).
  *  PAID_ACCESS_MODE     off | report | enforce. DEFAUT : report.
  *                        off      → aucun controle (retour arriere immediat, aucune requete de facturation en plus)
  *                        report   → la decision est calculee et JOURNALISEE (PAID_ACCESS_WOULD_BLOCK), jamais appliquee
@@ -21,7 +23,7 @@
  */
 import { logger } from "./logger.js";
 import {
-  parsePastDueGraceDays, DEFAULT_PAST_DUE_GRACE_DAYS, type AccessConfig,
+  parsePastDueGraceDays, DEFAULT_PAST_DUE_GRACE_DAYS, DEFAULT_CANCELED_UNKNOWN_END_GRACE_DAYS, type AccessConfig,
 } from "./subscription-state.js";
 
 const PROCESS_START = new Date();
@@ -43,7 +45,9 @@ export function getAccessConfig(env: NodeJS.ProcessEnv = process.env): AccessCon
       logger.warn({ value: rawAnchor }, "[AccessConfig] PAST_DUE_RULE_ACTIVATED_AT invalide — demarrage du processus utilise");
     } else anchor = d;
   }
-  return { pastDueGraceDays: days, legacyPastDueAnchor: anchor };
+  const rawC = env["CANCELED_UNKNOWN_END_GRACE_DAYS"];
+  const c = rawC !== undefined && /^\d+$/.test(String(rawC).trim()) && Number(rawC) <= 60 ? Number(rawC) : DEFAULT_CANCELED_UNKNOWN_END_GRACE_DAYS;
+  return { pastDueGraceDays: days, legacyPastDueAnchor: anchor, canceledUnknownEndGraceDays: c };
 }
 
 export type PaidAccessMode = "off" | "report" | "enforce";

@@ -57,6 +57,7 @@ verdict AS (
       WHEN s.status IN ('active','trialing') AND s.cancel_at_period_end AND s.current_period_end IS NOT NULL AND s.current_period_end <= NOW() THEN 'LECTURE_SEULE'
       WHEN s.status IN ('active','trialing') THEN 'COMPLET'
       WHEN s.status = 'canceled' AND s.current_period_end IS NOT NULL AND s.current_period_end > NOW() THEN 'COMPLET'
+      WHEN s.status = 'canceled' AND s.current_period_end IS NULL THEN 'GRACE_FIN_INCONNUE'  -- complet 14 j (CANCELED_UNKNOWN_END_GRACE_DAYS) depuis PAST_DUE_RULE_ACTIVATED_AT, puis lecture seule
       WHEN s.status = 'canceled' THEN 'LECTURE_SEULE'
       WHEN s.status = 'past_due' AND COALESCE(s.past_due_since, NOW()) + make_interval(days => p.grace_days) > NOW() THEN 'COMPLET'
       WHEN s.status = 'past_due' THEN 'LECTURE_SEULE'
@@ -81,11 +82,23 @@ SELECT left(id::text, 8) AS org, subscription_status, plan
   FROM organizations
  WHERE subscription_status IN ('active','past_due','unpaid','paused')
    AND NULLIF(btrim(COALESCE(stripe_subscription_id,'')), '') IS NULL;
---   b) canceled sans current_period_end → lecture seule immédiate
+--   b) canceled sans current_period_end → grace de 14 j depuis l'activation de la regle (PAST_DUE_RULE_ACTIVATED_AT a FIXER), puis lecture seule ;
+--      si une date d'annulation fiable existe (Stripe), renseigner current_period_end AVANT enforce
 SELECT left(id::text, 8) AS org, plan FROM organizations WHERE subscription_status = 'canceled' AND (to_jsonb(organizations) ->> 'current_period_end') IS NULL;
 --   c) past_due sans past_due_since (avant la migration 030) : la grace démarrera à l'application de la migration
 SELECT COUNT(*) AS past_due_sans_horodatage FROM organizations
  WHERE subscription_status = 'past_due' AND (to_jsonb(organizations) ->> 'past_due_since') IS NULL;
+
+--   d) trialing : essai en cours (OK), essai echu AVEC souscription (devient active, OK), essai SANS souscription (bloque : 402 + ecran de paiement)
+SELECT left(id::text, 8) AS org,
+       NULLIF(btrim(COALESCE(stripe_subscription_id,'')), '') IS NOT NULL AS a_souscription,
+       trial_ends_at > NOW() AS essai_en_cours,
+       (to_jsonb(organizations) ->> 'trial_consumed_at') IS NOT NULL AS essai_stripe_reel
+  FROM organizations WHERE subscription_status = 'trialing'
+   AND NULLIF(btrim(COALESCE(stripe_subscription_id,'')), '') IS NULL;
+--   e) organisation QA interne : toujours COMPLET si is_internal_qa = true (drapeau explicite, jamais deduit du plan/statut)
+SELECT left(id::text, 8) AS org, plan, subscription_status, COALESCE((to_jsonb(organizations) ->> 'is_internal_qa')::boolean,false) AS qa
+  FROM organizations WHERE plan = 'ultra' AND subscription_status IN ('none','incomplete') OR (to_jsonb(organizations) ->> 'is_internal_qa') = 'true';
 
 -- 4. Comptes legacy hors `organizations` (repli org_settings) : à examiner à part
 SELECT COUNT(*) AS org_settings_sans_organisation

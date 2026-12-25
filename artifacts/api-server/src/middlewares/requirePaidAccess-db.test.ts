@@ -164,11 +164,16 @@ describe("requirePaidAccess — etats d'abonnement", () => {
     }
   });
 
-  it("annule sans periode connue → lecture seule (aucun acces complet par defaut)", async () => {
+  it("annule sans periode connue → grace ancree sur l'activation de la regle (14 j), puis lecture seule", async () => {
     if (!dbUp) return;
     await setState(ORG_A, { status: "canceled", subId: "sub_a", periodEnd: null });
-    expect((await callGate(ORG_A, "/overview")).nexted).toBe(true);
-    expect((await callGate(ORG_A, "/overview", "owner", "POST")).status).toBe(402);
+    process.env["PAST_DUE_RULE_ACTIVATED_AT"] = agoDays(1);
+    try {
+      expect((await callGate(ORG_A, "/overview", "owner", "POST")).nexted).toBe(true);
+      process.env["PAST_DUE_RULE_ACTIVATED_AT"] = agoDays(15);
+      expect((await callGate(ORG_A, "/overview")).nexted).toBe(true);
+      expect((await callGate(ORG_A, "/overview", "owner", "POST")).status).toBe(402);
+    } finally { delete process.env["PAST_DUE_RULE_ACTIVATED_AT"]; }
   });
 
   it("past_due : dans la grace → acces complet ; hors grace → lecture seule", async () => {

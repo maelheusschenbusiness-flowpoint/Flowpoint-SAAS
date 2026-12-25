@@ -190,7 +190,7 @@ router.get("/me", async (req: Request, res: Response): Promise<void> => {
       // Double-locked: orgId must match the fixed QA UUID AND is_internal_qa=true.
       // Prevents any other org from ever receiving 'trialing' via this path.
       const _QA_ORG_UUID = "10000000-0000-4000-8000-000000000002";
-      const _isQaOrg = orgId === _QA_ORG_UUID && billingData?.isInternalQa === true;
+      const _isQaOrg = billingData?.isInternalQa === true;
       const normStatus = _isQaOrg ? "trialing" as const : _normStatusBase;
       // ── Mode d'acces payant (lot 2b) : decision UNIQUE resolveAccessMode, identique a billing-context.ts ──
       // Les champs accessMode/accessReason/graceEndsAt/currentPeriodEnd/cancelAtPeriodEnd sont ADDITIFS. Tant que

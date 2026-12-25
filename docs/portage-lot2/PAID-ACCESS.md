@@ -11,7 +11,8 @@ fichiers `middlewares/requirePaidAccess.ts`, `middlewares/planGate.ts` (3 gardes
 | `active`, `trialing` valide | **complet** | quotas et droits par plan inchangés (`planGate`) |
 | `active` + `cancel_at_period_end`, période en cours | complet | « se termine le … » exposé par `/api/me` |
 | `active` + `cancel_at_period_end`, période échue (webhook de fin manquant) | lecture seule | on ne laisse pas un accès illimité dépendre d'un webhook perdu |
-| `canceled` | complet jusqu'à `current_period_end`, puis **lecture seule** | sans date de période : lecture seule immédiate |
+| `canceled` | complet jusqu'à `current_period_end`, puis **lecture seule** | **sans date de période** : complet 14 j (`CANCELED_UNKNOWN_END_GRACE_DAYS`) depuis `PAST_DUE_RULE_ACTIVATED_AT`, puis lecture seule (une donnée manquante ne bascule pas un client) |
+| organisation `is_internal_qa = true` | **toujours complet** | exemption par drapeau explicite (organisation de certification) |
 | `past_due` | complet pendant `PAST_DUE_GRACE_DAYS` (**3 j** par défaut, 0..30) depuis `past_due_since`, puis **lecture seule** | `current_period_end` n'est volontairement PAS utilisé (Stripe l'avance avant que la période soit payée) |
 | `past_due` sans `past_due_since` | grâce ancrée sur `PAST_DUE_RULE_ACTIVATED_AT` (sinon démarrage du processus) | la migration 030 pose `past_due_since = NOW()` : la grâce démarre à son application |
 | `unpaid`, `paused` | lecture seule immédiate | |
@@ -79,17 +80,17 @@ Aucune nouvelle requête sur une table d'organisation ; aucune écriture ; aucun
 
 ## Risque client et plan d'activation
 
-**Risque estimé (selon le relevé du 25/12)** : *faible pour 3 organisations sur 4* (actives avec abonnement : aucun changement, vérifié par simulation) ; *modéré pour l'organisation `past_due`*
+**Risque estimé (selon le relevé du 25/12)** : *relevé réel du 25/12 : QA interne (exemptée), `canceled` sans fin de période (grâce 14 j, aucune bascule brutale), `past_due` (grâce 3 j dès la migration 030), `trialing` (accès complet si essai en cours ou souscription Stripe). Aucune organisation `active`, donc aucun risque « active sans souscription » (0 constaté). Risque faible, modéré seulement pour l'organisation `past_due`*
 (lecture seule 3 jours après l'application de la migration 030 si le paiement n'est pas régularisé : prévenir le client / régulariser avant). Risques résiduels à écarter **avant** `enforce` :
-1. une ligne « `active` » **sans `stripe_subscription_id`** (compte créé à la main, ancien) serait **bloquée** — détectée par le preflight `a10_paid_access_preflight.sql` (requête 3a) ;
-2. un `canceled` sans `current_period_end` basculerait en lecture seule immédiate (requête 3b) ;
+1. une ligne `active`/`past_due` **sans `stripe_subscription_id`** serait **bloquée** (0 constaté au relevé) — requête 3a du preflight ; de même un `trialing` sans souscription (402 + écran de paiement, requête 3d) ;
+2. `canceled` sans `current_period_end` (cas réel du relevé) : grâce de 14 j depuis l'activation ; **fixer `PAST_DUE_RULE_ACTIVATED_AT` à la date d'activation** avant `enforce`, sinon la grâce glisse à chaque redémarrage (requête 3b) ;
 3. migration 030 non appliquée : la grâce ne se termine jamais tant que l'ancre est le démarrage du processus ;
 4. coût : 2 lectures PostgreSQL par requête authentifiée sans le cache (désormais ≤ 1 par organisation et par 5 s) — surveiller le pool après activation ;
 5. `loadBillingContext` illisible en production → 503 retryable en `enforce` (jamais d'accès accordé par défaut), `would_unavailable` en `report`.
 
 **Plan recommandé** (aucun déploiement sans l'accord du propriétaire) :
 1. J0 — déployer la PR avec `PAID_ACCESS_MODE` **non défini** (= `report`) après application des migrations 029/030 ; exécuter le preflight en lecture seule ; corriger tout cas 3a/3b.
-2. J0 → J+2 (≥ 48 h) — surveiller `PAID_ACCESS_WOULD_BLOCK` (filtre Render : `PAID_ACCESS_WOULD_BLOCK`) : attendu = uniquement l'organisation `past_due` (et son éventuelle sortie de grâce) ; toute autre organisation = stop et analyse.
+2. J0 → J+2 (≥ 48 h) — surveiller `PAID_ACCESS_WOULD_BLOCK` (filtre Render : `PAID_ACCESS_WOULD_BLOCK`) : attendu = uniquement `past_due`, `canceled` sans fin de période et, selon son état, `trialing` sans souscription (jamais la QA interne) ; toute autre organisation = stop et analyse.
 3. J+2 — `PAID_ACCESS_MODE=enforce` avec un seuil d'alerte (402 `SUBSCRIPTION_*` inattendus, 503 `BILLING_STATE_UNAVAILABLE`) ; observer 24 h.
 4. Retour arrière : `PAID_ACCESS_MODE=report` (ou `off`) — effet à la requête suivante, aucune donnée à restaurer (la règle ne supprime ni ne modifie rien).
 5. Certification Stripe TEST (protocole lot 2, §4.3–4.5) en `enforce` avant la production : impayé simulé → grâce → lecture seule → paiement → accès rétabli.

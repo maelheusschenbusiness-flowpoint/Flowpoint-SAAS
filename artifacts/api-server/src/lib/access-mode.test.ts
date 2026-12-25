@@ -61,8 +61,11 @@ describe("resolveAccessMode — annulation (canceled) x temps", () => {
   it("apres current_period_end → lecture seule", () => {
     expect(mode({ status: "canceled", currentPeriodEnd: at(-1) })).toMatchObject({ mode: "read_only", reason: "canceled_period_ended" });
   });
-  it("sans date de periode → lecture seule (jamais d'acces complet par defaut)", () => {
-    expect(mode({ status: "canceled", currentPeriodEnd: null }).mode).toBe("read_only");
+  it("sans date de periode → grace de 14 j depuis l'activation de la regle, puis lecture seule", () => {
+    expect(mode({ status: "canceled", currentPeriodEnd: null }, NOW, { ...CFG, legacyPastDueAnchor: NOW })).toMatchObject({ mode: "full", reason: "canceled_period_unknown_grace" });
+    expect(mode({ status: "canceled", currentPeriodEnd: null }, new Date(NOW.getTime() + 13.9 * 86400_000), { ...CFG, legacyPastDueAnchor: NOW }).mode).toBe("full");
+    expect(mode({ status: "canceled", currentPeriodEnd: null }, new Date(NOW.getTime() + 14 * 86400_000), { ...CFG, legacyPastDueAnchor: NOW }).mode).toBe("read_only");
+    expect(mode({ status: "canceled", currentPeriodEnd: null }, NOW, { ...CFG, canceledUnknownEndGraceDays: 0 }).mode).toBe("read_only");
   });
   it("date de periode illisible → lecture seule", () => {
     expect(mode({ status: "canceled", currentPeriodEnd: "n'importe quoi" }).mode).toBe("read_only");

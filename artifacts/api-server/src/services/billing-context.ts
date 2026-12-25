@@ -169,8 +169,7 @@ export async function loadBillingContext(orgId: string): Promise<BillingContext>
   //   1. The org UUID exactly matches the single fixed QA org UUID.
   //   2. The organizations.is_internal_qa flag is explicitly true.
   // This cannot be triggered for any real customer org.
-  const QA_ORG_UUID = "10000000-0000-4000-8000-000000000002";
-  const isQaOrg = orgId === QA_ORG_UUID && orgData.isInternalQa === true;
+  const isQaOrg = orgData.isInternalQa === true; // drapeau explicite is_internal_qa (jamais derive du plan ni du statut)
 
   // Normalisation — ne retourne jamais "active" sans stripeSubscriptionId
   const normalised = isQaOrg

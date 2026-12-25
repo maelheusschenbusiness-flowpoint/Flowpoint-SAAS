@@ -164,10 +164,15 @@ describe("mode lecture seule — middlewares HTTP", () => {
     clock(new Date(NOW.getTime() + 400 * DAY)); await expectReadOnly();   // aucune suppression, aucune expiration
   });
 
-  it("canceled sans date de periode : lecture seule", async () => {
+  it("canceled sans date de periode : grace de 14 j depuis l'activation de la regle, puis lecture seule", async () => {
     if (!dbUp) return;
-    clock(); await setOrg({ status: "canceled", periodEnd: null });
-    await expectReadOnly();
+    await setOrg({ status: "canceled", periodEnd: null });
+    try {
+      process.env["PAST_DUE_RULE_ACTIVATED_AT"] = new Date(NOW.getTime() - 13 * DAY).toISOString();
+      clock(NOW); await expectFull();
+      process.env["PAST_DUE_RULE_ACTIVATED_AT"] = new Date(NOW.getTime() - 15 * DAY).toISOString();
+      clock(NOW); await expectReadOnly();
+    } finally { delete process.env["PAST_DUE_RULE_ACTIVATED_AT"]; }
   });
 
   it("past_due : grace de 3 jours depuis past_due_since, puis lecture seule", async () => {

@@ -106,7 +106,7 @@ const READ_ONLY: Array<[string, Parameters<typeof setOrg>[0]]> = [
   ["unpaid hors periode", { status: "unpaid", sub: "sub_1", periodEnd: agoDays(1) }],
   ["paused sans periode", { status: "paused", sub: "sub_1" }],
   ["annule, periode terminee", { status: "canceled", sub: "sub_1", periodEnd: agoDays(3) }],
-  ["annule sans date de periode", { status: "canceled", sub: "sub_1" }],
+  // « annule sans date de periode » : grace de 14 j depuis l'activation de la regle (voir requirePaidAccess-db.test.ts)
 ];
 
 describe.each(GATES)("planGate %s", (_label, makeGate) => {
