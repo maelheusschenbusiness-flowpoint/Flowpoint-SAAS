@@ -1271,3 +1271,17 @@
   .fp2-page[data-theme="light"] .fp2-nav { border-color: #d6dfeb; background: #f7f9fc; box-shadow: 0 20px 33px rgb(35 53 79 / 12%); }
   .fp2-page[data-theme="light"] .fp2-nav > a:not(.fp2-nav-cta) { border-color: #e0e6ef; }
 }
+
+/* Free audit launched: the hero leaves its two-column layout and centres on the full useful width. */
+.fp2-hero-copy.is-audit-active { grid-template-columns: minmax(0, 1fr); align-items: start; gap: 26px; }
+.fp2-hero-copy.is-audit-active .fp2-hero-text { max-width: 860px; margin: 0 auto; padding: 0; text-align: center; }
+.fp2-hero-copy.is-audit-active .fp2-eyebrow { justify-content: center; }
+.fp2-hero-copy.is-audit-active .fp2-hero-text h1 { max-width: none; margin: 16px 0 0; font-size: clamp(30px, 3.4vw, 44px); line-height: 1.08; }
+.fp2-hero-copy.is-audit-active .fp2-hero-text h1 br { display: none; }
+.fp2-hero-copy.is-audit-active .fp2-hero-text h1 .fp2-title-nowrap { margin-right: .25em; }
+.fp2-hero-copy.is-audit-active .fp2-hero-text > p,
+.fp2-hero-copy.is-audit-active .fp2-hero-actions,
+.fp2-hero-copy.is-audit-active .fp2-hero-proof { display: none; }
+.fp2-hero:has(.is-audit-active) { padding-top: 96px; }
+.fp2-hero:has(.is-audit-active) .fp2-hero-bottom { margin-top: 40px; }
+.fp2-hero-copy.is-audit-active .fp2-hero-text h1 em, .fp2-hero-copy.is-audit-active .fp2-title-nowrap { white-space: normal; }
