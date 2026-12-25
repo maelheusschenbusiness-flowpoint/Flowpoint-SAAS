@@ -56,6 +56,13 @@ export default defineConfig({
       // Croissance — faits commerciaux par jour ouvre (clients, essais, MRR).
       "src/tests/growth-facts.test.ts",
       // Conversion A — funnel fixes
+      // Politique fail-closed des appels payants DataForSEO (17/10/2026).
+      "src/routes/advanced-seo-lab.test.ts",
+      "src/services/betterstack-tenancy-db.test.ts",
+      // Gardes de creation, migration autonome, non-regression du natif.
+      "src/services/betterstack-creation-guards-db.test.ts",
+      "src/lib/logger-redaction.test.ts",
+      "src/lib/logger-pii.test.ts",
       "src/lib/carry-params.test.ts",
       // file-validation : noms Windows, troncature avec extension, « . »/« .. », MIME en majuscules,
       // noms sans extension (« pdf » n'est pas un PDF).
@@ -108,6 +115,8 @@ export default defineConfig({
       // C-15 : garde-fous de configuration de securite au demarrage (08/11/2026).
       "src/middlewares/requireAuth-dev-bypass.test.ts",
       "src/lib/security-config.test.ts",
+      // C-14 + P1 : masquage central des secrets, e-mails et telephones dans les journaux.
+      "src/lib/logger-redaction.test.ts",
       // #443 / #449 / #460 / #468 : parametres de requete entiers lus strictement et bornes.
       "src/lib/query-params.test.ts",
       "src/routes/activity-pagination.test.ts",
