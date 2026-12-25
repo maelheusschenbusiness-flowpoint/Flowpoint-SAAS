@@ -18,6 +18,11 @@ import { vi, describe, it, expect, beforeAll, afterAll } from "vitest";
 
 process.env["PAID_ACCESS_MODE"] = "enforce";
 process.env["PAID_ACCESS_CACHE_TTL_MS"] = "0";
+// Les webhooks exigent desormais une signature valide (lot 3b : plus de mode ouvert, secret absent => 503).
+// Le test mesure l'ACCES (jamais 402/503 d'acces payant) : l'evenement est donc signe avec un secret de test.
+const WEBHOOK_SECRET_TEST = "whsec_test_paid_access_regression";
+process.env["STRIPE_TEST_KEY"] = process.env["STRIPE_TEST_KEY"] || "sk_test_paid_access_regression";
+process.env["STRIPE_TEST_WEBHOOK_SECRET"] = WEBHOOK_SECRET_TEST;
 
 vi.mock("@workspace/db", async (importOriginal) => importOriginal<typeof import("@workspace/db")>());
 
@@ -25,6 +30,7 @@ import request from "supertest";
 import { randomUUID } from "node:crypto";
 import express, { type Express } from "express";
 import { pool } from "@workspace/db";
+import Stripe from "stripe";
 
 let app: Express;
 let dbOk = false;
@@ -298,8 +304,9 @@ describe("6. webhooks Stripe : jamais bloques", () => {
       for (const p of ["/api/webhooks/stripe", "/api/billing/webhook"]) {
         // Evenement inoffensif (type inconnu) : seul l'acces est mesure, jamais une transition d'abonnement.
         const evt = JSON.stringify({ id: `evt_noop_${randomUUID()}`, object: "event", type: "test.noop", livemode: false, data: { object: {} } });
-        const sansSession = await request(app).post(p).set("Content-Type", "application/json").send(evt);
-        const avecSession = await request(app).post(p).set(bearer(o.token)).set("Content-Type", "application/json").send(evt);
+        const signature = Stripe.webhooks.generateTestHeaderString({ payload: evt, secret: WEBHOOK_SECRET_TEST });
+        const sansSession = await request(app).post(p).set("Content-Type", "application/json").set("stripe-signature", signature).send(evt);
+        const avecSession = await request(app).post(p).set(bearer(o.token)).set("Content-Type", "application/json").set("stripe-signature", signature).send(evt);
         for (const r of [sansSession, avecSession]) {
           expect(r.status, `${p} ${label} ${JSON.stringify(r.body)}`).not.toBe(402);
           expect(r.status, `${p} ${label}`).not.toBe(503);

@@ -35,7 +35,7 @@ export const BACKEND_ONLY = new Set([
   "schema_migrations", "pending_signups", "magic_link_tokens", "my_table",
   "checkout_subscription_claims", "conversion_event_outbox", "sso_saml_cache",
   "funnel_events", "seller_financial_ledger", "sellers", "ai_usage_pending_writes", "checkout_post_tokens",
-  "behavior_nonces",
+  "behavior_nonces", "inbound_webhook_deliveries",
 ]);
 // Cas particuliers documentes. allowed = politiques non tenant voulues (ignorees comme
 // "etrangeres") ; selectOnly = seule la lecture est exposee a app_user ; open = table sans
@@ -44,7 +44,7 @@ export const SPECIAL = {
   organizations: { note: "racine : SELECT limite a id = GUC (tenant_select_own_org), ecritures par pool prive", selectOnly: true, scopeCol: "id" },
   organization_members: { note: "scoping par organization_id, 4 politiques tenant" },
   agency_customer_portals: { note: "4 politiques tenant + lecture par jeton de portail (app.agency_portal_token_hash)", allowed: ["agency_portal_bearer_select"] },
-  users: { note: "pas de org_id ; politique uniquement pour authenticated/anon ; lecture app_user limitee a la ligne du proprietaire de l org courante (users_select_org_owner)", none: true, allowed: ["users_select_org_owner"] },
+  users: { note: "pas de org_id ; politique uniquement pour authenticated/anon ; lecture app_user limitee a la ligne du proprietaire de l org courante (users_select_org_owner)", none: true, allowed: ["users_select_org_owner", "tenant_select_org_users"] },
 };
 
 const GUC = "app.current_org_id";
@@ -53,6 +53,8 @@ const GUC = "app.current_org_id";
 export function normalize(expr) {
   if (!expr) return "";
   return expr
+    // forme « initplan » (SELECT current_setting(...) AS current_setting) : meme predicat, evalue une fois par requete.
+    .replace(/\(\s*select\s+(current_setting\([^)]*\))\s+as\s+current_setting\s*\)/gi, "$1")
     .replace(/::text|::character varying|::varchar/gi, "")
     .replace(/\s+/g, "")
     .replace(/[()]/g, "")

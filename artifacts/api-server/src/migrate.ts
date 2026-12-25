@@ -27,6 +27,7 @@ import { initMonitorsTables }    from "./services/init-monitors.js";
 import { initDataTables }        from "./services/init-data-tables.js";
 import { initAiMigration }       from "./services/init-ai-migration.js";
 import { runCanonicalSystemSeeds } from "./services/canonical-system-seeds.js";
+import { tableBootstrapSteps, policyBootstrapSteps, bootParitySteps, runSteps } from "./services/schema-bootstrap.js";
 import { applyReconcileMigrations, bootstrapLegacyLedger } from "./services/reconcile-migrations.js";
 
 function section(label: string) {
@@ -164,29 +165,7 @@ async function migrate() {
     process.exit(1);
   }
 
-  // Tables created by migration 005 must exist before the RLS pass can see them.
-  section("[12/13] RLS policies for initialized tables");
-  try {
-    await runRlsMigrationIfNeeded();
-    console.log("  ✓ RLS checked after table creation");
-  } catch (err: any) {
-    console.error(`  ✗ post-initialization RLS migration failed: ${err.message}`);
-    process.exit(1);
-  }
-
-  // ── 13. Canonical global system seed catalog ─────────────────────────────────
-  section("[13/13] Canonical global system seeds");
-  try {
-    const seeded = await runCanonicalSystemSeeds();
-    console.log(`  ✓ org_settings default: ${seeded.orgSettings}`);
-    console.log(`  ✓ user_prefs default  : ${seeded.userPrefs}`);
-    console.log(`  ✓ global connectors   : ${seeded.connectors}`);
-  } catch (err: any) {
-    console.error(`  ✗ canonical system seeds failed: ${err.message}`);
-    process.exit(1);
-  }
-
-  // ── 14. Reconciliation Test-Replit -> Flowpoint (migrations additives 029+) ─────
+  // ── 14. (execute AVANT la passe RLS pour que ses tables y soient traitees des la 1re execution) Reconciliation Test-Replit -> Flowpoint (migrations additives 029+) ─────
   // Voir docs/MIGRATIONS-RECONCILIATION.md. En PRODUCTION (NODE_ENV=production) rien n'est applique
   // sans FP_RECONCILE_MIGRATIONS=apply : par defaut on liste seulement l'etat (mode report).
   section("[14/14] Reconciliation migrations (029+)");
@@ -210,6 +189,54 @@ async function migrate() {
     console.log("  ✓ Done");
   } catch (err: any) {
     console.error(`  ✗ reconciliation migrations failed: ${err.message}`);
+    process.exit(1);
+  }
+
+  // ── 11b. Tables creees historiquement au demarrage de l'application ──────────
+  // Sans cette etape, `users` / `organization_members` / les tables agent, CRM, CRO... n'existaient
+  // qu'apres le premier boot : une base vierge etait incomplete (revue ChatGPT #638/#640).
+  section("[11b] Application tables (users, organization_members, agent, CRM, CRO, GBP...)");
+  try {
+    await runSteps(tableBootstrapSteps());
+    console.log("  ✓ Done");
+  } catch (err: any) {
+    console.error(`  ✗ application tables bootstrap failed: ${err.message}`);
+    process.exit(1);
+  }
+
+  // Tables created by migration 005 must exist before the RLS pass can see them.
+  section("[12/13] RLS policies for initialized tables");
+  try {
+    await runRlsMigrationIfNeeded();
+    console.log("  ✓ RLS checked after table creation");
+  } catch (err: any) {
+    console.error(`  ✗ post-initialization RLS migration failed: ${err.message}`);
+    process.exit(1);
+  }
+
+  // ── 12b. Politiques d'isolation du demarrage + passe de parite avec un premier boot ──────────────
+  section("[12b] Tenant policies + boot parity");
+  try {
+    // Les inits sont rejoues apres la passe RLS generique : ils remplacent ses politiques `*_isolation`
+    // par leurs politiques `tenant_*` (meme resultat qu'un premier demarrage).
+    await runSteps(bootParitySteps());
+    await runSteps(tableBootstrapSteps());
+    await runSteps(policyBootstrapSteps());
+    console.log("  ✓ Done");
+  } catch (err: any) {
+    console.error(`  ✗ tenant policies bootstrap failed: ${err.message}`);
+    process.exit(1);
+  }
+
+  // ── 13. Canonical global system seed catalog ─────────────────────────────────
+  section("[13/13] Canonical global system seeds");
+  try {
+    const seeded = await runCanonicalSystemSeeds();
+    console.log(`  ✓ org_settings default: ${seeded.orgSettings}`);
+    console.log(`  ✓ user_prefs default  : ${seeded.userPrefs}`);
+    console.log(`  ✓ global connectors   : ${seeded.connectors}`);
+  } catch (err: any) {
+    console.error(`  ✗ canonical system seeds failed: ${err.message}`);
     process.exit(1);
   }
 

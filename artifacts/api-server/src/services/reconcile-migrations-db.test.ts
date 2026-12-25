@@ -289,9 +289,20 @@ describe("base de test migree par `pnpm run migrate`", () => {
       if (!has?.rows[0]?.ok) return ctx.skip();
       const reg = await pool.query(`SELECT count(*)::int AS n FROM schema_migrations WHERE migration_id LIKE 'reconcile-%'`).catch(() => null);
       if (!reg || reg.rows[0].n === 0) return ctx.skip(); // base non migree par ce depot
-      const r = await applyReconcileMigrations(pool, { dir: MIG_DIR, enableOwnerEmailUnique: true });
-      // 034 est dormante par defaut : tout le reste est deja enregistre
-      expect(r.filter((x) => !x.id.includes("034")).every((x) => x.outcome === "already-applied")).toBe(true);
+      // La base partagee ne doit pas garder l'effet de 034 (index unique) : d'autres suites (A-06 d'activation
+      // concurrente) creent volontairement deux organisations pour un meme proprietaire. Etat restitue en sortie.
+      const before034 = (await pool.query(
+        `SELECT (SELECT count(*)::int FROM pg_indexes WHERE indexname = $1) AS idx,
+                (SELECT count(*)::int FROM schema_migrations WHERE migration_id = 'reconcile-034-organizations-owner-email-unique') AS led`,
+        [OWNER_EMAIL_INDEX])).rows[0];
+      try {
+        const r = await applyReconcileMigrations(pool, { dir: MIG_DIR, enableOwnerEmailUnique: true });
+        // 034 est dormante par defaut : tout le reste est deja enregistre
+        expect(r.filter((x) => !x.id.includes("034")).every((x) => x.outcome === "already-applied")).toBe(true);
+      } finally {
+        if (before034.idx === 0) await pool.query(`DROP INDEX IF EXISTS public.${OWNER_EMAIL_INDEX}`);
+        if (before034.led === 0) await pool.query(`DELETE FROM schema_migrations WHERE migration_id = 'reconcile-034-organizations-owner-email-unique'`);
+      }
     } finally { await pool.end(); }
   });
 });

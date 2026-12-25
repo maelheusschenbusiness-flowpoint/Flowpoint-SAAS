@@ -9,6 +9,19 @@ import nodemailer from "nodemailer";
 import { logger } from "../lib/logger.js";
 import fs from "fs";
 import path from "path";
+
+/** Journaux sans donnee personnelle : adresse masquee (`qa***@domaine`) et adresses retirees des messages d'erreur fournisseur. */
+function maskMailTo(to: unknown): string {
+  const value = Array.isArray(to) ? String(to[0] ?? "") : String(to ?? "");
+  const at = value.lastIndexOf("@");
+  if (at < 1) return "(invalid-email)";
+  return `${value.slice(0, Math.min(at, 2))}***@${value.slice(at + 1)}`;
+}
+function redactForLog(err: unknown): string {
+  const raw = err instanceof Error ? err.message : typeof err === "string" ? err : (() => { try { return JSON.stringify(err); } catch { return String(err); } })();
+  return String(raw ?? "").replace(/[^\s<>"',;()]+@[^\s<>"',;()]+/g, "[email]").slice(0, 300);
+}
+
 import {
   emailLocaleForLanguage,
   resolveEmailLocale,
@@ -311,7 +324,7 @@ async function send(opts: SendOptions): Promise<MailResult> {
       const inviteMatch = opts.text.match(/https?:\/\/\S*accept-invitation\S*/i);
       if (inviteMatch) payload["inviteUrl"] = inviteMatch[0];
       fs.writeFileSync(fname, JSON.stringify(payload, null, 2));
-      logger.info({ fname, to: opts.to, tag: opts.tag }, "[Mailer] test email captured (not sent)");
+      logger.info({ fname, to: maskMailTo(opts.to), tag: opts.tag }, "[Mailer] test email captured (not sent)");
       return { ok: true, id: `test-${timestamp}` };
     } catch (err: unknown) {
       logger.error({ err }, "[Mailer] test capture failed");
@@ -331,15 +344,15 @@ async function send(opts: SendOptions): Promise<MailResult> {
         tags: opts.tag ? [{ name: "type", value: opts.tag }] : undefined,
       });
       if (result.error) {
-        logger.warn({ err: result.error, to: opts.to, tag: opts.tag }, "[Mailer] Resend error; trying SMTP fallback");
+        logger.warn({ err: redactForLog(result.error), to: maskMailTo(opts.to), tag: opts.tag }, "[Mailer] Resend error; trying SMTP fallback");
         const fallback = await sendViaSmtp(opts);
         return fallback ?? { ok: false, error: result.error.message };
       }
-      logger.info({ id: result.data?.id, to: opts.to, tag: opts.tag }, "[Mailer] email sent via Resend");
+      logger.info({ id: result.data?.id, to: maskMailTo(opts.to), tag: opts.tag }, "[Mailer] email sent via Resend");
       return { ok: true, id: result.data?.id };
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
-      logger.error({ err, to: opts.to, tag: opts.tag }, "[Mailer] Resend send failed; trying SMTP fallback");
+      logger.error({ err: redactForLog(err), to: maskMailTo(opts.to), tag: opts.tag }, "[Mailer] Resend send failed; trying SMTP fallback");
       return (await sendViaSmtp(opts)) ?? { ok: false, error: message };
     }
   }
@@ -347,10 +360,10 @@ async function send(opts: SendOptions): Promise<MailResult> {
   const fallback = await sendViaSmtp(opts);
   if (fallback) return fallback;
   if (isMailTestTransportExclusive() && (process.env["RESEND_API_KEY"] || process.env["SMTP_HOST"])) {
-    logger.warn({ to: opts.to, tag: opts.tag }, "[Mailer] test transport exclusive: real provider send blocked");
+    logger.warn({ to: maskMailTo(opts.to), tag: opts.tag }, "[Mailer] test transport exclusive: real provider send blocked");
     return { ok: false, error: "TEST_MAIL_REAL_SEND_BLOCKED" };
   }
-  logger.warn({ to: opts.to, tag: opts.tag }, "[Mailer] no email transport configured");
+  logger.warn({ to: maskMailTo(opts.to), tag: opts.tag }, "[Mailer] no email transport configured");
   return { ok: false, error: "NO_EMAIL_TRANSPORT" };
 }
 
@@ -366,11 +379,11 @@ async function sendViaSmtp(opts: SendOptions): Promise<MailResult | null> {
       html: opts.html,
       text: opts.text,
     });
-    logger.info({ id: info.messageId, to: opts.to, tag: opts.tag }, "[Mailer] email sent via SMTP");
+    logger.info({ id: info.messageId, to: maskMailTo(opts.to), tag: opts.tag }, "[Mailer] email sent via SMTP");
     return { ok: true, id: info.messageId };
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
-    logger.error({ err, to: opts.to, tag: opts.tag }, "[Mailer] SMTP send failed");
+    logger.error({ err: redactForLog(err), to: maskMailTo(opts.to), tag: opts.tag }, "[Mailer] SMTP send failed");
     return { ok: false, error: `SMTP_SEND_FAILED: ${message}` };
   }
 }
@@ -500,7 +513,7 @@ async function sendLocalized(
     });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
-    logger.error({ err, to: opts.to, tag }, "[Mailer] localized template construction failed");
+    logger.error({ err: redactForLog(err), to: maskMailTo(opts.to), tag }, "[Mailer] localized template construction failed");
     return { ok: false, error: message };
   }
 }
@@ -703,7 +716,7 @@ async function sendExecutiveSummary(opts: MailContext & {
     });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
-    logger.error({ err, to: opts.to, tag: "executive_summary" }, "[Mailer] localized template construction failed");
+    logger.error({ err: redactForLog(err), to: maskMailTo(opts.to), tag: "executive_summary" }, "[Mailer] localized template construction failed");
     return { ok: false, error: message };
   }
 }

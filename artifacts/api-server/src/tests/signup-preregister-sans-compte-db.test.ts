@@ -22,7 +22,7 @@ import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
 import express from "express";
 import cookieParser from "cookie-parser";
 import request from "supertest";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 
 vi.mock("@workspace/db", async (importOriginal) => importOriginal<typeof import("@workspace/db")>());
 vi.mock("../lib/logger.js", () => ({ logger: { warn: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
@@ -279,8 +279,13 @@ describe.skipIf(!HAS_DB)("lot 4b — pré-inscription sans compte (PostgreSQL r�
           ? { access_token: "tok" }
           : { sub: "g-" + email, email, email_verified: true, given_name: "Gaël", family_name: "Google" },
       })));
+      // Depuis #643 le callback exige un `state` lie a un cookie httpOnly (CSRF/rejeu) : on joue le depart du flux.
+      const state = randomBytes(16).toString("base64url");
+      const record = { state, nonce: randomBytes(16).toString("base64url"), exp: Date.now() + 60_000, plan: null, redirect_to: null, seller_code: null, fp_lid: null };
+      const cookie = `fp_oauth_google=${Buffer.from(JSON.stringify(record)).toString("base64url")}`;
       try {
-        return await request(app).get(`/api/auth/google/callback?code=abc${extra}`).set("x-forwarded-for", nextIp());
+        return await request(app).get(`/api/auth/google/callback?code=abc&state=${state}${extra}`)
+          .set("Cookie", cookie).set("x-forwarded-for", nextIp());
       } finally { vi.unstubAllGlobals(); }
     };
     const tokenOf = (loc: string) => new URL(loc, "https://x.test").searchParams.get("pre_reg_token");

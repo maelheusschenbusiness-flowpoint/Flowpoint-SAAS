@@ -48,7 +48,8 @@ function makeApp(org: string) {
   const app = express();
   app.use(express.json());
   app.use((req, _res, next) => {
-    Object.assign(req, { orgId: org, orgContext: { orgId: org, role: "owner" } });
+    // Depuis #636 les routes lisent sous RLS via req.orgDb : meme double que pool.query.
+    Object.assign(req, { orgId: org, orgContext: { orgId: org, role: "owner" }, orgDb: (sql: string, values?: unknown[]) => poolQueryMock(sql, values) });
     next();
   });
   app.use("/api", missionsRouter);

@@ -465,7 +465,7 @@ async function sendMagicEmail(
   });
   if (!result.ok) {
     const message = result.error || "EMAIL_SEND_FAILED";
-    logger.error({ err: message, email: maskEmailForAuthLog(email) }, "[Auth] Magic link send failed");
+    logger.error({ err: message.replace(/[^\s<>"',;()]+@[^\s<>"',;()]+/g, "[email]").slice(0, 300), email: maskEmailForAuthLog(email) }, "[Auth] Magic link send failed");
     if (message === "NO_EMAIL_TRANSPORT") throw new Error("EMAIL_TRANSPORT_MISSING");
     if (message === "TEST_MAILER_NOT_ENABLED") throw new Error(message);
     if (message.startsWith("SMTP_SEND_FAILED:") || message.startsWith("DOMAIN_NOT_VERIFIED:")) throw new Error(message);

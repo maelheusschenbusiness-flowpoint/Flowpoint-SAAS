@@ -29,16 +29,16 @@ vi.mock("resend", () => ({
     emails = { send: mocks.resendSend };
   },
 }));
-vi.mock("nodemailer", () => ({
-  createTransport: vi.fn(() => ({ sendMail: mocks.smtpSend })),
-}));
+vi.mock("nodemailer", () => {
+  const createTransport = vi.fn(() => ({ sendMail: mocks.smtpSend }));
+  return { default: { createTransport }, createTransport };
+});
 
 vi.mock("../services/org-settings.js", () => ({
   loadOrgSettings: mocks.loadOrgSettings,
 }));
 
 vi.mock("../lib/logger.js", () => ({ logger: mocks.logger }));
-vi.mock("../services/mailer.js", () => ({ captureTestMail: vi.fn() }));
 vi.mock("../services/store.js", () => ({ store: {} }));
 vi.mock("../services/funnel-events.js", () => ({
   enregistrerEtape: vi.fn(),
@@ -194,7 +194,8 @@ describe("POST /api/auth/login-request", () => {
     expect(mocks.resendSend.mock.calls[0][0]).toMatchObject({
       to: "qa@example.test",
       from: "FlowPoint <noreply@example.test>",
-      subject: "Votre lien de connexion FlowPoint",
+      // E-mail localise (lot 4) : sans preference connue, anglais par defaut (decision du proprietaire).
+      subject: "Your secure FlowPoint sign-in link",
     });
     expect(JSON.stringify(mocks.logger.info.mock.calls)).toContain("email accepted by transport");
     expect(JSON.stringify(mocks.logger.info.mock.calls)).not.toContain("qa@example.test");

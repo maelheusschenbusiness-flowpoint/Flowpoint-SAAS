@@ -503,7 +503,7 @@ export function recordCompletedUsageDeferred(
 // Failed deferred accounting is persisted here and replayed by a worker; the
 // idempotency key on ai_usage_logs makes replays safe (no double-billing).
 let _outboxTableReady = false;
-async function ensureAiUsageOutboxTable(): Promise<void> {
+export async function ensureAiUsageOutboxTable(): Promise<void> {
   if (_outboxTableReady) return;
   // DDL : connexion privilegiee volontaire (creation de table, hors contexte d'organisation).
   const client = await pool.connect();

@@ -24,17 +24,21 @@ const { getTopKeywordsMock, getTopPagesMock, getImpressionsOverTimeMock, getSync
 }));
 
 // Site resolu sans base : la ligne gsc_sites porte une provenance verifiee.
-vi.mock("@workspace/db", () => ({
-  pool: {
+// Depuis la migration RLS (#636) les routes ouvrent `withOrgDb` : le double l'execute sur le meme faux client.
+vi.mock("@workspace/db", () => {
+  const client = {
     query: vi.fn(async (sql: string) => {
       if (sql.includes("SELECT permission_level FROM gsc_sites")) {
         return { rows: [{ permission_level: "siteOwner" }] };
       }
       return { rows: [] };
     }),
-    connect: vi.fn(),
-  },
-}));
+  };
+  return {
+    pool: { ...client, connect: vi.fn() },
+    withOrgDb: async (_orgId: string, fn: (c: typeof client) => unknown) => fn(client),
+  };
+});
 
 vi.mock("../services/gsc-service.js", () => ({
   getGSCStatus: vi.fn(async () => ({ connected: true, siteUrl: SITE, sitesCount: 1 })),
@@ -94,7 +98,7 @@ describe("GET /gsc/keywords — fenetre en jours bornee a [1, 365]", () => {
 
       expect(res.status).toBe(200);
       expect(res.body).toMatchObject({ ok: true, siteUrl: SITE, days: expected, keywords: [] });
-      expect(getTopKeywordsMock).toHaveBeenCalledWith(ORG, SITE, expected, 100);
+      expect(getTopKeywordsMock).toHaveBeenCalledWith(ORG, SITE, expected, 100, expect.anything());
     });
   }
 });
@@ -113,7 +117,7 @@ describe("GET /gsc/keywords — limite bornee a [1, 1000]", () => {
       const res = await request(makeApp()).get(`/api/gsc/keywords${query}`);
 
       expect(res.status).toBe(200);
-      expect(getTopKeywordsMock).toHaveBeenCalledWith(ORG, SITE, 30, expected);
+      expect(getTopKeywordsMock).toHaveBeenCalledWith(ORG, SITE, 30, expected, expect.anything());
     });
   }
 });
@@ -123,14 +127,14 @@ describe("GET /gsc/pages — jours et limite", () => {
     const res = await request(makeApp()).get("/api/gsc/pages?days=abc&limit=-5");
 
     expect(res.status).toBe(200);
-    expect(getTopPagesMock).toHaveBeenCalledWith(ORG, SITE, 30, 1);
+    expect(getTopPagesMock).toHaveBeenCalledWith(ORG, SITE, 30, 1, expect.anything());
   });
 
   it("valeurs valides transmises telles quelles", async () => {
     const res = await request(makeApp()).get("/api/gsc/pages?days=7&limit=25");
 
     expect(res.status).toBe(200);
-    expect(getTopPagesMock).toHaveBeenCalledWith(ORG, SITE, 7, 25);
+    expect(getTopPagesMock).toHaveBeenCalledWith(ORG, SITE, 7, 25, expect.anything());
   });
 });
 
@@ -148,7 +152,7 @@ describe("GET /gsc/impressions — fenetre de 90 jours par defaut", () => {
 
       expect(res.status).toBe(200);
       expect(res.body).toMatchObject({ ok: true, siteUrl: SITE, days: expected, timeSeries: [] });
-      expect(getImpressionsOverTimeMock).toHaveBeenCalledWith(ORG, SITE, expected);
+      expect(getImpressionsOverTimeMock).toHaveBeenCalledWith(ORG, SITE, expected, expect.anything());
     });
   }
 });
@@ -168,7 +172,7 @@ describe("GET /gsc/logs — limite bornee a [1, 100]", () => {
 
       expect(res.status).toBe(200);
       expect(res.body).toMatchObject({ ok: true, logs: [] });
-      expect(getSyncLogsMock).toHaveBeenCalledWith(ORG, expected);
+      expect(getSyncLogsMock).toHaveBeenCalledWith(ORG, expected, expect.anything());
     });
   }
 });

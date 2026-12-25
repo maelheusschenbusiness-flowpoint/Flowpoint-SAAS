@@ -59,7 +59,12 @@ async function tableState(db: Db, t: string) {
   return r.rows[0] ?? null;
 }
 
-export async function ensureRlsCoveragePolicies(db: Db): Promise<CoverageResult> {
+export interface CoverageOptions {
+  /** true : ne SUPPRIME aucune politique existante (utilise par `migrate`, qui ne retire jamais d'objet de production). */
+  keepExistingPolicies?: boolean;
+}
+
+export async function ensureRlsCoveragePolicies(db: Db, opts: CoverageOptions = {}): Promise<CoverageResult> {
   const out: CoverageResult = { applied: [], skipped: null, errors: [] };
   const role = await db.query(`SELECT 1 FROM pg_roles WHERE rolname = 'app_user'`);
   if (role.rowCount === 0) { out.skipped = "app_user absent"; return out; }
@@ -114,7 +119,11 @@ export async function ensureRlsCoveragePolicies(db: Db): Promise<CoverageResult>
   // Moindre privilege : politiques `USING (true)` accordees a app_user sur les tables vendeurs
   // (acces uniquement par le pool prive : admin, webhooks Stripe, attribution).
   await step("sellers", async () => {
-    for (const [t, p] of [["sellers", "sellers_app_user_all"], ["seller_commissions", "seller_commissions_app_user_all"]] as const) {
+    if (opts.keepExistingPolicies) return;
+    for (const [t, p] of [
+      ["sellers", "sellers_app_user_all"], ["seller_commissions", "seller_commissions_app_user_all"],
+      ["inbound_webhook_deliveries", "inbound_webhook_deliveries_app_user_all"],
+    ] as const) {
       const r = await db.query(`SELECT 1 FROM pg_policies WHERE schemaname='public' AND tablename=$1 AND policyname=$2`, [t, p]);
       if (!r.rowCount) continue;
       await db.query(`DROP POLICY ${p} ON public.${t}`);

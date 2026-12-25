@@ -4005,19 +4005,9 @@ export async function initDataTables(): Promise<void> {
       )`);
     await run(client, `CREATE INDEX IF NOT EXISTS inbound_webhook_deliveries_exp_idx ON inbound_webhook_deliveries(expires_at)`);
     await run(client, `ALTER TABLE inbound_webhook_deliveries ENABLE ROW LEVEL SECURITY`);
-    await run(client, `
-      DO $$ BEGIN
-        IF NOT EXISTS (
-          SELECT 1 FROM pg_roles WHERE rolname = 'app_user'
-        ) THEN NULL;
-        ELSIF NOT EXISTS (
-          SELECT 1 FROM pg_policies
-          WHERE schemaname='public' AND tablename='inbound_webhook_deliveries' AND policyname='inbound_webhook_deliveries_app_user_all'
-        ) THEN
-          CREATE POLICY inbound_webhook_deliveries_app_user_all ON public.inbound_webhook_deliveries
-            FOR ALL TO app_user USING (true) WITH CHECK (true);
-        END IF;
-      END $$`);
+    // Aucune politique pour app_user (deny-all) : seul le pool prive y accede (services/inbound-webhook-signature.ts).
+    // Une ancienne politique `inbound_webhook_deliveries_app_user_all USING (true)` est retiree par
+    // ensureRlsCoveragePolicies au demarrage (moindre privilege) ; `migrate` ne supprime rien.
 
     logger.info("[init-data-tables] all tables, schema_migrations, missing-production-tables, P0-5 ALTERs, P1-2 type fixes done");
   } catch (err) {
