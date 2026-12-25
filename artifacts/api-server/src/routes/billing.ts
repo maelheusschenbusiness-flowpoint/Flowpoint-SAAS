@@ -22,6 +22,7 @@ import { createRateLimit } from "../middlewares/rateLimiter.js";
 import { provisionPlanAddons } from "../services/addons-service.js";
 import { getSession, invalidateAllSessions } from "../services/sessions.js";
 
+import { requestExecutor } from "../lib/rls-misc-db.js";
 /* PLAN_INCLUDED_ADDONS imported from plans.ts — do NOT duplicate here */
 
 /** Dedicated billing rate limiters — do NOT share quota with reports/exports. */
@@ -149,7 +150,7 @@ router.post("/billing/checkout", billingCheckoutRateLimit, ownerOnly, async (req
   const orgId = req.orgId ?? "default";
 
   // Load billing state from DB — never from the in-memory store singleton
-  const billingCtx = await loadBillingContext(orgId);
+  const billingCtx = await loadBillingContext(orgId, requestExecutor(req));
 
   // Guard: reject if a subscription is already active — direct to upgrade instead
   const currentStatus = billingCtx.subscriptionStatus;
@@ -326,7 +327,7 @@ router.get("/billing/verify", async (req: Request, res: Response) => {
 
     // ── Propriete de la session : AVANT toute lecture d'etat, ecriture ou broadcast ──
     const orgIdVerify = req.orgId ?? "default";
-    const billingCtx = await loadBillingContext(orgIdVerify);
+    const billingCtx = await loadBillingContext(orgIdVerify, requestExecutor(req));
     if (!sessionBelongsToOrg(session as never, orgIdVerify, billingCtx.stripeCustomerId)) {
       logger.warn({ orgId: orgIdVerify, httpStatus: 403 },
         "[Billing] Checkout verification rejected — session does not belong to the authenticated organization");
@@ -472,7 +473,7 @@ router.get("/billing/verify", async (req: Request, res: Response) => {
       res.status(422).json({ ok: false, error: "Aucun abonnement valide dans cette session de paiement.", code: "PLAN_UNRESOLVED", checkoutType });
       return;
     }
-    const currentCtx = await loadBillingContext(orgIdVerify);
+    const currentCtx = await loadBillingContext(orgIdVerify, requestExecutor(req));
     if (currentCtx.stripeSubscriptionId && currentCtx.stripeSubscriptionId !== verifiedSub.id &&
         ["active", "trialing", "past_due"].includes(String(currentCtx.subscriptionStatus ?? ""))) {
       logger.warn({ checkoutType, sessionId, orgId: orgIdVerify }, "[Billing] verify: session subscription is not the organization's current subscription — nothing persisted");
@@ -549,7 +550,7 @@ router.post("/billing/portal", billingPortalRateLimit, ownerOnly, async (req: Re
   }
 
   const orgId = req.orgId ?? "default";
-  const billingCtx = await loadBillingContext(orgId);
+  const billingCtx = await loadBillingContext(orgId, requestExecutor(req));
   // Snapshot the DB value BEFORE ensureStripeCustomer so we can tell whether
   // a new Customer was created during this call (customerCreated = true).
   const dbStripeCustomerId: string | null = billingCtx.stripeCustomerId ?? null;
@@ -630,7 +631,7 @@ router.get("/billing/mrr", async (req: Request, res: Response) => {
 router.get("/billing/invoices", async (req: Request, res: Response) => {
   const limit = Math.min(Number((req.query as Record<string, string>)["limit"] || 20), 100);
   const orgId = req.orgId ?? "default";
-  const billingCtx = await loadBillingContext(orgId);
+  const billingCtx = await loadBillingContext(orgId, requestExecutor(req));
   const stripeCustomerId = billingCtx.stripeCustomerId ?? undefined;
   try {
     const result = await getInvoices(limit, stripeCustomerId);
@@ -645,7 +646,7 @@ router.get("/billing/invoices", async (req: Request, res: Response) => {
 router.get("/billing/payment-methods", async (req: Request, res: Response) => {
   const orgId = req.orgId ?? "default";
   const stripeKey = getStripeKey();
-  const billingCtx = await loadBillingContext(orgId);
+  const billingCtx = await loadBillingContext(orgId, requestExecutor(req));
   const stripeCustomerId = billingCtx.stripeCustomerId ?? undefined;
 
   if (!stripeKey || !stripeCustomerId) {
@@ -745,7 +746,7 @@ router.post("/billing/trial", ownerOnly, async (req: Request, res: Response) => 
   if (days === null) { res.status(400).json({ error: "days doit être un entier entre 1 et 30" }); return; }
   const orgId = req.orgId ?? "default";
 
-  const billingCtx = await loadBillingContext(orgId);
+  const billingCtx = await loadBillingContext(orgId, requestExecutor(req));
   if (billingCtx.subscriptionStatus === "active" || billingCtx.subscriptionStatus === "trialing") {
     res.status(409).json({ error: "Vous avez déjà un abonnement actif ou en période d'essai" });
     return;
@@ -779,7 +780,7 @@ router.post("/billing/cancel", ownerOnly, async (req: Request, res: Response) =>
   const stripeKey = getStripeKey();
   const orgId = req.orgId ?? "default";
 
-  const billingCtx = await loadBillingContext(orgId);
+  const billingCtx = await loadBillingContext(orgId, requestExecutor(req));
 
   if (!stripeKey || !billingCtx.stripeCustomerId) {
     await persistOrgData(orgId, { subscriptionStatus: "canceled" }).catch(() => {});
@@ -842,7 +843,7 @@ router.post("/billing/cancel", ownerOnly, async (req: Request, res: Response) =>
 router.post("/billing/reactivate", ownerOnly, async (req: Request, res: Response) => {
   const stripeKey = getStripeKey();
   const orgId = req.orgId ?? "default";
-  const billingCtx = await loadBillingContext(orgId);
+  const billingCtx = await loadBillingContext(orgId, requestExecutor(req));
 
   if (!stripeKey || !billingCtx.stripeCustomerId) {
     await persistOrgData(orgId, { subscriptionStatus: "active" }).catch(() => {});
@@ -892,7 +893,7 @@ router.post("/billing/cancel-trial", ownerOnly, async (req: Request, res: Respon
   const { atPeriodEnd = false } = req.body as { atPeriodEnd?: boolean };
   const stripeKey = getStripeKey();
   const orgId = req.orgId ?? "default";
-  const billingCtx = await loadBillingContext(orgId);
+  const billingCtx = await loadBillingContext(orgId, requestExecutor(req));
 
   if (!stripeKey || !billingCtx.stripeCustomerId) {
     await persistOrgData(orgId, { subscriptionStatus: "canceled" }).catch(() => {});
@@ -1245,7 +1246,7 @@ router.post("/billing/upgrade", billingCheckoutRateLimit, ownerOnly, async (req:
   if (plan === null) return;
 
   const orgId = req.orgId ?? "default";
-  const billingCtx = await loadBillingContext(orgId);
+  const billingCtx = await loadBillingContext(orgId, requestExecutor(req));
   // Resolve the persistent UUID anchor before evaluating subscription state.
   const { pool: billingPool } = await import("@workspace/db");
   const anchor = await billingPool.query(
@@ -2034,7 +2035,7 @@ router.post("/billing/upgrade", billingCheckoutRateLimit, ownerOnly, async (req:
 // ── GET /billing/subscription ────────────────────────────────────────────────
 router.get("/billing/subscription", async (req: Request, res: Response) => {
   const orgId = req.orgId ?? "default";
-  const billingCtx = await loadBillingContext(orgId);
+  const billingCtx = await loadBillingContext(orgId, requestExecutor(req));
 
   const plan                  = billingCtx.plan;
   const trialEndsAt           = billingCtx.trialEndsAt ?? null;
@@ -2260,7 +2261,7 @@ router.post("/billing/checkout/annual", ownerOnly, async (req: Request, res: Res
   const coupon = typeof req.body?.coupon === "string" ? req.body.coupon.trim() || undefined : undefined;
   const orgId = req.orgId ?? "default";
 
-  const billingCtx = await loadBillingContext(orgId);
+  const billingCtx = await loadBillingContext(orgId, requestExecutor(req));
 
   // Guard: reject if a subscription is already active
   const currentStatusAnnual = billingCtx.subscriptionStatus;
@@ -2349,7 +2350,7 @@ router.post("/billing/checkout/annual", ownerOnly, async (req: Request, res: Res
 // ── GET /billing/usage-details ───────────────────────────────────────────────
 router.get("/billing/usage-details", async (req: Request, res: Response): Promise<void> => {
   const orgId = req.orgContext?.orgId ?? "default";
-  const billingCtx = await loadBillingContext(orgId);
+  const billingCtx = await loadBillingContext(orgId, requestExecutor(req));
   const baseLimits = PLAN_LIMITS[billingCtx.plan.toLowerCase()] ?? PLAN_LIMITS["standard"];
   // Expand limits with active add-ons (org_addons is the source of truth)
   const limits = { ...baseLimits };
@@ -2523,7 +2524,7 @@ router.post("/billing/checkout-ai-credits", billingCheckoutRateLimit, ownerOnly,
   }
 
   const orgId = req.orgId ?? "default";
-  const billingCtx = await loadBillingContext(orgId);
+  const billingCtx = await loadBillingContext(orgId, requestExecutor(req));
 
   const stripeKey = getStripeKey();
   const publicUrl = process.env["PUBLIC_URL"] || "http://localhost:3001";
@@ -2628,7 +2629,7 @@ router.post("/billing/ai-credits-intent", billingCheckoutRateLimit, ownerOnly, a
   }
 
   try {
-    const billingCtx = await loadBillingContext(orgId);
+    const billingCtx = await loadBillingContext(orgId, requestExecutor(req));
     const stripe = await createStripeClient(stripeKey);
     const customerId = await ensureStripeCustomer(orgId, billingCtx, stripeKey);
 
@@ -2678,7 +2679,7 @@ router.get("/billing/events", async (req: Request, res: Response) => {
   res.flushHeaders();
 
   // Load current plan from DB for the initial "connected" event
-  const billingCtx = await loadBillingContext(orgId);
+  const billingCtx = await loadBillingContext(orgId, requestExecutor(req));
   res.write(`data: ${JSON.stringify({ type: "connected", plan: billingCtx.plan })}\n\n`);
 
   const send = (data: string) => res.write(data);
@@ -2704,7 +2705,7 @@ router.post("/billing/addon-checkout", billingCheckoutRateLimit, ownerOnly, asyn
     : 1;
 
   const orgId = req.orgId ?? "default";
-  const billingCtx = await loadBillingContext(orgId);
+  const billingCtx = await loadBillingContext(orgId, requestExecutor(req));
 
   const stripeKeyForAddonCheck = getStripeKey();
   const addonPriceId = getAddonPriceId(addonKey, stripeKeyForAddonCheck);
@@ -2862,7 +2863,7 @@ router.delete("/billing/account", billingDeleteRateLimit, ownerOnly, async (req:
   const orgId = req.orgId ?? "default";
 
   try {
-    const billingCtx = await loadBillingContext(orgId);
+    const billingCtx = await loadBillingContext(orgId, requestExecutor(req));
     const email      = billingCtx.email ?? "";
     const name       = billingCtx.firstName ?? email.split("@")[0] ?? "utilisateur";
     const { deleteAccount } = await import("../services/account-deletion.js");
@@ -2947,7 +2948,7 @@ router.post("/billing/reconcile-subscription", ownerOnly, async (req: Request, r
   }
 
   try {
-    const billingCtx = await loadBillingContext(orgId);
+    const billingCtx = await loadBillingContext(orgId, requestExecutor(req));
     const stripeCustomerId = billingCtx.stripeCustomerId ?? null;
     if (!stripeCustomerId) {
       res.status(400).json({ error: "No Stripe customer ID on record for this organisation. Cannot reconcile." });
@@ -3100,7 +3101,7 @@ router.post("/billing/reconcile-subscription", ownerOnly, async (req: Request, r
     // Idempotency: deactivateAddon sets active=false without touching quantity.
     // A re-purchase via activateAddon(key, orgId, 1) correctly restores qty=1.
 
-    const phase3Ctx = await loadBillingContext(orgId);
+    const phase3Ctx = await loadBillingContext(orgId, requestExecutor(req));
     const billingPlan = phase3Ctx.plan?.toLowerCase() ?? "";
     // Guard A: plan-included addons for this org's current plan (+ droits historiques préservés)
     const planIncluded: ReadonlySet<string> = getIncludedAddonsForOrg(billingPlan, phase3Ctx.createdAt);

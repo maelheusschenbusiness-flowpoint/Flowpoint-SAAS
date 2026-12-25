@@ -28,6 +28,7 @@ import { getTopKeywords } from "../services/gsc-service.js";
 import { store } from "../services/store.js";
 import { logger } from "../lib/logger.js";
 
+import { requestExecutor } from "../lib/rls-misc-db.js";
 const router = Router();
 const backlinkRequestUntil = new Map<string, number>();
 // Cache memoire des derniers resultats REELS (6 h) : le chargement initial du dashboard relit ce cache
@@ -278,7 +279,7 @@ router.get("/seo/backlinks", backlinkAddonGate, backlinkCachedRead, backlinkCool
       const target = domain.trim();
       try {
         const { loadBillingContext } = await import("../services/billing-context.js");
-        const bCtx = await loadBillingContext(orgId).catch(() => null);
+        const bCtx = await loadBillingContext(orgId, requestExecutor(req)).catch(() => null);
         if (!bCtx?.addons?.["backlinkIntelligence"]) {
           res.status(403).json({ error: "L'add-on Backlink Intelligence est requis pour accéder à cette fonctionnalité.", code: "ADDON_REQUIRED", addonKey: "backlinkIntelligence" });
           return;
@@ -383,7 +384,7 @@ router.post("/seo/content-optimization", canWrite, withQuota(async (req, res) =>
   try {
     // Feature gate: advancedSeoLab add-on required for deep content analysis
     const { loadBillingContext } = await import("../services/billing-context.js");
-    const bCtx = await loadBillingContext(orgId).catch(() => null);
+    const bCtx = await loadBillingContext(orgId, requestExecutor(req)).catch(() => null);
     if (!bCtx?.addons?.["advancedSeoLab"]) {
       res.status(403).json({
         error: "L'add-on Advanced SEO Lab est requis pour l'optimisation de contenu avancée.",

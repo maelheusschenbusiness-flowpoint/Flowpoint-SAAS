@@ -26,7 +26,9 @@ describe("PAID_ACCESS_MODE — analyse", () => {
     expect(parsePaidAccessMode(v)).toEqual({ mode: "report", valid: false });
   });
   it("getPaidAccessMode lit l'environnement a chaque appel et journalise une valeur invalide une seule fois", () => {
-    expect(getPaidAccessMode({ PAID_ACCESS_MODE: "enforce" } as NodeJS.ProcessEnv)).toBe("enforce");
+    // enforce hors NODE_ENV=test exige une ancre stable (voir paid-access-enforce-anchor.test.ts).
+    expect(getPaidAccessMode({ PAID_ACCESS_MODE: "enforce", NODE_ENV: "test" } as NodeJS.ProcessEnv)).toBe("enforce");
+    expect(getPaidAccessMode({ PAID_ACCESS_MODE: "enforce", PAST_DUE_RULE_ACTIVATED_AT: "2027-01-15T00:00:00Z" } as NodeJS.ProcessEnv)).toBe("enforce");
     expect(getPaidAccessMode({ PAID_ACCESS_MODE: "off" } as NodeJS.ProcessEnv)).toBe("off");
     (logger.warn as ReturnType<typeof vi.fn>).mockClear();
     expect(getPaidAccessMode({ PAID_ACCESS_MODE: "enforcee" } as NodeJS.ProcessEnv)).toBe("report");

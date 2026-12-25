@@ -27,15 +27,16 @@
  * Les requetes SANS contexte d'organisation (webhooks Stripe signes, routes publiques, appel de service) ne sont
  * JAMAIS evaluees : orgId absent ou « default » → allowed.
  *
- * RLS (coordination #636) : loadBillingContext lit la ligne `organizations` + `org_addons` de l'organisation de la
- * session verifiee (req.orgId), AVANT le routage et avant requireAuth → PRIVILEGIE VOLONTAIRE (classe B), comme les
- * webhooks et les cron qui chargent le meme contexte sans session. Aucune donnee d'une autre organisation n'est lue.
+ * RLS (#636) : loadBillingContext lit `org_addons` SOUS RLS (requestExecutor : executeur lie a req.orgId, organisation de
+ * la session verifiee) ; la resolution de la ligne `organizations` (loadOrgData, repli legacy par e-mail) reste privilegiee
+ * dans le service, comme pour les webhooks et les cron qui chargent le meme contexte sans session.
  */
 
 import type { Request, Response, NextFunction } from "express";
 import { logger } from "../lib/logger.js";
 import { loadBillingContext, BillingContextUnavailableError, type BillingContext } from "../services/billing-context.js";
 import { getPaidAccessMode } from "../lib/access-config.js";
+import { requestExecutor } from "../lib/rls-misc-db.js";
 import { getPaidAccessCached, setPaidAccessCached } from "../lib/paid-access-cache.js";
 
 const isProd = () => process.env["NODE_ENV"] === "production" && !process.env["REPLIT_DEV_DOMAIN"];
@@ -84,8 +85,34 @@ const READ_ONLY_WRITE_ALLOWED: readonly string[] = [
 /** Sous-chemins de READ_ONLY_WRITE_ALLOWED qui restent des ecritures metier a refuser. */
 const READ_ONLY_WRITE_BLOCKED: readonly string[] = ["/me/addons", "/me/settings", "/me/dataforseo"];
 
+/**
+ * Routes GET qui ne sont PAS de simples lectures : elles ECRIVENT (jeton, journal d'usage) ou declenchent un calcul /
+ * un appel externe PAYANT (IA, DataForSEO, Google Maps, PageSpeed). En lecture seule elles sont traitees comme des
+ * ecritures (402 SUBSCRIPTION_READ_ONLY en enforce, « would_read_only » en report) : sinon « lecture seule » laisserait
+ * consommer des credits ou des API payantes par simple GET. Segment-prefixe, comme les autres listes.
+ * Liste a revoir a chaque nouvelle route GET a effet de bord (test : paid-access-get-side-effects.test.ts).
+ */
+const READ_ONLY_GET_BLOCKED: readonly string[] = [
+  "/overview/insights",       // generation IA + ecriture d'usage
+  "/behavioral/snippet",      // cree / remplace le jeton de site (INSERT ... ON CONFLICT DO UPDATE)
+  "/seo/maps",                // Google Maps (API payante)
+  "/local-seo/citations",     // DataForSEO (API payante)
+  "/competitors/suggestions", // DataForSEO + mise a jour
+  "/pagespeed",               // appels PageSpeed Insights (quota) : mobile, desktop, history, opportunities
+];
+
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
-export const isSafeMethod = (m: string | undefined) => SAFE_METHODS.has((m ?? "GET").toUpperCase());
+const rawIsSafeMethod = (m: string | undefined) => SAFE_METHODS.has((m ?? "GET").toUpperCase());
+
+/** true quand la requete est un GET a effet de bord ou a cout (voir READ_ONLY_GET_BLOCKED). */
+export function isSideEffectGetPath(method: string | undefined, path: string): boolean {
+  return rawIsSafeMethod(method) && matchesPrefix(path, READ_ONLY_GET_BLOCKED);
+}
+export const PAID_ACCESS_READ_ONLY_GET_BLOCKED = READ_ONLY_GET_BLOCKED;
+
+/** Methode « sure » ET chemin qui n'est pas un GET a effet de bord : seule une vraie lecture passe en lecture seule. */
+export const isSafeMethod = (m: string | undefined, path?: string) =>
+  rawIsSafeMethod(m) && !(path !== undefined && isSideEffectGetPath(m, path));
 
 function matchesPrefix(path: string, list: readonly string[]): boolean {
   for (const prefix of list) {
@@ -117,11 +144,12 @@ export type PaidAccessDecision =
 
 const DECISION_KEY = "__paidAccessDecision";
 
-async function loadContextCached(orgId: string): Promise<BillingContext> {
+async function loadContextCached(orgId: string, req: Request): Promise<BillingContext> {
   const hit = getPaidAccessCached<BillingContext>(orgId);
   if (hit) return hit;
-  // PRIVILEGIE VOLONTAIRE (classe B) : voir l'en-tete du fichier.
-  const ctx = await loadBillingContext(orgId);
+  // Les add-ons de l'organisation sont lus SOUS RLS (executeur lie a l'organisation de la session verifiee) ;
+  // seule la resolution de la ligne `organizations` (loadOrgData, avec repli legacy par e-mail) reste privilegiee.
+  const ctx = await loadBillingContext(orgId, requestExecutor(req as Request & { orgId?: string }));
   setPaidAccessCached(orgId, ctx);
   return ctx;
 }
@@ -143,7 +171,7 @@ export async function evaluatePaidAccess(req: Request): Promise<PaidAccessDecisi
     decision = { status: "allowed" };
   } else {
     try {
-      const ctx = await loadContextCached(orgId);
+      const ctx = await loadContextCached(orgId, req);
       decision = ctx.accessMode === "full" ? { status: "allowed", ctx }
         : ctx.accessMode === "read_only" ? { status: "read_only", ctx }
         : { status: "denied", ctx };
@@ -203,7 +231,7 @@ export async function enforcePaidAccess(req: Request, res: Response): Promise<bo
   const orgId = (req as Request & { orgId?: string }).orgId;
 
   if (decision.status === "read_only") {
-    if (isSafeMethod(req.method)) { if (mode === "enforce") markReadOnly(res); return true; }
+    if (isSafeMethod(req.method, req.path)) { if (mode === "enforce") markReadOnly(res); return true; }
     if (mode === "report") { reportWouldBlock(req, "would_read_only", decision.ctx); return true; }
     refuseReadOnly(req, res, decision.ctx);
     return false;
@@ -275,7 +303,7 @@ export async function requirePaidAccess(req: Request, res: Response, next: NextF
     if (isExempt(req.path)) {
       // Prefixe exempte du blocage total. En lecture seule, une ECRITURE n'est pourtant permise que sur les chemins
       // de regularisation / de compte.
-      if (isSafeMethod(req.method) || isReadOnlyWriteAllowedPath(req.path)) { next(); return; }
+      if (isSafeMethod(req.method, req.path) || isReadOnlyWriteAllowedPath(req.path)) { next(); return; }
       const d = await evaluatePaidAccess(req);
       if (d.status === "read_only") {
         if (mode === "report") { reportWouldBlock(req, "would_read_only", d.ctx); next(); return; }

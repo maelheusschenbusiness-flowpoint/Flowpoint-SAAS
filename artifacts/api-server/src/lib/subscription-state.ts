@@ -64,6 +64,61 @@ export interface SubscriptionStateInput {
    * that were given a fake DB trial at signup).
    */
   trialConsumedAt?: string | null;
+  /**
+   * ISO de organizations.last_subscription_event_at : date (Stripe) du dernier evenement d'abonnement AUTHENTIFIE
+   * (webhook signe) applique. Un identifiant d'abonnement seul ne prouve rien : cette date, ou une fin de periode
+   * future, est la PREUVE qu'un etat « actif » vient bien de Stripe.
+   */
+  lastSubscriptionEventAt?: string | null;
+  /** ISO de organizations.current_period_end (ecrite depuis l'objet abonnement Stripe). */
+  currentPeriodEnd?: string | null;
+  /** Instant de reference (tests / rejeu). Defaut : maintenant. */
+  now?: Date;
+  /** Tolerance apres la fin d'essai avant de declarer l'etat « a reconcilier ». Defaut : DEFAULT_RECONCILE_TOLERANCE_MS. */
+  reconcileToleranceMs?: number;
+}
+
+/**
+ * Retard toleré d'un webhook apres la fin de l'essai (72 h) : au-dela, un essai expire SANS preuve de paiement n'est
+ * plus presente comme actif ni comme essai ; il devient `incomplete` (a reconcilier avec Stripe) — jamais `active`.
+ */
+export const DEFAULT_RECONCILE_TOLERANCE_MS = 72 * 3_600_000;
+
+function toDate(v: string | null | undefined): Date | null {
+  if (!v) return null;
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+/**
+ * PREUVE qu'un abonnement dont l'essai est termine est reellement actif (jamais l'identifiant seul) :
+ *  - un evenement d'abonnement authentifie POSTERIEUR a la fin d'essai (transition trialing -> active, facture payee) ; ou
+ *  - une fin de periode FUTURE posterieure a la fin d'essai (periode payee persistee depuis Stripe).
+ * Un evenement anterieur a la fin d'essai (creation, rejeu) ne prouve pas le paiement.
+ */
+export function hasPaidProof(input: SubscriptionStateInput, afterTrialEnd: Date | null): boolean {
+  const now = input.now ?? new Date();
+  const lastEvent = toDate(input.lastSubscriptionEventAt);
+  const periodEnd = toDate(input.currentPeriodEnd);
+  if (lastEvent && (!afterTrialEnd || lastEvent >= afterTrialEnd)) return true;
+  if (periodEnd && periodEnd > now && (!afterTrialEnd || periodEnd > afterTrialEnd)) return true;
+  return false;
+}
+
+/**
+ * Essai termine (ou inconnu) avec un identifiant d'abonnement :
+ *  - preuve de paiement -> active ;
+ *  - sinon, dans la tolerance de retard de webhook apres la fin d'essai -> trialing (borne, jamais un blocage brutal
+ *    d'un client reellement paye dont le webhook est en retard) ;
+ *  - sinon -> incomplete : etat explicite « a reconcilier » (lecture de Stripe), jamais active.
+ */
+function resolveUnprovenAfterTrial(input: SubscriptionStateInput, trialEndsAt: string | null): SubscriptionStatus {
+  const now = input.now ?? new Date();
+  const trialEnd = toDate(trialEndsAt);
+  if (hasPaidProof(input, trialEnd)) return "active";
+  const tolerance = Math.max(0, input.reconcileToleranceMs ?? DEFAULT_RECONCILE_TOLERANCE_MS);
+  if (trialEnd && now.getTime() - trialEnd.getTime() <= tolerance) return "trialing";
+  return "incomplete";
 }
 
 /**
@@ -76,7 +131,7 @@ export function normalizeSubscriptionStatus(input: SubscriptionStateInput): Subs
 
   const hasSubscription = !!(stripeSubscriptionId && stripeSubscriptionId.trim());
   const hasCustomer     = !!(stripeCustomerId     && stripeCustomerId.trim());
-  const trialActive     = !!(trialEndsAt && new Date(trialEndsAt) > new Date());
+  const trialActive     = !!(trialEndsAt && new Date(trialEndsAt) > (input.now ?? new Date()));
   const wasConsumed     = !!(trialConsumedAt);
 
   // ── pending_billing: explicit new-account state ──────────────────────────
@@ -84,9 +139,9 @@ export function normalizeSubscriptionStatus(input: SubscriptionStateInput): Subs
   // Only upgraded via Stripe webhook (subscription created/updated).
   if (rawStatus === "pending_billing") {
     if (hasSubscription) {
-      // Webhook fired and set a subscriptionId — normalise based on real state
-      if (trialActive)  return "trialing";
-      return "active";
+      // Un identifiant d'abonnement seul ne prouve PAS un abonnement actif.
+      if (trialActive) return "trialing";                    // essai en cours : acces borne par la date de fin
+      return resolveUnprovenAfterTrial(input, trialEndsAt);   // essai termine / inconnu : preuve requise
     }
     return "pending_billing";
   }
@@ -114,7 +169,8 @@ export function normalizeSubscriptionStatus(input: SubscriptionStateInput): Subs
     if (hasSubscription) {
       // Stripe-backed trial
       if (trialActive)   return "trialing";
-      return "active";   // trial period over but subscription continues
+      // Essai termine : `active` UNIQUEMENT sur preuve (evenement authentifie posterieur ou periode payee future).
+      return resolveUnprovenAfterTrial(input, trialEndsAt);
     }
     // No Stripe subscription:
     if (!wasConsumed) {

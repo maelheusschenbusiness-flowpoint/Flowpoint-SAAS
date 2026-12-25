@@ -29,7 +29,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 const ORG_BILLING_SELECT = `SELECT plan, subscription_status, stripe_customer_id, stripe_subscription_id,
                 trial_ends_at, trial_consumed_at, trial_started_at, current_period_end,
-                cancel_at_period_end, cancel_at, past_due_since,
+                cancel_at_period_end, cancel_at, past_due_since, last_subscription_event_at,
                 addons, pending_plan, pending_plan_date,
                 owner_email, owner_first_name, name, is_internal_qa, created_at
          FROM organizations WHERE id = $1 LIMIT 1`;
@@ -37,7 +37,7 @@ const ORG_BILLING_SELECT = `SELECT plan, subscription_status, stripe_customer_id
 /** Lecture degradee : meme forme, colonnes de facturation recentes remplacees par NULL / false. */
 const ORG_BILLING_SELECT_DEGRADED = ORG_BILLING_SELECT
   .replace("current_period_end,", "NULL::timestamptz AS current_period_end,")
-  .replace("cancel_at_period_end, cancel_at, past_due_since,", "false AS cancel_at_period_end, NULL::timestamptz AS cancel_at, NULL::timestamptz AS past_due_since,");
+  .replace("cancel_at_period_end, cancel_at, past_due_since, last_subscription_event_at,", "false AS cancel_at_period_end, NULL::timestamptz AS cancel_at, NULL::timestamptz AS past_due_since, NULL::timestamptz AS last_subscription_event_at,");
 
 export interface OrgBillingData {
   /** Plan : 'standard' | 'pro' | 'ultra' */
@@ -66,6 +66,11 @@ export interface OrgBillingData {
    * a la regle de grace (voir resolveAccessMode).
    */
   pastDueSince: string | null;
+  /**
+   * ISO du dernier evenement d'abonnement AUTHENTIFIE (webhook signe) applique (organizations.last_subscription_event_at).
+   * Preuve, avec une periode payee future, qu'un etat « actif » vient de Stripe (voir normalizeSubscriptionStatus).
+   */
+  lastSubscriptionEventAt?: string | null;
   /** Add-ons actifs (JSONB) */
   addons: Record<string, unknown>;
   /** Plan différé (scheduled downgrade) */
@@ -133,6 +138,7 @@ export async function loadOrgData(orgId: string): Promise<OrgBillingData | null>
         cancel_at_period_end: boolean | null;
         cancel_at: string | null;
         past_due_since: string | null;
+        last_subscription_event_at: string | null;
         addons: Record<string, unknown> | null;
         pending_plan: string | null;
         pending_plan_date: string | null;
@@ -217,6 +223,7 @@ export async function loadOrgData(orgId: string): Promise<OrgBillingData | null>
           cancelAtPeriodEnd:    row.cancel_at_period_end === true,
           cancelAt:             row.cancel_at ? new Date(row.cancel_at).toISOString() : null,
           pastDueSince:         row.past_due_since ? new Date(row.past_due_since).toISOString() : null,
+          lastSubscriptionEventAt: row.last_subscription_event_at ? new Date(row.last_subscription_event_at).toISOString() : null,
           addons:               (row.addons && typeof row.addons === "object") ? row.addons as Record<string, unknown> : {},
           pendingPlan:          row.pending_plan ?? null,
           pendingPlanDate:      row.pending_plan_date ?? null,
@@ -253,6 +260,7 @@ export async function loadOrgData(orgId: string): Promise<OrgBillingData | null>
       cancelAtPeriodEnd:    false,
       cancelAt:             null,
       pastDueSince:         null,
+      lastSubscriptionEventAt: null,
       addons:               (typeof legacy.addons === "object" && legacy.addons !== null) ? legacy.addons as Record<string, unknown> : {},
       pendingPlan:          legacy.pendingPlan ?? null,
       pendingPlanDate:      legacy.pendingPlanDate ?? null,

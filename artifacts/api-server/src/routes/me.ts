@@ -6,6 +6,7 @@ import { canAdmin, ownerOnly, canWrite } from "../middlewares/requireRole.js";
 import { PLAN_LIMITS, getIncludedAddonsForOrg, QTY_ADDON_GRANTS, effectiveRetentionDays } from "../lib/plans.js";
 import { loadOrgSettings, upsertOrgSettings } from "../services/org-settings.js";
 import { loadOrgData }                         from "../services/org-data.js";
+import { getReconcileToleranceMs } from "../lib/access-config.js";
 import { normalizeSubscriptionStatus, resolveAccessMode, statusGrantsAccess } from "../lib/subscription-state.js";
 import { getAccessConfig, getPaidAccessMode } from "../lib/access-config.js";
 import { logger } from "../lib/logger.js";
@@ -185,6 +186,9 @@ router.get("/me", async (req: Request, res: Response): Promise<void> => {
         stripeCustomerId:     rawStripeCustomerId,
         trialEndsAt:          rawTrialEndsAt,
         trialConsumedAt:      rawTrialConsumedAt,
+        lastSubscriptionEventAt: billingData?.lastSubscriptionEventAt ?? null,
+        currentPeriodEnd:        billingData?.currentPeriodEnd ?? null,
+        reconcileToleranceMs:    getReconcileToleranceMs(),
       });
 
       // Internal QA bypass — mirrors billing-context.ts guard exactly.

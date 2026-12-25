@@ -8,6 +8,7 @@ import { toScheduleRunValue, scheduleCreatedAtNowSql } from "../services/audit-s
 import { reportRateLimit as auditRateLimit } from "../middlewares/rateLimiter.js";
 import { logger } from "../lib/logger.js";
 
+import { requestExecutor } from "../lib/rls-misc-db.js";
 const router = Router();
 
 // ── DB row → public shape ──────────────────────────────────────────────────────
@@ -180,7 +181,7 @@ router.get("/audits/history", async (req: Request, res: Response) => {
   try {
     const { loadBillingContext } = await import("../services/billing-context.js");
     const { effectiveRetentionDays } = await import("../lib/plans.js");
-    const bCtx = await loadBillingContext(orgId).catch(() => null);
+    const bCtx = await loadBillingContext(orgId, requestExecutor(req)).catch(() => null);
     if (bCtx) maxDays = effectiveRetentionDays(bCtx.plan, bCtx.addons as Record<string, boolean | number>);
   } catch { /* non-blocking */ }
 

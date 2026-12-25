@@ -12,6 +12,7 @@ import { requireAddon, resolvePlanFromDB } from "../middlewares/planGate.js";
 import { buildKeywordDominationReport } from "../services/keyword-domination.js";
 import { queryInt } from "../lib/query-params.js";
 
+import { requestExecutor } from "../lib/rls-misc-db.js";
 const router = Router();
 
 type OrgReq = import("express").Request & { orgDb: (sql: string, values?: unknown[]) => Promise<{ rows: Record<string, unknown>[] }>; orgId?: string };
@@ -44,7 +45,7 @@ async function checkKeywordCapacity(req: import("express").Request, orgId: strin
     return { ok: false, status: 503, body: { error: "Impossible de vérifier votre plan. Réessayez dans un instant.", code: "KEYWORD_QUOTA_UNAVAILABLE" } };
   }
   const { loadBillingContext } = await import("../services/billing-context.js");
-  const bCtx = await loadBillingContext(orgId).catch(() => null);
+  const bCtx = await loadBillingContext(orgId, requestExecutor(req)).catch(() => null);
   const hasKeywordDomination = !!(bCtx?.addons?.["keywordDomination"]);
   const basePlanLimit = getKeywordLimit(plan);
   const limit = hasKeywordDomination ? Math.max(basePlanLimit, 10000) : basePlanLimit;

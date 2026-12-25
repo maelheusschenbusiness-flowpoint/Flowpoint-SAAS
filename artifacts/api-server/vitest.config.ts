@@ -550,6 +550,11 @@ export default defineConfig({
       "src/tests/trial-subscription-reconcile-db.test.ts",
       "src/tests/trial-subscription-webhook-db.test.ts",
       "src/services/org-data-colonnes-absentes.test.ts",
+      // Revue ChatGPT #641 : preuve de paiement exigee avant `active` (identifiant d'abonnement seul insuffisant).
+      "src/lib/subscription-state-preuve.test.ts",
+      "src/lib/paid-access-enforce-anchor.test.ts",
+      "src/middlewares/paid-access-get-side-effects.test.ts",
+      "src/services/billing-context-preuve-db.test.ts",
     ],
     environment: "node",
     globals:     false,

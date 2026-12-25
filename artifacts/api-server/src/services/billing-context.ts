@@ -12,7 +12,7 @@ import { pool, type Queryable } from "@workspace/db";
 import { getIncludedAddonsForOrg, QTY_ADDONS } from "../lib/plans.js";
 import { loadOrgData } from "./org-data.js";
 import { normalizeSubscriptionStatus, statusGrantsAccess, resolveAccessMode, type AccessMode, type AccessReason } from "../lib/subscription-state.js";
-import { getAccessConfig } from "../lib/access-config.js";
+import { getAccessConfig, getReconcileToleranceMs } from "../lib/access-config.js";
 import { logger } from "../lib/logger.js";
 
 export interface BillingContext {
@@ -84,6 +84,11 @@ export interface BillingContext {
    * true quand le compte doit compléter sa facturation avant d'accéder aux features premium.
    */
   mustCompleteBilling: boolean;
+  /**
+   * true quand un identifiant d'abonnement existe mais qu'AUCUNE preuve de paiement authentifiee n'a ete recue apres la
+   * fin de l'essai (webhook manquant) : etat explicite « a reconcilier avec Stripe » (jamais promu en `active`).
+   */
+  needsReconciliation: boolean;
 }
 
 /**
@@ -177,6 +182,9 @@ export async function loadBillingContext(orgId: string, db: Queryable = pool): P
         stripeCustomerId,
         trialEndsAt,
         trialConsumedAt,
+        lastSubscriptionEventAt: orgData.lastSubscriptionEventAt ?? null,
+        currentPeriodEnd:        orgData.currentPeriodEnd ?? null,
+        reconcileToleranceMs:    getReconcileToleranceMs(),
       });
 
   if (!isQaOrg && normalised !== rawSubscriptionStatus && rawSubscriptionStatus !== null) {
@@ -205,6 +213,12 @@ export async function loadBillingContext(orgId: string, db: Queryable = pool): P
   // Le client doit regulariser des que l'acces ne vient plus d'un abonnement
   // vivant — y compris pendant la periode payee restante, qui expire bientot.
   const mustCompleteBilling = !hasPremiumAccess;
+  const needsReconciliation = !isQaOrg && normalised === "incomplete" && !!stripeSubscriptionId
+    && (rawSubscriptionStatus === "trialing" || rawSubscriptionStatus === "pending_billing");
+  if (needsReconciliation) {
+    logger.warn({ orgId, rawSubscriptionStatus, stripeSubscriptionId, trialEndsAt },
+      "[BillingContext] abonnement sans preuve de paiement apres l'essai — etat a reconcilier avec Stripe (aucune promotion en active)");
+  }
 
   return {
     subscriptionStatus:    normalised,
@@ -234,6 +248,7 @@ export async function loadBillingContext(orgId: string, db: Queryable = pool): P
     graceEndsAt:           decision.graceEndsAt ?? null,
     canStartTrial,
     mustCompleteBilling,
+    needsReconciliation,
   };
 }
 
