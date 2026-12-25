@@ -12,6 +12,7 @@ import {
 import { logger } from "../lib/logger.js";
 import { EMITTED_EVENTS, findUnsupportedEvents, normalizeAutomationEvent } from "../services/automation-capabilities.js";
 import { pool } from "@workspace/db";
+import { requestExecutor } from "../lib/rls-misc-db.js";
 
 const router = Router();
 
@@ -30,7 +31,7 @@ const orgPlan = async (req: Request): Promise<string> => {
   if (!id || id === "default") return "standard";
   try {
     const { loadBillingContext } = await import("../services/billing-context.js");
-    const ctx = await loadBillingContext(id);
+    const ctx = await loadBillingContext(id, requestExecutor(req));
     return String(ctx?.plan ?? "standard").toLowerCase();
   } catch {
     return "standard";
