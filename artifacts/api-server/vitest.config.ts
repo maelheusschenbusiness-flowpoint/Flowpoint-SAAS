@@ -557,6 +557,7 @@ export default defineConfig({
       "src/services/billing-details.test.ts",
       "src/services/billing-details-db.test.ts",
       "src/tests/checkout-billing-front.test.ts",
+      "src/tests/certification-test-env-script.test.ts",
       "src/lib/paid-access-enforce-anchor.test.ts",
       "src/middlewares/paid-access-get-side-effects.test.ts",
       "src/services/billing-context-preuve-db.test.ts",

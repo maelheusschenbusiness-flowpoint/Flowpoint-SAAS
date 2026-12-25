@@ -25,3 +25,13 @@ Ajouter l'Address Element Stripe (billing, nom + organisation) au-dessus du Paym
 `billingAddress` (le serveur le gère déjà) ; proposer le numéro de TVA via la collecte de Tax ID Stripe. Après l'activation, le
 profil du tableau de bord (`/api/me`, `/api/location`) et le portail de facturation Stripe permettent de compléter ou corriger.
 La collecte reste **optionnelle côté serveur** (jamais bloquante pour l'essai) tant que la décision produit sur l'obligation n'est pas prise.
+
+## Mise en œuvre (branche candidate consolidée)
+- `checkout-payment.html` : Address Element `mode: 'billing'` (adresse complète exigée avant la confirmation), raison sociale facultative,
+  champ de TVA affiché pour l'UE, le Royaume-Uni, la Suisse et la Norvège ; l'adresse est transmise à Stripe (`payment_method_data.billing_details`)
+  et au serveur (`POST /api/public/billing-details`). Le formulaire d'inscription reste à quatre champs.
+- Serveur (`services/billing-details.ts`) : validation stricte (pays ISO-2, code postal, longueurs, types de Tax ID en liste fermée, format de TVA UE) ;
+  saisie facultative, jamais bloquante pour l'essai ; saisie présente mais invalide → 400 `INVALID_BILLING_DETAILS` (champs, sans écho).
+- Persistance : `pending_signups.billing_details` (+ colonnes historiques) puis copie sur `organizations.billing_details`, `vat`, `postal_code` à l'activation (migration 036).
+- Customer Stripe : adresse, nom de facturation (société si fournie), `description`, Tax ID ajouté une seule fois (un refus de Stripe n'échoue jamais le paiement),
+  `preferred_locales` selon la langue du compte.

@@ -8,7 +8,10 @@ vi.mock("../lib/logger.js", () => ({ logger: { info: vi.fn(), warn: vi.fn(), err
 vi.mock("@workspace/db", () => ({
   pool: { connect: async () => ({ query: async (sql: string) => (/SELECT plan FROM organizations/.test(sql) ? { rows: [{ plan: st.plan }] } : { rows: [] }), release: () => {} }) },
   // Les operations du routeur s'executent SOUS RLS : le service recoit l'executeur lie a l'organisation.
-  withOrgDb: async (_orgId: string, cb: (c: { query: () => Promise<{ rows: unknown[] }> }) => unknown) => cb({ query: async () => ({ rows: [] }) }),
+  // planGate lit le plan via withOrgDb (RLS) : meme reponse que pool.connect ; le reste renvoie des lignes vides.
+  withOrgDb: async (_orgId: string, cb: (c: { query: (sql: string) => Promise<{ rows: unknown[] }> }) => unknown) => cb({
+    query: async (sql: string) => (/SELECT plan FROM organizations/.test(sql) ? { rows: [{ plan: st.plan }] } : { rows: [] }),
+  }),
 }));
 vi.mock("../middlewares/requireAdmin.js", () => ({ requireAdmin: (_r: unknown, _s: unknown, n: () => void) => n() }));
 const svc = vi.hoisted(() => ({

@@ -76,7 +76,12 @@ function fakeDb() {
   });
 }
 
+// /admin/test-session est fermee (404) sauf environnement isole + variable explicite : on l'ouvre ici pour verifier
+// que les cles vendeur / growth y sont refusees (403) avant tout acces a la base ; sa fermeture est testee par
+// routes/security-test-session.test.ts.
+const SAVED_TEST_SESSION = process.env["ADMIN_TEST_SESSION_ENABLED"];
 beforeEach(() => {
+  process.env["ADMIN_TEST_SESSION_ENABLED"] = "true";
   process.env["ADMIN_KEY"] = ADMIN;
   process.env["SELLER_ADMIN_KEY"] = SELLER;
   q.mockReset(); c.mockReset();
@@ -84,6 +89,7 @@ beforeEach(() => {
   fakeDb();
 });
 afterEach(() => {
+  if (SAVED_TEST_SESSION === undefined) delete process.env["ADMIN_TEST_SESSION_ENABLED"]; else process.env["ADMIN_TEST_SESSION_ENABLED"] = SAVED_TEST_SESSION;
   delete process.env["ADMIN_KEY"];
   delete process.env["SELLER_ADMIN_KEY"];
 });

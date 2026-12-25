@@ -22,7 +22,14 @@ vi.mock("@workspace/db", () => ({
     }),
   },
   // Les operations du routeur s'executent SOUS RLS : le service recoit l'executeur lie a l'organisation.
-  withOrgDb: async (_orgId: string, cb: (c: { query: () => Promise<{ rows: unknown[] }> }) => unknown) => cb({ query: async () => ({ rows: [] }) }),
+  // planGate lit le plan / les add-ons via withOrgDb (RLS) : meme reponses que pool.connect ; le reste renvoie des lignes vides.
+  withOrgDb: async (_orgId: string, cb: (c: { query: (sql: string) => Promise<{ rows: unknown[] }> }) => unknown) => cb({
+    query: async (sql: string) => {
+      if (/SELECT plan FROM organizations/.test(sql)) return { rows: [{ plan: st.plan }] };
+      if (/FROM org_addons/.test(sql)) return { rows: st.addonRows };
+      return { rows: [] };
+    },
+  }),
 }));
 vi.mock("../middlewares/requireAdmin.js", () => ({ requireAdmin: (_r: unknown, _s: unknown, n: () => void) => n() }));
 const svc = vi.hoisted(() => ({
