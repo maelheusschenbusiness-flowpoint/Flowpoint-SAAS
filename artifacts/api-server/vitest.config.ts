@@ -367,6 +367,8 @@ export default defineConfig({
       "src/routes/chat-notifications.test.ts",
       "src/routes/team-chat-reliability.test.ts",
       "src/routes/addon-only-checkout.test.ts",
+      // #649 : webhook signé, convergence et isolement sur PostgreSQL réel.
+      "src/routes/stripe-webhook-standalone-addon-db.test.ts",
       "src/routes/onboarding.test.ts",
       "src/routes/billing-period-end.test.ts",
       "src/routes/team-invite-accept.test.ts",
