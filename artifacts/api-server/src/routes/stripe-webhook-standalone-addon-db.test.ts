@@ -127,6 +127,32 @@ describe("real database — standalone paid add-on convergence", () => {
     await expect(verifyStandaloneAddonPayment({...f.args, orgId: other.orgId})).rejects.toMatchObject({code:"addon_organization_mismatch"});
   });
 
+  it("return first then webhook observes one claim and one paid renewal", async () => {
+    const o = await org(); const f = fixture(o);
+    expect(await returned(f)).toEqual([KEY]);
+    expect((await event(f.pi)).status).toBe(200);
+    expect(f.stripe.subscriptions.create).toHaveBeenCalledTimes(1);
+    expect(await rights(o.orgId)).toEqual([{quantity:1}]);
+  });
+
+  it("refunded payment and an expired or cancelled renewal cannot be used to create another subscription", async () => {
+    const o = await org(); const f = fixture(o);
+    f.pi.latest_charge.refunded = true;
+    f.pi.latest_charge.amount_refunded = 1200;
+    await expect(returned(f)).rejects.toMatchObject({code:"addon_charge_unverified_or_refunded"});
+    expect(f.stripe.subscriptions.create).not.toHaveBeenCalled();
+    expect(await rights(o.orgId)).toEqual([]);
+    f.pi.latest_charge.refunded = false;
+    f.pi.latest_charge.amount_refunded = 0;
+    await returned(f);
+    f.subscriptions[0].status = "canceled";
+    await expect(returned(f)).rejects.toMatchObject({code:"addon_subscription_unconfirmed"});
+    expect(f.stripe.subscriptions.create).toHaveBeenCalledTimes(1);
+    f.pi.created -= 31*86400;
+    await expect(returned(f)).rejects.toMatchObject({code:"addon_prepaid_period_expired"});
+    expect(f.stripe.subscriptions.create).toHaveBeenCalledTimes(1);
+  });
+
   it("SetupIntent cannot grant rights; underpayment cannot create a renewal", async () => {
     const o = await org(); const f = fixture(o, 1100);
     expect((await event({...f.pi, id:"seti_radar", object:"setup_intent"}, "setup_intent.succeeded")).status).toBe(200);

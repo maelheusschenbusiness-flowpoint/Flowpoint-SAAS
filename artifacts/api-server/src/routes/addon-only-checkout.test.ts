@@ -243,6 +243,7 @@ function makeFakeStripe(opts?: {
             id: `sub_fake_addon_${index + 1}`,
             status: "trialing",
             customer: params.customer,
+            trial_end: params.trial_end,
             metadata: params.metadata,
             items: {
               data: (params.items ?? []).map((item: any, itemIndex: number) => ({
@@ -809,6 +810,7 @@ describe("AI credits idempotency — all order combinations", () => {
       payment_method: "" as string,        // no PM attached on failure
       customer: "cus_test_sub",
       amount: 0, amount_received: 0, currency: "eur", livemode: false,
+      latest_charge: { id: "ch_failed_fixture", paid: false, refunded: false, amount_refunded: 0, disputed: false, amount: 0, currency: "eur" },
       metadata: {} as Record<string, string>,
     }));
     setStripeForTesting(fake);

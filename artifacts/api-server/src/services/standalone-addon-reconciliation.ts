@@ -151,7 +151,7 @@ export async function reconcileStandaloneAddonPayment(args: {
   }
   requireFact(sub.metadata?.origin_intent === intentId && sub.metadata?.addonSub === "true" &&
     (sub.metadata.orgId ?? sub.metadata.org_id) === orgId &&
-    id(sub.customer) === customerId && ["active", "trialing"].includes(sub.status),
+    id(sub.customer) === customerId && sub.status === "trialing" && sub.trial_end === renewal,
     "addon_subscription_unconfirmed", 409);
   const subItems = sub.items?.data ?? [];
   requireFact(items.length === subItems.length && items.every(line => subItems.some(item => id(item.price) === line.price &&

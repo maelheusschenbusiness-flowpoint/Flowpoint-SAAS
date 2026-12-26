@@ -256,8 +256,23 @@ describe("garde de regression — corps de requete deterministe", () => {
       path.join(import.meta.dirname ?? __dirname, "public-billing.ts"),
       "utf8"
     );
-    // Reste dans public-billing : l'abonnement d'add-on d'un abonne existant.
-    expect((src.match(/createSubscriptionForAttempt\(\{/g) ?? []).length).toBe(1);
+    // #649 : le renouvellement autonome vit dans un service commun au retour
+    // et au webhook. Le verrou et l'ancre de paiement restent obligatoires.
+    const standalone = fs.readFileSync(
+      path.join(import.meta.dirname ?? __dirname, "..", "services", "standalone-addon-reconciliation.ts"),
+      "utf8"
+    );
+    const webhook = fs.readFileSync(
+      path.join(import.meta.dirname ?? __dirname, "stripe-webhook.ts"),
+      "utf8"
+    );
+    expect((src.match(/createSubscriptionForAttempt\(\{/g) ?? []).length).toBe(0);
+    expect((standalone.match(/createSubscriptionForAttempt\(\{/g) ?? []).length).toBe(1);
+    expect(standalone).toContain("const renewal = pi.created + MONTH_SECONDS;");
+    expect(standalone).toContain("trial_end: renewal");
+    expect(standalone).not.toContain("stripe.subscriptions.create(");
+    expect(src).toContain("await reconcileStandaloneAddonPayment(");
+    expect(webhook).toContain("await reconcileStandaloneAddonPayment(");
     // Aucune creation directe ne subsiste dans finalize-checkout.
     const finalizeStart = src.indexOf('router.post("/public/finalize-checkout"');
     expect(finalizeStart).toBeGreaterThan(0);
