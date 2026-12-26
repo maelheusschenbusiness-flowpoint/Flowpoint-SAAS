@@ -140,6 +140,9 @@ vi.mock("../services/org-data.js", async (importOriginal) => ({
   findOrgByStripeCustomer: vi.fn(async () => "10000000-0000-4000-8000-000000000003"),
 }));
 
+// The router snapshots its known add-on keys at module load. Mirror Render's
+// configured TEST catalogue before importing it, not after parsing has frozen.
+applyPriceGatedAddons({ STRIPE_TEST_PRICE_ID_ADDON_SEO_CONTENT_DECAY_RADAR: "price_ci_test_radar" }, true);
 const { default: publicBillingRouter } = await import("./public-billing.js");
 
 function makeApp(orgId?: string, cookieToken?: string) {
@@ -795,11 +798,10 @@ describe("Render TEST regression — SEO Content Decay Radar as standalone purch
     vi.stubEnv("STRIPE_TEST_MODE", "true");
     vi.stubEnv("STRIPE_TEST_KEY", "sk_test_ci_radar_dummy");
     try {
-      applyPriceGatedAddons({ STRIPE_TEST_PRICE_ID_ADDON_SEO_CONTENT_DECAY_RADAR: "price_ci_test_radar" }, true);
       const r = await request(makeApp("org-uuid-1"))
         .post("/api/public/payment-intent")
         .send({ plan: "", addons: { seoContentDecayRadar: true } });
-      expect(r.status).toBe(200);
+      expect(r.status, r.body.error ?? r.body.code ?? "Radar TEST checkout").toBe(200);
       expect(r.body.quote.checkoutType).toBe("addon_only");
       expect(r.body.quote.lines[0].priceId).toBe("price_ci_test_radar");
       expect(fake.created).toHaveLength(1);
