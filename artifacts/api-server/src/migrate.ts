@@ -20,6 +20,7 @@
 // Avant @workspace/db : résolution PG et vérification de la cible.
 import "./lib/url-base.js";
 import { readFile } from "node:fs/promises";
+import { migrateFunnelEvents } from "./services/migrate-funnel-events.js";
 import { assertDbStartupReady } from "./services/render-test-startup.js";
 import { isRenderTestRuntime } from "./lib/render-test-config.js";
 import { pool, probeAppUserRole } from "@workspace/db";
@@ -112,25 +113,8 @@ async function migrate() {
 
   section("[9/11] Funnel events");
   try {
-    const sql = await readFile(
-      new URL("../migrations/019_funnel_events.sql", import.meta.url),
-      "utf8",
-    );
-    await pool.query(sql);
-    console.log("  ✓ funnel_events migration applied");
-    const utmSql = await readFile(
-      new URL("../migrations/020_funnel_events_utm.sql", import.meta.url),
-      "utf8",
-    );
-    await pool.query(utmSql);
-    console.log("  ✓ funnel_events utm columns applied");
-    // 021 apres 019 : 019 reecrit la contrainte avec l'ancienne liste, 021 la rend a jour.
-    const etapesSql = await readFile(
-      new URL("../migrations/021_funnel_events_etapes_transactionnelles.sql", import.meta.url),
-      "utf8",
-    );
-    await pool.query(etapesSql);
-    console.log("  ✓ funnel_events etapes applied");
+    await migrateFunnelEvents(pool, new URL("../migrations/", import.meta.url));
+    console.log("  ✓ funnel_events schema and current constraint applied atomically");
   } catch (err: any) {
     console.error(`  ✗ funnel_events migration failed: ${err.message}`);
     process.exit(1);

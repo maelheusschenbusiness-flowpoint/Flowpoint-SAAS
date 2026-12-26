@@ -16,6 +16,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
+import { migrateFunnelEvents } from "./migrate-funnel-events.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const API_DIR = path.resolve(HERE, "../..");
@@ -109,10 +110,23 @@ describe("schema reel de production (19/12/2026) + chaine de migrations du depot
 
   it("migrate s'execute sans erreur, ne perd rien, ne change aucune definition inattendue, puis est idempotent", async (ctx) => {
     if (!ready) return ctx.skip();
+    // Régression Render TEST : le DDL seul masquait la réduction de la liste de 019.
+    // Insérer les cinq étapes récentes, chacune licite selon la contrainte historique 021.
+    const recent = ["signup_submitted", "signup_failed", "checkout_payment_failed", "payment_succeeded", "payment_failed"];
+    for (const etape of recent) {
+      await pool!.query(`INSERT INTO public.funnel_events
+        (etape, visiteur_id, plan, source, cle_idempotence, utm_source, utm_medium, utm_campaign)
+        VALUES ($1, 'fp-test-reconcile', 'standard', 'direct', $2, 'test', 'test', 'replay')`,
+        [etape, `fixture-funnel:${etape}`]);
+    }
+    const funnelRows = async () => (await pool!.query(`SELECT * FROM public.funnel_events ORDER BY id`)).rows;
+    const historyBefore = await funnelRows();
+    expect(historyBefore).toHaveLength(recent.length);
     const before = await catalog(pool!);
     const out1 = runMigrate();
     expect(out1).toContain("Migration successful");
     const after1 = await catalog(pool!);
+    expect(await funnelRows(), "historique funnel après migration").toEqual(historyBefore);
 
     const lost: string[] = [], changed: string[] = [], added: Record<string, number> = {};
     let hardened = 0;
@@ -141,8 +155,33 @@ describe("schema reel de production (19/12/2026) + chaine de migrations du depot
     const out2 = runMigrate();
     expect(out2).toContain("Migration successful");
     const after2 = await catalog(pool!);
+    expect(await funnelRows(), "historique funnel après rejeu").toEqual(historyBefore);
     for (const kind of Object.keys(after1) as Array<keyof Catalog>) {
       expect([...after2[kind]].sort(), `${kind} apres rejeu`).toEqual([...after1[kind]].sort());
     }
   }, 600_000);
+
+  it("funnel : ancienne table non contrainte, étape inconnue refusée sans perte, puis rétablissement du CHECK", async (ctx) => {
+    if (!ready) return ctx.skip();
+    // Base isolée créée par beforeAll, jamais la base de CI principale ni Render.
+    await pool!.query("ALTER TABLE public.funnel_events DROP CONSTRAINT IF EXISTS funnel_events_etape_check");
+    await pool!.query("INSERT INTO public.funnel_events (etape, cle_idempotence) VALUES ('unknown_legacy_stage', 'fixture-unknown-stage')");
+    const snapshot = async () => (await pool!.query("SELECT * FROM public.funnel_events ORDER BY id")).rows;
+    const constraint = async () => (await pool!.query(`SELECT convalidated, pg_get_constraintdef(oid) AS def
+      FROM pg_constraint WHERE conrelid='public.funnel_events'::regclass AND conname='funnel_events_etape_check'`)).rows;
+    const before = await snapshot();
+    const dir = new URL("../../migrations/", import.meta.url);
+    await expect(migrateFunnelEvents(pool!, dir)).rejects.toMatchObject({ code: "23514" });
+    expect(await snapshot()).toEqual(before);
+    expect(await constraint()).toEqual([]);
+    // Retirer UNIQUEMENT la ligne synthétique créée par ce test.
+    await pool!.query("DELETE FROM public.funnel_events WHERE cle_idempotence='fixture-unknown-stage'");
+    const known = await snapshot();
+    await migrateFunnelEvents(pool!, dir);
+    expect(await snapshot()).toEqual(known);
+    expect(await constraint()).toEqual([expect.objectContaining({ convalidated: true, def: expect.stringContaining("payment_failed") })]);
+    await expect(pool!.query("INSERT INTO public.funnel_events (etape) VALUES ('unknown_legacy_stage')")).rejects.toMatchObject({ code: "23514" });
+    await migrateFunnelEvents(pool!, dir);
+    expect(await snapshot()).toEqual(known);
+  });
 });

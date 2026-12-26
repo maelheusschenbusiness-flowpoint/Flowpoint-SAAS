@@ -12,3 +12,6 @@ La garde vérifie le projet TEST à partir de l'empreinte déjà versionnée sur
 
 ## Retour
 Restaurer la branche Test-Replit, toutes les commandes/variables d'origine et redéployer lorsque la certification est terminée. Les migrations additives ne sont pas annulées par le retour de branche. Aucune modification du service flowpoint-main-fra.
+
+## Rejeu sur une base TEST peuplée (26/12)
+Le Pre-Deploy a atteint la phase funnel_events mais 019 réinstallait une ancienne contrainte CHECK, incompatible avec des étapes déjà admises par 021. Le lanceur conserve les fichiers SQL historiques et leurs checksums. Il exécute seulement la création/index/RLS/revoke de 019, 020 puis directement 021, sous une seule transaction avec timeout de verrou. Aucun DELETE ni UPDATE de données. Le CHECK final demeure validé : une valeur réellement inconnue entraîne un rollback et un refus du déploiement, sans normalisation arbitraire. Le test de compatibilité du schéma de production insère désormais les cinq étapes récentes avant le premier migrate et vérifie leur conservation intégrale après deux passages. Un second test vérifie l'échec atomique en présence d'une étape inconnue et la remise en place de la contrainte sur une table historique non contrainte. Conserver les commandes de Render et la sauvegarde TEST ; ne pas corriger le contenu de la table manuellement.
