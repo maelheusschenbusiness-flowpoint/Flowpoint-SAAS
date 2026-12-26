@@ -1298,6 +1298,11 @@ router.post("/public/payment-intent", publicCheckoutRateLimit, async (req: Reque
      it is invoiced by its own subscription at creation. Collecting it here too
      would debit the first month twice. Zero falls through to a SetupIntent. */
   const immediateAmountCents = quote.paymentIntentAmountMinor;
+  // A standalone monthly add-on renews just like a plan. The first charge must
+  // also prepare the payment method for off-session renewals. Included lines and
+  // one-time credit packs do not require saving a payment method.
+  const hasPaidRecurringAddon = quote.lines.some(line =>
+    line.kind === "addon" && line.interval === "month" && !line.includedInPlan && line.billedToday);
 
   // Derive orgId (= email) from pending_signups so the webhook can activate the account
   let piOrgId: string | undefined;
@@ -1483,12 +1488,24 @@ router.post("/public/payment-intent", publicCheckoutRateLimit, async (req: Reque
     }
 
     if (immediateAmountCents > 0) {
+      // Do not collect a standalone recurring add-on payment if its authenticated
+      // subscriber could not be tied to a canonical Stripe Customer. Otherwise
+      // the charge may succeed but provisioning the renewal can fail.
+      if (!hasPlan && hasPaidRecurringAddon && !preRegCustomerId) {
+        logger.warn({ orgId: _piReqOrgId }, "[PublicBilling] recurring add-on payment blocked — customer unavailable");
+        res.status(503).json({
+          error: "Le compte de facturation est momentanément indisponible. Aucun paiement n'a été lancé.",
+          code: "BILLING_CUSTOMER_UNAVAILABLE",
+          retryable: true,
+        });
+        return;
+      }
       /* PaymentIntent — immediate charge for add-ons / credits */
       const pi = await stripe.paymentIntents.create({
         amount:   immediateAmountCents,
         currency: "eur",
-        /* save PM for subscription after trial */
-        ...(hasPlan ? { setup_future_usage: "off_session" } : {}),
+        /* Save the PM for all recurring renewals, including standalone add-ons. */
+        ...(hasPlan || hasPaidRecurringAddon ? { setup_future_usage: "off_session" } : {}),
         ...(preRegCustomerId ? { customer: preRegCustomerId } : {}),
         /* allow_redirects:'never' keeps only non-redirect methods (card, SEPA);
            removes Stripe Link and redirect-based wallets from the Payment Element */
@@ -2032,20 +2049,40 @@ router.post("/public/finalize-checkout", publicCheckoutRateLimit, async (req: Re
           }
           if (_aoRecurring.length > 0) {
             const { ensureStripeCustomer: _aoEnsure } = await import("../services/ensure-stripe-customer.js");
-            const _aoCustomerId = intentCustomerId || await _aoEnsure(_authenticatedOrgId, _aoCtx, stripeKey);
+            // A paid intent must belong to this subscriber, not a different
+            // Stripe customer supplied via an intent id. Resolve the canonical
+            // anchor first; do not silently adopt the intent's Customer.
+            const _aoCustomerId = _aoCtx.stripeCustomerId || await _aoEnsure(_authenticatedOrgId, _aoCtx, stripeKey);
             if (!_aoCustomerId) throw new Error("no_stripe_customer");
+            if (intentCustomerId && intentCustomerId !== _aoCustomerId) {
+              logger.warn({ orgId: _authenticatedOrgId }, "[PublicBilling] recurring add-on intent customer mismatch");
+              res.status(409).json({ error: "billing_customer_mismatch" });
+              return;
+            }
 
-            await stripe.paymentMethods.attach(paymentMethodId!, { customer: _aoCustomerId }).catch(() => {});
+            // Stripe automatically attaches cards on successful PaymentIntents
+            // with a Customer + setup_future_usage. Legacy intents may still
+            // need attachment. Never swallow a failed attachment or substitute
+            // a different card: a previously used single-use method may require
+            // fresh consent through a SetupIntent, not another charge.
+            const _aoPm = await stripe.paymentMethods.retrieve(paymentMethodId!);
+            const _aoPmCustomer = typeof _aoPm.customer === "string" ? _aoPm.customer : _aoPm.customer?.id;
+            if (_aoPmCustomer && _aoPmCustomer !== _aoCustomerId) {
+              logger.warn({ orgId: _authenticatedOrgId }, "[PublicBilling] recurring add-on payment method customer mismatch");
+              res.status(409).json({ error: "billing_customer_mismatch" });
+              return;
+            }
+            if (!_aoPmCustomer) await stripe.paymentMethods.attach(paymentMethodId!, { customer: _aoCustomerId });
 
             const _aoItems = _aoRecurring.map(k => ({
               price: getAddonPriceId(k, stripeKey)!,
               quantity: typeof addonsResolved[k] === "number" ? (addonsResolved[k] as number) : 1,
             }));
             const _aoNow = Math.floor(Date.now() / 1000);
-            const _aoRenewal = Math.max(
-              (intentCreatedUnix ?? _aoNow) + 30 * 24 * 60 * 60,
-              _aoNow + 30 * 24 * 60 * 60,
-            );
+            // Use the same renewal anchor for every replay of the paid intent.
+            // Retrying must not extend the prepaid period or change Stripe's
+            // idempotent subscription-create payload.
+            const _aoRenewal = (intentCreatedUnix ?? _aoNow) + 30 * 24 * 60 * 60;
             const _aoSub = await createSubscriptionForAttempt({
               stripe,
               intentId,
@@ -2114,7 +2151,9 @@ router.post("/public/finalize-checkout", publicCheckoutRateLimit, async (req: Re
               "[PublicBilling] finalize: dedicated add-on subscription provisioned");
           }
         } catch (aoErr) {
-          logger.error({ aoErr, orgId: _authenticatedOrgId, addons: _aoRecurringCandidates },
+          // Never log a complete Stripe error object (headers, payment method,
+          // customer details). Keep provider codes and the request correlation.
+          logger.error({ ...stripeFailureLogFields(aoErr), orgId: _authenticatedOrgId, addons: _aoRecurringCandidates },
             "[PublicBilling] finalize: paid add-on could not be provisioned — entitlement withheld for safe retry");
           res.status(500).json({
             error: "Paiement reçu, mais l'abonnement de l'add-on n'a pas pu être confirmé. Réessayez ou contactez le support.",
