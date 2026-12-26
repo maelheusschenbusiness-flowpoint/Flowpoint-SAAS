@@ -23,7 +23,8 @@ import { queueConversionEvent } from "../lib/conversion-outbox.js";
 import { growthFactsFor } from "../lib/growth-facts.js";
 import { enregistrerEtape, enregistrerEtapeTransactionnelle, lireAttributionFunnel, metadataAttributionFunnel } from "../services/funnel-events.js";
 import { resolveAiCreditPurchase, verifyAiCreditBeneficiary, recordAiCreditPurchase } from "../services/ai-credit-verification.js";
-import { resolveAiCreditsFromLineItems, fetchSessionLineItems, type CartVerdict } from "../services/ai-credit-cart.js";
+import { resolveAiCreditsFromLineItems, resolveAiCreditsFromPaymentIntentCart, fetchSessionLineItems, type CartVerdict } from "../services/ai-credit-cart.js";
+import { AddonReconciliationError, readIntentAddons, hasRecurringIntentAddons, verifyStandaloneAddonPayment, reconcileStandaloneAddonPayment } from "../services/standalone-addon-reconciliation.js";
 
 /** (5) Le mode de l'objet doit etre celui de l'evenement (deja controle vs. la cle). */
 async function rejectIfObjectModeMismatch(
@@ -1485,6 +1486,7 @@ async function handleStripeWebhook(req: Request, res: Response): Promise<void> {
     }
   }
 
+  let standaloneAddonReconciled = false;
   try {
   // ── Credits IA : remboursement ──────────────────────────────────────────────
   // Point d'insertion volontairement SEPARE du ledger vendeur (case "charge.refunded"
@@ -2058,6 +2060,43 @@ async function handleStripeWebhook(req: Request, res: Response): Promise<void> {
         break;
       }
 
+      // Standalone add-ons: exactly the same paid-intent path as finalize-checkout.
+      // No direct grant from a SetupIntent or mutable browser basket.
+      if (piMeta.source === "checkout_payment" && (piMeta.plan ?? "") === "" && !piMeta.pre_register_token) {
+        if (event.type !== "payment_intent.succeeded") break;
+        try {
+          const selected = readIntentAddons(piMeta);
+          if (!hasRecurringIntentAddons(selected)) break;
+          if (!orgId) throw new AddonReconciliationError("addon_organization_missing");
+          const args = { stripe: await createStripeClient(stripeKey), stripeKey, intentId: String(obj["id"] ?? ""), orgId };
+          const verified = await verifyStandaloneAddonPayment(args);
+          // Mixed carts credit the one-time packs with the same ledger key as
+          // finalize, after verification of the full amount and beneficiary.
+          if (verified.quote.lines.some(line => line.interval === "one_time" && !line.includedInPlan)) {
+            const verdict = resolveAiCreditsFromPaymentIntentCart({
+              status: verified.pi.status, metadata: verified.pi.metadata,
+              amountReceived: verified.pi.amount_received, currency: verified.pi.currency,
+            });
+            if (!verdict.ok) throw new AddonReconciliationError("addon_mixed_credit_verification_failed");
+            const { pool: pgPool } = await import("@workspace/db");
+            const credited = await recordAiCreditPurchase(pgPool as never, {
+              id: `acp_pi_${args.intentId}`, orgId, pack: verdict.pack, credits: verdict.credits,
+              amountCents: verdict.amountCents, sessionId: "", paymentIntent: args.intentId,
+            });
+            if (credited) store.broadcast({ type: "ai:credits_added", pack: verdict.pack, credits: verdict.credits }, orgId);
+          }
+          await reconcileStandaloneAddonPayment(args, verified);
+          standaloneAddonReconciled = true;
+        } catch (err) {
+          const code = err instanceof AddonReconciliationError ? err.code : "addon_provider_unavailable";
+          logger.error({ code }, "[Webhook] addon reconciliation_required");
+          await markEventStatus("failed", { reconciliation_required: true, code });
+          res.status(503).json({ received: false, error: "addon_reconciliation_required", code });
+          return;
+        }
+        break;
+      }
+
       // A0 — Closed-tab addon recovery: activate recurring add-ons for authenticated
       // users who paid but never reached finalize-checkout (browser closed, 3DS in
       // another tab, connection lost). The PaymentIntent carries orgId + addons in
@@ -2066,7 +2105,7 @@ async function handleStripeWebhook(req: Request, res: Response): Promise<void> {
       const piMetaOrgId  = piMeta["orgId"]   ?? piMeta["org_id"] ?? orgId ?? null;
       const piPreRegToken = piMeta["pre_register_token"] ?? "";
 
-      if (!piPreRegToken && piMetaOrgId && piAddonsRaw && piAddonsRaw !== "{}" && piAddonsRaw !== "null") {
+      if (event.type === "payment_intent.succeeded" && piMeta["plan"] && !piPreRegToken && piMetaOrgId && piAddonsRaw && piAddonsRaw !== "{}" && piAddonsRaw !== "null") {
         try {
           const piAddons = JSON.parse(piAddonsRaw) as Record<string, unknown>;
           const addonEntries = Object.entries(piAddons).filter(([, v]) => v === true || (typeof v === "number" && v > 0));
@@ -3039,6 +3078,7 @@ async function handleStripeWebhook(req: Request, res: Response): Promise<void> {
     isPlanSub: parsePlanFromSubscription(obj as Record<string, unknown>) !== null,
   });
   await markEventStatus("processed", {
+    ...(standaloneAddonReconciled ? { reconciliation_required: false, code: null } : {}),
     ...(_aiLabStages.length > 0 && _aiLabOccurredAt
       ? { aiLabStages: _aiLabStages, aiLabOccurredAt: _aiLabOccurredAt, aiLabEmitted: false }
       : {}),

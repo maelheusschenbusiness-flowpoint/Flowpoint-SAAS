@@ -12,6 +12,7 @@ import { createIpRateLimit } from "../middlewares/rateLimiter.js";
 import type Stripe from "stripe";
 import { createStripeClient, getStripeCheckoutModeLog, getStripeKey, getPublishableKey } from "../services/stripe-factory.js";
 import { createBillingQuote, quoteToStripeLineItems, type BillingQuote } from "../services/billing-quote.js";
+import { addonQuoteFingerprint, AddonReconciliationError, readIntentAddons, hasRecurringIntentAddons, verifyStandaloneAddonPayment, reconcileStandaloneAddonPayment } from "../services/standalone-addon-reconciliation.js";
 import {
   ensureSignupSubscriptions,
   createSubscriptionForAttempt,
@@ -1255,9 +1256,10 @@ router.post("/public/payment-intent", publicCheckoutRateLimit, async (req: Reque
     }
   }
   let quote: BillingQuote;
+  let inclusionPlan: string | undefined;
   try {
     const trialEligible = await resolveTrialEligibility(req);
-    const inclusionPlan = plan ? undefined : await resolveSubscriberPlan(req);
+    inclusionPlan = plan ? undefined : await resolveSubscriberPlan(req);
     quote = createBillingQuote({ plan, addons, trialEligible, mechanism: "payment_intent", inclusionPlan });
   } catch (error) {
     if (isPriceNotConfiguredError(error)) { res.status(503).json(priceNotConfiguredBody(error)); return; }
@@ -1327,6 +1329,11 @@ router.post("/public/payment-intent", publicCheckoutRateLimit, async (req: Reque
     plan:                planKey,
     addons:              JSON.stringify(addons),
     flowpoint_cart:      "true",
+    ...(!hasPlan && hasPaidRecurringAddon ? {
+      addon_quote_plan: inclusionPlan || "",
+      addon_quote_total: String(immediateAmountCents),
+      addon_quote_fingerprint: addonQuoteFingerprint(quote),
+    } : {}),
     ...(preRegisterToken && !_piReqOrgId ? { pre_register_token: preRegisterToken } : {}),
     ...(_piReqOrgId       ? { orgId: _piReqOrgId, org_id: _piReqOrgId } : {}),
     ...(!_piReqOrgId && piOrgId ? { orgId: piOrgId, org_id: piOrgId } : {}),
@@ -1915,7 +1922,8 @@ router.post("/public/finalize-checkout", publicCheckoutRateLimit, async (req: Re
     }
 
     /* Resolve plan/addons (prefer request body, fallback to intent metadata) */
-    const planKey  = (plan || intentMeta["plan"] || "").toLowerCase();
+    const planKey = (intentMeta["source"] === "checkout_payment" || intentMeta["type"] === "ai_credits"
+      ? (intentMeta["plan"] ?? "") : (plan || intentMeta["plan"] || "")).toLowerCase();
     const _fcSellerCode = intentMeta["seller_id"] || null;
     const addonsResolved: AddonsMap = Object.keys(addons as AddonsMap).length
       ? (addons as AddonsMap)
@@ -1938,13 +1946,36 @@ router.post("/public/finalize-checkout", publicCheckoutRateLimit, async (req: Re
              month 2 (trial_end +30d — month 1 was just paid) and activate
              org_addons. Returning success without this would take the money
              and grant nothing.                                                */
-      const _aoKeys = Object.keys(addonsResolved).filter(k => addonsResolved[k]);
+      // Recurring purchases only use the server basket from Stripe, never the
+      // return body's selection. Keep the existing credit-only verification.
+      let _aoRecurring: string[] = [];
+      let _aoVerified: Awaited<ReturnType<typeof verifyStandaloneAddonPayment>> | undefined;
+      let _aoKeys: string[] = [];
+      try {
+        const trusted = readIntentAddons(intentMeta);
+        _aoKeys = Object.keys(trusted);
+        // Older dedicated credit intents may carry pack/credits instead of
+        // metadata.addons. Their separate amount/beneficiary verifier remains authoritative.
+        if (intentMeta["type"] === "ai_credits" && !_aoKeys.length) {
+          _aoKeys = Object.keys(addons as AddonsMap).filter(k => AI_CREDIT_PACKS.has(k));
+        }
+        if (!intentMeta["addons"] && intentMeta["type"] !== "ai_credits" && Object.keys(addons as AddonsMap).some(k => (addons as AddonsMap)[k] && !AI_CREDIT_PACKS.has(k))) {
+          throw new AddonReconciliationError("addon_cart_missing");
+        }
+        if (hasRecurringIntentAddons(trusted)) {
+          if (intentType !== "payment") throw new AddonReconciliationError("addon_requires_paid_intent");
+          _aoVerified = await verifyStandaloneAddonPayment({ stripe, stripeKey, intentId, orgId: _authenticatedOrgId! });
+        }
+      } catch (err) {
+        const status = err instanceof AddonReconciliationError ? err.status : 503;
+        const code = err instanceof AddonReconciliationError ? err.code : "addon_verification_unavailable";
+        // AI-credit-only fixtures and legacy intents still run their existing
+        // narrow credit verification; malformed recurring baskets never grant.
+        res.status(status).json({ error: code, reconciliation_required: true });
+        return;
+      }
       const _aoCreditPacks = _aoKeys.filter(k => AI_CREDIT_PACKS.has(k));
-       const _aoRecurringCandidates = _aoKeys.filter(k => !AI_CREDIT_PACKS.has(k) && getAddonPriceId(k, stripeKey));
-       let _aoRecurring: string[] = [];
-
       if (_aoKeys.length === 0) {
-        logger.info({ planKey }, "[PublicBilling] finalize: empty cart, nothing to provision");
         res.json({ success: true, message: "Rien à activer." });
         return;
       }
@@ -2013,153 +2044,15 @@ router.post("/public/finalize-checkout", publicCheckoutRateLimit, async (req: Re
         }
       }
 
-      /* Recurring add-ons — add to existing plan subscription, or create new as fallback.
-         Month 1 was already charged via the PaymentIntent. */
-      if (_aoRecurringCandidates.length > 0) {
+      if (_aoVerified) {
         try {
-          /* Ensure _authenticatedOrgId is a UUID — legacy email-keyed sessions must be
-             resolved to their canonical organizations.id before DB writes that have a UUID FK. */
-          const _aoOrigOrgId = _authenticatedOrgId; // snapshot BEFORE resolve (for diagnostics)
-          try {
-            const { resolveCanonicalOrgUuid: _aoResolve } = await import("../services/ai-engine.js");
-            const _resolved = await _aoResolve(_authenticatedOrgId!);
-            if (_resolved) _authenticatedOrgId = _resolved;
-          } catch (_resolveErr) { /* non-fatal: proceed with original orgId */ }
-          // Diagnostic log — no behavior change; helps trace UUID vs email orgId mismatch
-          const _uuidFmt = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-          logger.info({
-            FINALIZE_ADDON_CONTEXT:       true,
-            authenticatedOrgId_original:  _aoOrigOrgId        ? String(_aoOrigOrgId).slice(0, 8)        + "…" : null,
-            resolvedOrgId:                _authenticatedOrgId ? String(_authenticatedOrgId).slice(0, 8) + "…" : null,
-            resolutionSucceeded:          _authenticatedOrgId !== _aoOrigOrgId,
-            isUuidOriginal:               _uuidFmt.test(_aoOrigOrgId        ?? ""),
-            isUuidResolved:               _uuidFmt.test(_authenticatedOrgId ?? ""),
-            addonKeys:                    _aoRecurring,
-            paymentIntentId:              intentId ? String(intentId).slice(0, 20) + "…" : null,
-          }, "[PublicBilling] finalize: FINALIZE_ADDON_CONTEXT");
-
-          /* Resolve the subscriber's Stripe customer (recovers deleted customers). */
-          const { loadBillingContext: _aoLbc } = await import("../services/billing-context.js");
-          const _aoCtx = await _aoLbc(_authenticatedOrgId);
-          const _aoPlanIncluded = PLAN_INCLUDED_ADDONS[String(_aoCtx.plan ?? "").toLowerCase()] ?? new Set<string>();
-          _aoRecurring = _aoRecurringCandidates.filter(k => !_aoPlanIncluded.has(k));
-          if (_aoRecurring.length === 0) {
-            logger.info({ orgId: _authenticatedOrgId, addonKeys: _aoRecurringCandidates },
-              "[PublicBilling] finalize: selected add-ons already included in the subscriber plan");
-          }
-          if (_aoRecurring.length > 0) {
-            const { ensureStripeCustomer: _aoEnsure } = await import("../services/ensure-stripe-customer.js");
-            // A paid intent must belong to this subscriber, not a different
-            // Stripe customer supplied via an intent id. Resolve the canonical
-            // anchor first; do not silently adopt the intent's Customer.
-            const _aoCustomerId = _aoCtx.stripeCustomerId || await _aoEnsure(_authenticatedOrgId, _aoCtx, stripeKey);
-            if (!_aoCustomerId) throw new Error("no_stripe_customer");
-            if (intentCustomerId && intentCustomerId !== _aoCustomerId) {
-              logger.warn({ orgId: _authenticatedOrgId }, "[PublicBilling] recurring add-on intent customer mismatch");
-              res.status(409).json({ error: "billing_customer_mismatch" });
-              return;
-            }
-
-            // Stripe automatically attaches cards on successful PaymentIntents
-            // with a Customer + setup_future_usage. Legacy intents may still
-            // need attachment. Never swallow a failed attachment or substitute
-            // a different card: a previously used single-use method may require
-            // fresh consent through a SetupIntent, not another charge.
-            const _aoPm = await stripe.paymentMethods.retrieve(paymentMethodId!);
-            const _aoPmCustomer = typeof _aoPm.customer === "string" ? _aoPm.customer : _aoPm.customer?.id;
-            if (_aoPmCustomer && _aoPmCustomer !== _aoCustomerId) {
-              logger.warn({ orgId: _authenticatedOrgId }, "[PublicBilling] recurring add-on payment method customer mismatch");
-              res.status(409).json({ error: "billing_customer_mismatch" });
-              return;
-            }
-            if (!_aoPmCustomer) await stripe.paymentMethods.attach(paymentMethodId!, { customer: _aoCustomerId });
-
-            const _aoItems = _aoRecurring.map(k => ({
-              price: getAddonPriceId(k, stripeKey)!,
-              quantity: typeof addonsResolved[k] === "number" ? (addonsResolved[k] as number) : 1,
-            }));
-            const _aoNow = Math.floor(Date.now() / 1000);
-            // Use the same renewal anchor for every replay of the paid intent.
-            // Retrying must not extend the prepaid period or change Stripe's
-            // idempotent subscription-create payload.
-            const _aoRenewal = (intentCreatedUnix ?? _aoNow) + 30 * 24 * 60 * 60;
-            const _aoSub = await createSubscriptionForAttempt({
-              stripe,
-              intentId,
-              scope: "addon_only",
-              plan: "addon_only",
-              priceId: _aoItems.map(i => `${i.price}:${i.quantity}`).sort().join("+"),
-              orgRef: _authenticatedOrgId,
-              params: {
-                customer: _aoCustomerId,
-                items: _aoItems,
-                trial_end: _aoRenewal,
-                default_payment_method: paymentMethodId!,
-                metadata: {
-                  addonSub: "true",
-                  addons: JSON.stringify(Object.fromEntries(_aoRecurring.map(k => [k, addonsResolved[k]]))),
-                  source: "checkout_payment_addons",
-                  origin_intent: intentId,
-                  flowpoint_cart: "true",
-                  org_id: _authenticatedOrgId,
-                  orgId: _authenticatedOrgId,
-                },
-              },
-            });
-            if (!["active", "trialing", "past_due"].includes(_aoSub.status)) {
-              throw new Error(`addon_subscription_not_live:${_aoSub.status}`);
-            }
-            const _aoSubId = _aoSub.id;
-
-            /* Entitlement quantities are the sum of the same item across all
-               live subscriptions, including legacy plan-subscription items.
-               This preserves independent renewal dates per checkout and avoids
-               migrating historical add-on lines onto the plan subscription. */
-            const _aoAllSubs = await stripe.subscriptions.list({
-              customer: _aoCustomerId,
-              status: "all",
-              limit: 100,
-              expand: ["data.items.data.price"],
-            });
-            const _aoLiveSubs = [..._aoAllSubs.data] as Stripe.Subscription[];
-            if (!_aoLiveSubs.some(s => s.id === _aoSubId)) {
-              _aoLiveSubs.push(_aoSub as Stripe.Subscription);
-            }
-            const _aoLive = _aoLiveSubs.filter(s =>
-              s.status === "active" || s.status === "trialing" || s.status === "past_due"
-            );
-            const { activateAddon: _aoActivate } = await import("../services/addons-service.js");
-            for (const k of _aoRecurring) {
-              const expectedPriceId = getAddonPriceId(k, stripeKey);
-              let totalQuantity = 0;
-              for (const sub of _aoLive) {
-                for (const item of sub.items?.data ?? []) {
-                  const rawPrice = item.price as unknown;
-                  const itemPriceId = typeof rawPrice === "string"
-                    ? rawPrice
-                    : (rawPrice as { id?: string } | null)?.id ?? "";
-                  const metadataKey = (item as Stripe.SubscriptionItem & { metadata?: Record<string, string> }).metadata?.["addonKey"];
-                  if (itemPriceId !== expectedPriceId && metadataKey !== k) continue;
-                  totalQuantity += Math.max(1, Math.floor(Number(item.quantity) || 1));
-                }
-              }
-              const quantity = totalQuantity || (typeof addonsResolved[k] === "number" ? (addonsResolved[k] as number) : 1);
-              await _aoActivate(k, _authenticatedOrgId, quantity);
-              try { store.broadcast({ type: "fp:addon:activated", addonKey: k }, _authenticatedOrgId); } catch (_) { /* non-blocking */ }
-            }
-            logger.info({ orgId: _authenticatedOrgId, addons: _aoRecurring, subscriptionId: _aoSubId },
-              "[PublicBilling] finalize: dedicated add-on subscription provisioned");
-          }
-        } catch (aoErr) {
-          // Never log a complete Stripe error object (headers, payment method,
-          // customer details). Keep provider codes and the request correlation.
-          logger.error({ ...stripeFailureLogFields(aoErr), orgId: _authenticatedOrgId, addons: _aoRecurringCandidates },
-            "[PublicBilling] finalize: paid add-on could not be provisioned — entitlement withheld for safe retry");
-          res.status(500).json({
-            error: "Paiement reçu, mais l'abonnement de l'add-on n'a pas pu être confirmé. Réessayez ou contactez le support.",
-            addonProvisioningFailed: true,
-            retryable: true,
-          });
+          _aoRecurring = await reconcileStandaloneAddonPayment(
+            { stripe, stripeKey, intentId, orgId: _authenticatedOrgId! }, _aoVerified);
+        } catch (err) {
+          const code = err instanceof AddonReconciliationError ? err.code : "addon_provider_unavailable";
+          const status = err instanceof AddonReconciliationError ? err.status : 500;
+          logger.error({ code, ...stripeFailureLogFields(err) }, "[PublicBilling] addon reconciliation_required");
+          res.status(status).json({ error: code, addonProvisioningFailed: true, reconciliation_required: true, retryable: status >= 500 });
           return;
         }
       }
