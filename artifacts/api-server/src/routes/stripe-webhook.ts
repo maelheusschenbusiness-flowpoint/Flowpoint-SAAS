@@ -3064,7 +3064,10 @@ async function handleStripeWebhook(req: Request, res: Response): Promise<void> {
   // l'horodatage sont connus sans appel ni requete, et les inscrire ici les rend
   // indissociables du `processed`. Un arret du processus juste apres ne peut plus
   // laisser un jalon perdu sans trace.
-  const _aiLabStages = conversionStagesFor(event.type, obj as Record<string, unknown>);
+  // The TEST recovery's setup-only event is not a conversion. Keep its audit
+  // entry, but never emit a commercial milestone for a card authorization.
+  const _isRadarTestSetup = (obj["metadata"] as Record<string, string> | undefined)?.source === "test_radar_recovery";
+  const _aiLabStages = _isRadarTestSetup ? [] : conversionStagesFor(event.type, obj as Record<string, unknown>);
   const _aiLabCreated = (event as unknown as { created?: number }).created;
   const _aiLabOccurredAt = typeof _aiLabCreated === "number" && Number.isFinite(_aiLabCreated)
     ? new Date(_aiLabCreated * 1000).toISOString() : null;
@@ -3073,7 +3076,7 @@ async function handleStripeWebhook(req: Request, res: Response): Promise<void> {
   // `processed`, et `billing_events.stripe_event_id` est unique — un webhook recu
   // dix fois ne peut donc pas doubler un chiffre. Aucune table nouvelle, aucune
   // requete supplementaire, et rien de la facturation n'est touche : on compte.
-  const _growth = growthFactsFor({
+  const _growth = _isRadarTestSetup ? null : growthFactsFor({
     type: event.type,
     obj: obj as Record<string, unknown>,
     previousAttributes: (event as unknown as { data?: { previous_attributes?: Record<string, unknown> } })

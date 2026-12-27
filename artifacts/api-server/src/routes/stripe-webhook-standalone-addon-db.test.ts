@@ -315,7 +315,12 @@ describe("TEST-only historical Radar recovery", () => {
     const r = await recoveryFixture();
     await r.svc.startRadarRecovery(r.args);
     const before = (await pool.query("SELECT plan, subscription_status, stripe_subscription_id, stripe_customer_id FROM organizations WHERE id=$1",[r.o.orgId])).rows;
-    expect((await event(r.getSession(),"checkout.session.completed")).status).toBe(200);
+    const recoveryEvent = "evt_recovery_setup_" + randomUUID();
+    expect((await event(r.getSession(),"checkout.session.completed",recoveryEvent)).status).toBe(200);
+    const persisted = await pool.query("SELECT metadata FROM billing_events WHERE stripe_event_id=$1",[recoveryEvent]);
+    expect(persisted.rows[0]?.metadata).toMatchObject({status:"processed"});
+    expect(persisted.rows[0]?.metadata).not.toHaveProperty("aiLabStages");
+    expect(persisted.rows[0]?.metadata).not.toHaveProperty("growthFacts");
     expect((await event(r.getSetup(),"setup_intent.succeeded")).status).toBe(200);
     expect((await event(r.getSession(),"checkout.session.completed")).status).toBe(200);
     expect(await rights(r.o.orgId)).toEqual([]);
