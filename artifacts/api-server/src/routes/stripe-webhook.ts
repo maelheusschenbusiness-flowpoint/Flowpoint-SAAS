@@ -1583,6 +1583,8 @@ async function handleStripeWebhook(req: Request, res: Response): Promise<void> {
 
     case "checkout.session.completed": {
       const meta = (obj["metadata"] as Record<string,string>) ?? {};
+      // A setup-only TEST recovery session cannot activate or change billing.
+      if (meta.source === "test_radar_recovery") break;
       const attribution = lireAttributionFunnel(meta);
       const completedAndPaid =
         (String(obj["status"] ?? "") === "complete" || String(obj["status"] ?? "") === "") &&
@@ -1988,6 +1990,9 @@ async function handleStripeWebhook(req: Request, res: Response): Promise<void> {
     case "setup_intent.succeeded":
     case "payment_intent.succeeded": {
       const piMeta = (obj["metadata"] as Record<string, string>) ?? {};
+      // Card consent is not a payment or entitlement. Only the authenticated
+      // TEST recovery return can verify the original payment and renewal.
+      if (piMeta.source === "test_radar_recovery") break;
       const intentAttribution = lireAttributionFunnel(piMeta);
       if (intentAttribution && event.type === "payment_intent.succeeded") {
         void enregistrerEtape({

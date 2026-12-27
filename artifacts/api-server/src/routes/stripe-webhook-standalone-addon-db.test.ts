@@ -175,3 +175,171 @@ describe("real database — standalone paid add-on convergence", () => {
     expect(await rights(o.orgId)).toEqual([{quantity:1}]);
   });
 });
+
+describe("TEST-only historical Radar recovery", () => {
+  const age = 26 * 3600;
+  let previous: NodeJS.ProcessEnv;
+  beforeEach(() => {
+    previous = { ...process.env };
+    Object.assign(process.env, {
+      NODE_ENV: "test", STRIPE_TEST_MODE: "true", STRIPE_TEST_KEY: STRIPE_KEY,
+      STRIPE_TEST_PUBLISHABLE_KEY: "pk_test_local_recovery",
+      RENDER_SERVICE_NAME: "flowpoint-test-fra",
+      RENDER_EXTERNAL_HOSTNAME: "flowpoint-test-fra.onrender.com",
+      RENDER_GIT_BRANCH: "claude/candidate-beta2-consolidated",
+    });
+    for (const k of ["STRIPE_SECRET_KEY", "STRIPE_LIVE_API_KEY", "STRIPE_PUBLISHABLE_KEY", "PUBLIC_STRIPE_API_KEY", "STRIPE_TEST_SECRET_KEY"]) delete process.env[k];
+  });
+  afterEach(() => { process.env = previous; });
+
+  async function recoveryFixture() {
+    const svc = await import("../services/test-addon-recovery.js");
+    const o = await org();
+    const f = fixture(o);
+    f.pi.created -= age;
+    const created = Math.floor(Date.now()/1000);
+    const sessionId = "cs_test_recovery_" + randomUUID().replaceAll("-", "");
+    let session: any, setup: any;
+    const stripe = {
+      ...f.stripe,
+      paymentIntents: { ...f.stripe.paymentIntents, list: vi.fn(async () => ({ data: [f.pi], has_more: false })) },
+      paymentMethods: { ...f.stripe.paymentMethods, retrieve: vi.fn(async () => ({
+        id: "pm_recovery", type: "card", livemode: false, customer: o.customer,
+      })) },
+      checkout: { sessions: {
+        create: vi.fn(async (params: any) => {
+          session = { ...params, id: sessionId, livemode: false, status: "complete", created,
+            setup_intent: "seti_recovery", url: "https://checkout.stripe.com/c/pay/test" };
+          setup = { id: "seti_recovery", status: "succeeded", livemode: false, usage: "off_session",
+            customer: o.customer, payment_method: "pm_recovery", metadata: params.setup_intent_data.metadata };
+          return session;
+        }),
+        retrieve: vi.fn(async () => session),
+      }},
+      setupIntents: { retrieve: vi.fn(async () => setup) },
+      subscriptions: {
+        ...f.stripe.subscriptions,
+        create: vi.fn(async (params: any) => {
+          const sub = await f.stripe.subscriptions.create(params);
+          sub.livemode = false;
+          return sub;
+        }),
+      },
+    };
+    const args = { ...f.args, stripe };
+    return { svc, o, f, stripe, args, sessionId, getSession: () => session, getSetup: () => setup };
+  }
+
+  it("only exact FRA TEST candidate, not LIVE, production, or another service", async () => {
+    const { recoveryEnabled } = await import("../services/test-addon-recovery.js");
+    expect(recoveryEnabled(process.env, STRIPE_KEY)).toBe(true);
+    for (const bad of [
+      { NODE_ENV:"production" }, { STRIPE_TEST_MODE:"false" },
+      { RENDER_SERVICE_NAME:"flowpoint-main-fra" }, { RENDER_EXTERNAL_HOSTNAME:"app.flowpoint.pro" },
+      { RENDER_GIT_BRANCH:"Flowpoint" }, { STRIPE_SECRET_KEY:"sk_live_never" },
+    ]) expect(recoveryEnabled({...process.env,...bad}, STRIPE_KEY)).toBe(false);
+    expect(recoveryEnabled(process.env, "sk_live_never")).toBe(false);
+  });
+
+  it("inspects payment redacted, waits out the automatic attempt, never charges on setup", async () => {
+    const r = await recoveryFixture();
+    const inspected = await r.svc.inspectRadarRecovery(r.args);
+    expect(inspected).toMatchObject({status:"setup_required",amountMinor:1200});
+    expect(JSON.stringify(inspected)).not.toContain(r.f.pi.id);
+    expect(JSON.stringify(inspected)).not.toContain(r.o.customer);
+    expect(r.stripe.subscriptions.create).not.toHaveBeenCalled();
+    fakedFresh(r.f.pi);
+    expect((await r.svc.inspectRadarRecovery(r.args)).status).toBe("wait");
+    await expect(r.svc.startRadarRecovery(r.args)).rejects.toMatchObject({code:"recovery_wait_for_original_attempt"});
+    r.f.pi.created -= age;
+    await r.svc.startRadarRecovery(r.args);
+    expect(r.stripe.checkout.sessions.create).toHaveBeenCalledWith(expect.objectContaining({
+      mode:"setup",currency:"eur",customer:r.o.customer,payment_method_types:["card"],
+    }));
+    expect(r.stripe.checkout.sessions.create.mock.calls[0]?.[0]).not.toHaveProperty("line_items");
+    expect(r.stripe.subscriptions.create).not.toHaveBeenCalled();
+    expect(await rights(r.o.orgId)).toEqual([]);
+  });
+
+  function fakedFresh(pi: {created:number}) { pi.created = Math.floor(Date.now()/1000); }
+
+  it("reuses the paid month and creates at most one renewal under concurrent returns", async () => {
+    const r = await recoveryFixture();
+    await r.svc.startRadarRecovery(r.args);
+    const results = await Promise.allSettled([
+      r.svc.completeRadarRecovery(r.args,r.sessionId), r.svc.completeRadarRecovery(r.args,r.sessionId),
+    ]);
+    expect(results.some(x => x.status === "fulfilled")).toBe(true);
+    expect(r.stripe.subscriptions.create).toHaveBeenCalledTimes(1);
+    expect(r.stripe.subscriptions.create.mock.calls[0]?.[0]).toMatchObject({
+      customer:r.o.customer, items:[{price:PRICE, quantity:1}],
+      trial_end:r.f.pi.created+30*86400, default_payment_method:"pm_recovery",
+      metadata:{origin_intent:r.f.pi.id},
+    });
+    expect(await rights(r.o.orgId)).toEqual([{quantity:1}]);
+    expect(await r.svc.completeRadarRecovery(r.args,r.sessionId)).toMatchObject({status:"verified"});
+    expect(r.stripe.subscriptions.create).toHaveBeenCalledTimes(1);
+    expect(await rights(r.o.orgId)).toEqual([{quantity:1}]);
+  });
+
+  it("does not create after a lost/failed provider call, even if the lease expired", async () => {
+    const r = await recoveryFixture();
+    await r.svc.startRadarRecovery(r.args);
+    r.f.fail(true);
+    await expect(r.svc.completeRadarRecovery(r.args,r.sessionId)).rejects.toThrow("provider unavailable");
+    await pool.query("UPDATE checkout_subscription_claims SET claim_expires_at = NOW() - interval '1 minute' WHERE intent_id = $1",[r.f.pi.id]);
+    r.f.fail(false);
+    await expect(r.svc.completeRadarRecovery(r.args,r.sessionId)).rejects.toMatchObject({code:"recovery_claim_needs_review"});
+    expect(r.stripe.subscriptions.create).toHaveBeenCalledTimes(1);
+    expect(await rights(r.o.orgId)).toEqual([]);
+  });
+
+  it("rejects foreign setup, refund after setup, wrong price, and incomplete provider lists", async () => {
+    const r = await recoveryFixture();
+    await r.svc.startRadarRecovery(r.args);
+    r.getSetup().customer = "cus_foreign";
+    await expect(r.svc.completeRadarRecovery(r.args,r.sessionId)).rejects.toMatchObject({code:"recovery_setup_intent_unverified"});
+    r.getSetup().customer = r.o.customer;
+    r.f.pi.latest_charge.amount_refunded = 1;
+    await expect(r.svc.completeRadarRecovery(r.args,r.sessionId)).rejects.toMatchObject({code:"addon_charge_unverified_or_refunded"});
+    r.f.pi.latest_charge.amount_refunded = 0;
+    r.stripe.prices.retrieve.mockResolvedValueOnce({id:PRICE, active:true,livemode:false,currency:"eur",unit_amount:1300,recurring:{interval:"month",interval_count:1}});
+    await expect(r.svc.completeRadarRecovery(r.args,r.sessionId)).rejects.toMatchObject({code:"recovery_price_mismatch"});
+    r.stripe.paymentIntents.list.mockResolvedValueOnce({data:[r.f.pi],has_more:true});
+    await expect(r.svc.completeRadarRecovery(r.args,r.sessionId)).rejects.toMatchObject({code:"recovery_payment_list_incomplete"});
+    expect(r.stripe.subscriptions.create).not.toHaveBeenCalled();
+    expect(await rights(r.o.orgId)).toEqual([]);
+  });
+
+  it("setup webhooks alone never grant Radar or alter plan state, including replay", async () => {
+    const r = await recoveryFixture();
+    await r.svc.startRadarRecovery(r.args);
+    const before = (await pool.query("SELECT plan, subscription_status, stripe_subscription_id, stripe_customer_id FROM organizations WHERE id=$1",[r.o.orgId])).rows;
+    expect((await event(r.getSession(),"checkout.session.completed")).status).toBe(200);
+    expect((await event(r.getSetup(),"setup_intent.succeeded")).status).toBe(200);
+    expect((await event(r.getSession(),"checkout.session.completed")).status).toBe(200);
+    expect(await rights(r.o.orgId)).toEqual([]);
+    expect(r.stripe.subscriptions.create).not.toHaveBeenCalled();
+    expect((await pool.query("SELECT plan, subscription_status, stripe_subscription_id, stripe_customer_id FROM organizations WHERE id=$1",[r.o.orgId])).rows).toEqual(before);
+  });
+
+  it("HTTP recovery rejects non-owner, cross-origin and missing consent before provider access", async () => {
+    const r = await recoveryFixture();
+    const { default: router } = await import("./test-addon-recovery.js");
+    const app = express(); app.use(express.json());
+    app.use((req,res,next)=>{
+      req.userId="owner"; req.orgContext={orgId:r.o.orgId, role:req.get("x-test-role")||"owner"};
+      next();
+    });
+    app.use("/api",router);
+    setStripeForTesting(r.stripe);
+    const path="/api/billing/test-addon-recovery";
+    expect((await request(app).get(path).set("x-test-role","member")).status).toBe(403);
+    expect((await request(app).post(path+"/setup").set("Origin","https://app.flowpoint.pro").send({confirm:true})).status).toBe(403);
+    expect((await request(app).post(path+"/setup").set("Origin","https://flowpoint-test-fra.onrender.com").send({})).status).toBe(403);
+    expect(r.stripe.checkout.sessions.create).not.toHaveBeenCalled();
+    expect(r.stripe.paymentIntents.list).not.toHaveBeenCalled();
+    process.env.RENDER_SERVICE_NAME="flowpoint-main-fra";
+    expect((await request(app).get(path)).status).toBe(404);
+  });
+});
