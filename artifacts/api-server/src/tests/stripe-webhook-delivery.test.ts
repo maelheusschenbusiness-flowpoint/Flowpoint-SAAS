@@ -109,6 +109,7 @@ vi.mock("@workspace/db", () => {
   const client = { query: vi.fn((sql: string, p?: unknown[]) => fakeQuery(sql, p)), release: vi.fn() };
   return {
     pool: { connect: vi.fn(async () => client), query: vi.fn((sql: string, p?: unknown[]) => fakeQuery(sql, p)) },
+    withOrgDb: async (_orgId: string, fn: (c: typeof client) => Promise<unknown>) => fn(client),
     db: {}, eq: vi.fn(), desc: vi.fn(), and: vi.fn(),
   };
 });
@@ -122,7 +123,7 @@ vi.mock("../services/stripe-factory.js", () => ({
   // de coherence interroge.
   getStripeKey: vi.fn(() => activeStripeKey),
   createStripeClient: vi.fn(async () => ({
-    subscriptions: { list: vi.fn(async () => ({ data: [] })), retrieve: vi.fn(async () => ({ items: { data: [] } })) },
+    subscriptions: { list: vi.fn(async () => ({ data: [], has_more: false })), retrieve: vi.fn(async () => ({ items: { data: [] } })) },
     invoices: { retrieve: vi.fn(async () => ({})) },
   })),
 }));
@@ -132,7 +133,7 @@ vi.mock("../services/org-data.js", () => ({
   persistOrgData: vi.fn(async (orgId: string, fields: Record<string, unknown>) => {
     persistCalls.push({ orgId, fields });
   }),
-  loadOrgData: vi.fn(async () => ({ email: "client@example.com", firstName: "Client", plan: "pro" })),
+  loadOrgData: vi.fn(async () => ({ email: "client@example.com", firstName: "Client", plan: "pro", stripeCustomerId: CUS, stripeSubscriptionId: SUB })),
 }));
 
 vi.mock("../services/org-settings.js", () => ({
@@ -305,7 +306,7 @@ describe("Livraison Stripe — les cinq familles d'evenements, signature reelle"
     expect(persistCalls.some((c) => c.fields["plan"] === "standard")).toBe(false);
   });
 
-  it("une resiliation redescend le plan et desactive les options payantes", async () => {
+  it("une resiliation redescend le plan apres reconciliation des options", async () => {
     await deliver(EVENTS["resiliation"]!);
     await settle();
     expect(persistCalls.some((c) => c.fields["subscriptionStatus"] === "canceled")).toBe(true);

@@ -29,7 +29,7 @@ vi.mock("../lib/logger.js", () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn(), fatal: vi.fn() },
 }));
 vi.mock("../services/store.js", () => ({
-  store: { broadcast: vi.fn(), broadcastPlanUpdate: vi.fn(), logActivity: vi.fn() },
+  store: { me: { addons: {} }, broadcast: vi.fn(), broadcastPlanUpdate: vi.fn(), logActivity: vi.fn(async () => {}) },
 }));
 // Aucun email reel.
 vi.mock("../services/mailer.js", () => {
@@ -38,6 +38,7 @@ vi.mock("../services/mailer.js", () => {
 });
 
 import { pool } from "@workspace/db";
+import { setStripeForTesting } from "../services/stripe-factory.js";
 import { loadBillingContext } from "../services/billing-context.js";
 import { loadOrgData, persistOrgData } from "../services/org-data.js";
 
@@ -117,9 +118,12 @@ beforeEach(async () => {
   delete process.env["STRIPE_WEBHOOK_SECRET"];
   process.env["STRIPE_TEST_WEBHOOK_SECRET"] = SECRET;
   delete process.env["PAST_DUE_GRACE_DAYS"];
+  // Deletion now reconciles against the canonical subscription list. This fixture
+  // has no remaining subscriptions; do not make real provider calls.
+  setStripeForTesting({ subscriptions: { list: vi.fn(async () => ({ data: [], has_more: false })) } });
   if (dbUp) await setRow(`subscription_status='active', past_due_since=NULL, cancel_at_period_end=false, cancel_at=NULL, current_period_end = NOW() + INTERVAL '20 days'`);
 });
-afterEach(() => { vi.useRealTimers(); });
+afterEach(() => { setStripeForTesting(null); vi.useRealTimers(); });
 
 describe("invoice.payment_failed / invoice.payment_succeeded", () => {
   it("1 — past_due_since est pose UNE fois ; une relance ne repousse jamais la grace", async () => {
