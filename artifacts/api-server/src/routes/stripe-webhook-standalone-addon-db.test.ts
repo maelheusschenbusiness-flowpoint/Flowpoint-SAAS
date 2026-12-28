@@ -15,6 +15,10 @@ vi.mock("@workspace/db", async (importOriginal) => importOriginal<typeof import(
 vi.mock("../lib/logger.js", () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn(), fatal: vi.fn() },
 }));
+vi.mock("../services/mailer.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../services/mailer.js")>();
+  return { ...actual, mailer: { ...actual.mailer, sendPaymentFailed: vi.fn(async () => {}) } };
+});
 vi.mock("../services/store.js", () => ({
   store: { me: { addons: {} }, broadcast: vi.fn(), broadcastPlanUpdate: vi.fn(), logActivity: vi.fn(async () => {}) },
 }));
@@ -78,7 +82,7 @@ function fixture(o: Awaited<ReturnType<typeof org>>, amount = 1200) {
       create: vi.fn(async (params: any) => {
         if (fail) throw new Error("provider unavailable");
         await new Promise(resolve => setTimeout(resolve, 75));
-        const sub = { ...params, id: "sub_"+intentId, status: "trialing", items: { data: params.items.map((it: any) => ({ price: {id:it.price}, quantity:it.quantity })) } };
+        const sub = { ...params, id: "sub_"+intentId, livemode: false, status: "trialing", items: { has_more: false, data: params.items.map((it: any) => ({ price: {id:it.price}, quantity:it.quantity })) } };
         subscriptions.push(sub);
         return sub;
       }),
@@ -173,6 +177,105 @@ describe("real database — standalone paid add-on convergence", () => {
     expect((await event(f.pi, "payment_intent.succeeded", id)).status).toBe(200);
     expect(f.subscriptions).toHaveLength(1);
     expect(await rights(o.orgId)).toEqual([{quantity:1}]);
+  });
+});
+
+describe("signed subscription lifecycle — independent add-on vs main plan", () => {
+  const snapshot = async (orgId: string) => (await pool.query(
+    `SELECT plan, subscription_status, stripe_subscription_id, last_subscription_event_at,
+        trial_consumed_at, trial_started_email_eligible_at, past_due_since
+       FROM organizations WHERE id=$1`, [orgId],
+  )).rows[0];
+  const setPlan = async (orgId: string) => pool.query(
+    `UPDATE organizations SET plan='pro', subscription_status='active',
+        stripe_subscription_id='sub_main', current_period_end=NOW()+INTERVAL '2 weeks',
+        last_subscription_event_at=NOW()-INTERVAL '1 day' WHERE id=$1`, [orgId],
+  );
+  const deletedPlan = (o: Awaited<ReturnType<typeof org>>) => ({
+    id: "sub_main", object: "subscription", livemode: false, customer: o.customer,
+    status: "canceled", metadata: { plan: "pro", orgId: o.orgId },
+    items: { has_more: false, data: [{ price: { id: PRICE }, quantity: 1 }] },
+  });
+
+  it("dedicated creation and failed modern invoice never consume main trial or change main status/watermark", async () => {
+    const o = await org(); const f = fixture(o);
+    await setPlan(o.orgId);
+    const before = await snapshot(o.orgId);
+    await returned(f);
+    expect((await event(f.subscriptions[0], "customer.subscription.created")).status).toBe(200);
+    expect(await snapshot(o.orgId)).toEqual(before);
+    expect((await event({
+      id: "in_radar_"+randomUUID(), object: "invoice", livemode: false, customer: o.customer,
+      attempt_count: 1, parent: { type: "subscription_details",
+        subscription_details: { subscription: f.subscriptions[0].id, metadata: { addonSub: "true" } },
+      },
+    }, "invoice.payment_failed")).status).toBe(200);
+    expect(await snapshot(o.orgId)).toEqual(before);
+    expect(await rights(o.orgId)).toEqual([{quantity:1}]);
+  });
+
+  it("plan deletion preserves separately paid Radar plus unrelated grants, removes only old bundle rights", async () => {
+    const o = await org(); const other = await org(); const f = fixture(o);
+    await setPlan(o.orgId);
+    const { activateAddon } = await import("../services/addons-service.js");
+    await activateAddon("advancedWebhooks", o.orgId);
+    await activateAddon("globalMonitoring", o.orgId);
+    await activateAddon(KEY, other.orgId);
+    await returned(f);
+    expect((await event(deletedPlan(o), "customer.subscription.deleted")).status).toBe(200);
+    expect(await snapshot(o.orgId)).toMatchObject({plan:"standard", subscription_status:"canceled"});
+    const active = (await pool.query("SELECT addon_key FROM org_addons WHERE org_id=$1 AND active=true ORDER BY addon_key", [o.orgId])).rows;
+    expect(active).toEqual([{addon_key:"globalMonitoring"}, {addon_key:KEY}]);
+    expect(await rights(other.orgId)).toEqual([{quantity:1}]);
+  });
+
+  it("incomplete provider list does not revoke rights or acknowledge cancellation; safe replay can reconcile", async () => {
+    const o = await org(); const f = fixture(o); await setPlan(o.orgId);
+    await returned(f);
+    f.stripe.subscriptions.list.mockResolvedValueOnce({data:[],has_more:true});
+    const id = "evt_lifecycle_"+randomUUID();
+    expect((await event(deletedPlan(o), "customer.subscription.deleted", id)).status).toBe(500);
+    expect(await rights(o.orgId)).toEqual([{quantity:1}]);
+    expect(await snapshot(o.orgId)).toMatchObject({plan:"pro", subscription_status:"active"});
+    expect((await event(deletedPlan(o), "customer.subscription.deleted", id)).status).toBe(200);
+    expect(await rights(o.orgId)).toEqual([{quantity:1}]);
+  });
+
+  it("dedicated cancellation removes the right only when no remaining paid subscription carries it; stale creation cannot reactivate", async () => {
+    const o = await org(); const f = fixture(o); await setPlan(o.orgId);
+    const before = await snapshot(o.orgId);
+    await returned(f);
+    const original = {...f.subscriptions[0]};
+    f.subscriptions[0].status = "canceled";
+    expect((await event(f.subscriptions[0], "customer.subscription.deleted")).status).toBe(200);
+    expect(await rights(o.orgId)).toEqual([]);
+    expect((await event(original, "customer.subscription.created")).status).toBe(200);
+    expect(await rights(o.orgId)).toEqual([]);
+    expect(await snapshot(o.orgId)).toEqual(before);
+  });
+
+  it("mismatched provider customer does not touch either organization", async () => {
+    const o = await org(); const other = await org(); const f = fixture(o);
+    await returned(f);
+    const original = {...f.subscriptions[0]};
+    f.subscriptions[0].customer = other.customer;
+    expect((await event(original, "customer.subscription.updated")).status).toBe(500);
+    expect(await rights(o.orgId)).toEqual([{quantity:1}]);
+    expect(await rights(other.orgId)).toEqual([]);
+  });
+
+  it("refund of an already claimed standalone purchase records a durable review flag, without a second charge or entitlement mutation", async () => {
+    const o = await org(); const f = fixture(o);
+    await returned(f);
+    const id = "evt_refund_"+randomUUID();
+    expect((await event({
+      id: "re_radar_"+randomUUID(), object: "refund", livemode: false, customer: o.customer,
+      payment_intent: f.pi.id, status:"succeeded", amount:1200,
+    }, "refund.updated", id)).status).toBe(200);
+    const review = (await pool.query("SELECT metadata FROM billing_events WHERE stripe_event_id=$1",[id])).rows[0]?.metadata;
+    expect(review).toMatchObject({status:"processed", reconciliation_required:true, code:"addon_refund_review_required"});
+    expect(await rights(o.orgId)).toEqual([{quantity:1}]);
+    expect(f.stripe.subscriptions.create).toHaveBeenCalledTimes(1);
   });
 });
 

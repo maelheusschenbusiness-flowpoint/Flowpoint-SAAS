@@ -10,7 +10,7 @@ function sha256hex(s: string): string {
 }
 import { store } from "../services/store.js";
 import { logger } from "../lib/logger.js";
-import { getPlanForPriceId, getPlanPriceId, getAddonForPriceId, getAddonPriceId, currentPriceMode, FLAG_ADDONS, QTY_ADDONS } from "../lib/plans.js";
+import { getPlanForPriceId, getPlanPriceId, getAddonForPriceId, getAddonPriceId, currentPriceMode, FLAG_ADDONS, QTY_ADDONS, getIncludedAddonsForOrg } from "../lib/plans.js";
 import { createSubscriptionForAttempt } from "../services/checkout-subscription-create.js";
 import { mailer } from "../services/mailer.js";
 import { persistOrgData, loadOrgData, findOrgByStripeCustomer } from "../services/org-data.js";
@@ -406,9 +406,13 @@ async function persistAddonsFromSubscription(
         expand: ["data.items.data.price"],
       });
 
-      // Filter to live subscriptions only
+      if (allSubs.has_more || allSubs.data.some(s => s.items.has_more)) {
+        throw new Error("Incomplete subscription snapshot");
+      }
+      // A deleted event must never be treated as an active entitlement.
       const liveSubs = allSubs.data.filter(s =>
-        s.status === "active" || s.status === "trialing" || s.status === "past_due"
+        (!skipActivation || s.id !== subscription["id"]) &&
+        (s.status === "active" || s.status === "trialing" || s.status === "past_due")
       );
 
       aggregateAddonQuantities = new Map<string, number>();
@@ -448,7 +452,7 @@ async function persistAddonsFromSubscription(
       // Include the event object itself when it is live, without double-counting.
       const eventSubId = String(subscription["id"] ?? "");
       if (
-        eventSubId &&
+        !skipActivation && eventSubId &&
         liveSubs.every(s => s.id !== eventSubId) &&
         (subscription["status"] === "active" || subscription["status"] === "trialing" || subscription["status"] === "past_due")
       ) {
@@ -553,9 +557,97 @@ function isAddonMetadata(meta: unknown): boolean {
   return String(m["source"] ?? "").startsWith("checkout_payment_addons");
 }
 
+/**
+ * Dedicated subscription changes must not advance the ordering watermark or
+ * consume the main plan trial. For deletion, reconcile only the affected
+ * rights, not every org_addons row (manual grants and separate purchases exist).
+ */
+function isDedicatedAddonSubscription(obj: Record<string, unknown>): boolean {
+  return isAddonMetadata(obj["metadata"]) ||
+    (parsePlanFromSubscription(obj) === null && Object.keys(parseAddonsFromSubscription(obj)).length > 0);
+}
+
+async function reconcileSubscriptionLifecycle(args: {
+  orgId: string; stripeKey: string; obj: Record<string, unknown>;
+  deleted: boolean; removedPlan?: string; previous?: Record<string, unknown>;
+  created?: boolean;
+}): Promise<boolean> {
+  const { orgId, stripeKey, obj, deleted, removedPlan, previous, created } = args;
+  const customer = typeof obj["customer"] === "string" ? obj["customer"] : null;
+  const subId = typeof obj["id"] === "string" ? obj["id"] : null;
+  const org = await loadOrgData(orgId);
+  if (!customer || !subId || !org || org.stripeCustomerId !== customer) {
+    throw new Error("Subscription lifecycle customer not confirmed");
+  }
+  const live = /^(sk|rk)_live_/.test(stripeKey);
+  const stripe = await createStripeClient(stripeKey);
+  const snapshot: Stripe.ApiList<Stripe.Subscription> = await stripe.subscriptions.list({
+    customer, status: "all", limit: 100,
+  });
+  // An incomplete/mismatched provider response cannot justify any revocation.
+  if (snapshot.has_more !== false || !Array.isArray(snapshot.data) ||
+      snapshot.data.some(sub => sub.livemode !== live ||
+        (typeof sub.customer === "string" ? sub.customer : sub.customer?.id) !== customer ||
+        sub.items?.has_more !== false || !Array.isArray(sub.items.data))) {
+    throw new Error("Incomplete or inconsistent subscription lifecycle snapshot");
+  }
+  if (removedPlan && org.stripeSubscriptionId && org.stripeSubscriptionId !== subId &&
+      snapshot.data.some(sub => sub.id === org.stripeSubscriptionId &&
+        ["active", "trialing", "past_due"].includes(sub.status))) {
+    // Deletion of a superseded plan is not a cancellation of the current plan.
+    return false;
+  }
+  if (!deleted && !snapshot.data.some(sub => sub.id === subId)) {
+    throw new Error("Changed subscription not yet visible to reconciliation");
+  }
+  const affected = new Set([
+    ...Object.keys(parseAddonsFromSubscription(obj)),
+    ...Object.keys(parseAddonsFromSubscription(previous ?? {})),
+    ...(removedPlan ? getIncludedAddonsForOrg(removedPlan, org.createdAt) : []),
+  ]);
+  const included = getIncludedAddonsForOrg(removedPlan ? "standard" : org.plan, org.createdAt);
+  const aggregate = new Map<string, number>();
+  let unknownItem = false;
+  for (const sub of snapshot.data) {
+    if ((deleted && sub.id === subId) || !["active", "trialing", "past_due"].includes(sub.status)) continue;
+    for (const item of sub.items.data) {
+      const priceId = typeof item.price === "string" ? item.price : item.price?.id;
+      if (!priceId) { unknownItem = true; continue; }
+      const mapped = getAddonForPriceId(priceId, stripeKey);
+      const metaKey = item.metadata?.["addonKey"];
+      const key = mapped ?? (metaKey && (FLAG_ADDONS.has(metaKey) || QTY_ADDONS.has(metaKey)) ? metaKey : null);
+      if (!key) {
+        if (!getPlanForPriceId(priceId, stripeKey)) unknownItem = true;
+        continue;
+      }
+      const quantity = QTY_ADDONS.has(key) ? item.quantity ?? 1 : 1;
+      if (!Number.isSafeInteger(quantity) || quantity <= 0) throw new Error("Invalid subscription item quantity");
+      aggregate.set(key, (aggregate.get(key) ?? 0) + quantity);
+    }
+  }
+  const { withOrgDb } = await import("@workspace/db");
+  const { activateAddon, deactivateAddon } = await import("../services/addons-service.js");
+  const active = await withOrgDb(orgId, client => client.query<{ addon_key: string }>(
+    "SELECT addon_key FROM org_addons WHERE org_id = $1 AND active = true", [orgId],
+  ));
+  const toRevoke = active.rows.map(row => row.addon_key).filter(key =>
+    !created && affected.has(key) && !included.has(key) && !aggregate.has(key),
+  );
+  if (unknownItem && toRevoke.length) throw new Error("Unmapped Stripe price prevents safe revocation");
+  for (const [key, quantity] of aggregate) {
+    if (affected.has(key) && !included.has(key) && !(await activateAddon(key, orgId, quantity))) {
+      throw new Error("Subscription lifecycle activation failed");
+    }
+  }
+  for (const key of toRevoke) {
+    if (!(await deactivateAddon(key, orgId))) throw new Error("Subscription lifecycle revocation failed");
+  }
+  return true;
+}
+
 function isAddonInvoice(obj: Record<string, unknown>): boolean {
   const details = obj["subscription_details"] as { metadata?: Record<string, unknown> } | undefined;
-  if (isAddonMetadata(details?.metadata)) return true;
+  if (isAddonMetadata(details?.metadata) || isAddonMetadata(invoiceSubscriptionDetails(obj).metadata)) return true;
   if (isAddonMetadata(obj["subscription_metadata"])) return true;
   const lines = (obj["lines"] as { data?: Array<{ metadata?: Record<string, unknown> }> } | undefined)?.data ?? [];
   return lines.some((line) => isAddonMetadata(line?.metadata));
@@ -617,7 +709,7 @@ function conversionStagesFor(type: string, obj: Record<string, unknown>): Conver
     // encaisse par PaymentIntent. Ce n'est pas un essai de plan, et le prendre
     // pour tel verrouillait « essai » sur un prospect qui n'en a jamais eu —
     // definitivement, le funnel ne retenant qu'un jalon par etape.
-    if (isAddonMetadata(obj["metadata"])) return [];
+    if (isDedicatedAddonSubscription(obj)) return [];
     const stages: ConversionStage[] = [];
     // ── `checkout` : le parcours public reel ne cree AUCUNE Checkout Session ──
     //
@@ -1487,12 +1579,34 @@ async function handleStripeWebhook(req: Request, res: Response): Promise<void> {
   }
 
   let standaloneAddonReconciled = false;
+  let standaloneRefundReview = false;
   try {
   // ── Credits IA : remboursement ──────────────────────────────────────────────
   // Point d'insertion volontairement SEPARE du ledger vendeur (case "charge.refunded"
   // ci-dessous, inchange) : retire les credits IA non consommes correspondant au
   // remboursement. No-op si le paiement n'est pas un achat de credits.
   if (event.type === "charge.refunded" || event.type === "refund.created" || event.type === "refund.updated") {
+    // A refund after activation is not equivalent to a failed initial checkout.
+    // Identify known standalone purchases from the durable server-owned claim.
+    // Partial/late/mixed refunds require reconciliation; never cancel or debit
+    // Stripe (or revoke unrelated paid rights) on the basis of the refund alone.
+    const rawIntent = obj["payment_intent"];
+    const refundIntent = typeof rawIntent === "string" ? rawIntent : (rawIntent as { id?: string } | null)?.id;
+    if (refundIntent?.startsWith("pi_") && obj["status"] !== "failed" && obj["status"] !== "canceled") {
+      const { pool: claimPool } = await import("@workspace/db");
+      // PRIVILEGIE VOLONTAIRE: backend-only claims, before refund org resolution.
+      const claimClient = await claimPool.connect();
+      try {
+        const claim = await claimClient.query(
+          "SELECT 1 FROM checkout_subscription_claims WHERE intent_id = $1 AND plan = 'addon_only' LIMIT 1",
+          [refundIntent],
+        );
+        standaloneRefundReview = (claim.rowCount ?? 0) > 0;
+      } finally { claimClient.release(); }
+      if (standaloneRefundReview) {
+        logger.warn("[Webhook] Standalone add-on refund requires entitlement/renewal review");
+      }
+    }
     const { processAiCreditRefundEvent } = await import("../services/ai-credit-refunds.js");
     const { pool: pgPool } = await import("@workspace/db");
     try {
@@ -2358,6 +2472,15 @@ async function handleStripeWebhook(req: Request, res: Response): Promise<void> {
       const newPlan = parsePlanFromSubscription(obj);
       const status = String(obj["status"] || "active");
       const subscriptionMeta = (obj["metadata"] as Record<string, string>) ?? {};
+      if (isDedicatedAddonSubscription(obj)) {
+        if (!orgId) throw new Error("Add-on subscription organization unresolved");
+        await reconcileSubscriptionLifecycle({
+          orgId, stripeKey, obj, deleted: false, created: event.type === "customer.subscription.created",
+          previous: (event.data as { previous_attributes?: Record<string, unknown> }).previous_attributes,
+        });
+        logger.info("[Webhook] Dedicated add-on changed — main subscription untouched");
+        break;
+      }
       const subscriptionAttribution = lireAttributionFunnel(subscriptionMeta);
       {
         const previousStatus = (
@@ -2612,6 +2735,12 @@ async function handleStripeWebhook(req: Request, res: Response): Promise<void> {
     }
 
     case "customer.subscription.deleted": {
+      if (isDedicatedAddonSubscription(obj)) {
+        if (!orgId) throw new Error("Deleted add-on subscription organization unresolved");
+        await reconcileSubscriptionLifecycle({ orgId, stripeKey, obj, deleted: true });
+        store.broadcast({ type: "subscription_status", status: "addon_canceled" }, orgId);
+        break;
+      }
       const deletedMeta = (obj["metadata"] as Record<string, string>) ?? {};
       const deletedAttribution = lireAttributionFunnel(deletedMeta);
       const trialEnd = Number(obj["trial_end"] ?? 0);
@@ -2644,7 +2773,6 @@ async function handleStripeWebhook(req: Request, res: Response): Promise<void> {
       // we do NOT touch the base plan and we only reconcile add-ons against the
       // customer's remaining live subscriptions (fail-open on Stripe errors).
       const deletedIsPlanSub = parsePlanFromSubscription(obj) !== null;
-      const delCustomerId = obj["customer"] ? String(obj["customer"]) : null;
 
       if (deletedIsPlanSub) {
         logger.info({ orgId }, "[Webhook] Plan subscription deleted — downgrading to standard");
@@ -2660,6 +2788,9 @@ async function handleStripeWebhook(req: Request, res: Response): Promise<void> {
         // La periode deja payee est conservee (et rafraichie si Stripe la
         // fournit) : l'acces reste du jusqu'a son terme. Elle n'est jamais
         // remise a NULL ici — ce serait retirer un acces deja paye.
+        if (!(await reconcileSubscriptionLifecycle({
+          orgId, stripeKey, obj, deleted: true, removedPlan: parsePlanFromSubscription(obj) ?? undefined,
+        }))) break;
         const _delPeriodEnd = subPeriodEnd(obj);
         await persistSubscriptionMeta({
           orgId, subscriptionStatus: "canceled", plan: "standard",
@@ -2668,35 +2799,11 @@ async function handleStripeWebhook(req: Request, res: Response): Promise<void> {
           cancelAtPeriodEnd: false, cancelAt: null,
         });
 
-        // Disable all add-ons in org_addons table (base subscription is gone)
-        try {
-          const { pool: pgPool } = await import("@workspace/db");
-          const client = await pgPool.connect();
-          try {
-            await client.query(`UPDATE org_addons SET active = false, updated_at = NOW() WHERE org_id = $1`, [orgId]);
-          } finally { client.release(); }
-        } catch (err) {
-          logger.warn({ err, orgId }, "[Webhook] Failed to deactivate addons after plan subscription deleted");
-        }
-
         store.broadcastPlanUpdate("standard", orgId);
         store.broadcast({ type: "subscription_status", status: "canceled" }, orgId);
-        logger.info({ orgId }, "[Webhook] Plan reset to standard, addons deactivated");
+        logger.info({ orgId }, "[Webhook] Plan reset to standard, affected add-ons reconciled");
       } else {
-        // Add-on-only subscription cancelled: preserve the base plan entitlement.
-        // Deactivate only the add-ons that are no longer present on ANY live
-        // subscription — persistAddonsFromSubscription(reconcileDeactivations=true)
-        // aggregates all remaining live subs and fails open if Stripe is unreachable.
-        logger.info({ orgId, subId: obj["id"] },
-          "[Webhook] Add-on-only subscription deleted — base plan preserved, reconciling add-ons only");
-        await persistAddonsFromSubscription(
-          obj,
-          orgId,
-          delCustomerId,
-          /* reconcileDeactivations */ true,
-          /* skipActivation */ true,
-        );
-        store.broadcast({ type: "subscription_status", status: "addon_canceled" }, orgId);
+        logger.warn("[Webhook] Unclassified deleted subscription — no entitlement mutation");
       }
       break;
     }
@@ -2979,7 +3086,11 @@ async function handleStripeWebhook(req: Request, res: Response): Promise<void> {
       }
 
       // P0-1 + P0-3: persist to DB, no store.me mutation
-      await persistSubscriptionMeta({ orgId, subscriptionStatus: "past_due" });
+      if (!isAddonInvoice(obj)) {
+        await persistSubscriptionMeta({ orgId, subscriptionStatus: "past_due" });
+      } else {
+        logger.info("[Webhook] Add-on invoice failed — main subscription status unchanged");
+      }
       store.broadcast({ type: "payment_failed", attemptCount }, orgId);
 
       // P0-5: load email from DB — never from store.me
@@ -3053,7 +3164,7 @@ async function handleStripeWebhook(req: Request, res: Response): Promise<void> {
     // (the claim guard above will re-process a non-'processed' event), and return
     // 500 so Stripe schedules that retry. No secrets are logged.
     logger.error({ handlerErr, eventId, type: event.type }, "[Webhook] Handler failed — returning 500 for Stripe retry");
-    await markEventStatus("failed");
+    await markEventStatus("failed", standaloneRefundReview ? { reconciliation_required: true, code: "addon_refund_review_required" } : undefined);
     res.status(500).json({ received: false, error: "Webhook processing failed" });
     return;
   }
@@ -3087,6 +3198,7 @@ async function handleStripeWebhook(req: Request, res: Response): Promise<void> {
   });
   await markEventStatus("processed", {
     ...(standaloneAddonReconciled ? { reconciliation_required: false, code: null } : {}),
+    ...(standaloneRefundReview ? { reconciliation_required: true, code: "addon_refund_review_required" } : {}),
     ...(_aiLabStages.length > 0 && _aiLabOccurredAt
       ? { aiLabStages: _aiLabStages, aiLabOccurredAt: _aiLabOccurredAt, aiLabEmitted: false }
       : {}),
