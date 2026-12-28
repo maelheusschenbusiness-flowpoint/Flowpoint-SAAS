@@ -127,19 +127,8 @@
       (function() {
         try {
           var root = document.documentElement;
-          var themeMode = root.dataset.theme || "system";
-          if (themeMode === "system") {
-            try {
-              var savedTheme = window.localStorage.getItem("flowpoint-theme");
-              if (savedTheme === "light" || savedTheme === "dark") {
-                themeMode = savedTheme;
-                root.dataset.theme = themeMode;
-                document.cookie = "flowpoint-theme=" + themeMode + "; path=/; max-age=31536000; SameSite=Lax";
-              }
-            } catch (e) {}
-          }
-          var systemDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-          var resolvedTheme = themeMode === "system" ? (systemDark ? "dark" : "light") : themeMode;
+          root.dataset.theme = "system";
+          var resolvedTheme = window.matchMedia('(prefers-color-scheme: dark)').matches ? "dark" : "light";
           root.classList.toggle("dark", resolvedTheme === "dark");
           root.style.colorScheme = resolvedTheme;
         } catch(e) {}
@@ -151,13 +140,9 @@
       (function() {
         try {
           var root = document.documentElement;
-          var mode = root.dataset.theme || "system";
-          var resolved = mode === "system" ? (root.classList.contains("dark") ? "dark" : "light") : mode;
+          var resolved = root.classList.contains("dark") ? "dark" : "light";
           var landing = document.querySelector("#root .fp2-page");
           if (landing) landing.dataset.theme = resolved;
-          document.querySelectorAll("select[data-theme-picker]").forEach(function(select) {
-            select.value = mode;
-          });
         } catch(e) {}
       })();
     </script>

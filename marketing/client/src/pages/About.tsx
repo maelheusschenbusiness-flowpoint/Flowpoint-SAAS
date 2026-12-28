@@ -121,7 +121,7 @@ export default function About() {
       </section>
 
       {/* Why FlowPoint */}
-      <section className="py-20 bg-slate-50 dark:bg-slate-800/30">
+      <section className="py-20 bg-white dark:bg-slate-800/30">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <motion.div
             initial="hidden"

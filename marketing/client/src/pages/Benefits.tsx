@@ -159,7 +159,7 @@ export default function Benefits() {
         </div>
       </section>
 
-      <section className="py-20 bg-gradient-to-br from-slate-50 via-white to-blue-50/50 dark:from-slate-900 dark:via-slate-900 dark:to-slate-800">
+      <section className="py-20 bg-white dark:bg-gradient-to-br dark:from-slate-900 dark:via-slate-900 dark:to-slate-800">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <motion.h2
             initial="hidden"
@@ -293,7 +293,7 @@ export default function Benefits() {
         </div>
       </section>
 
-      <section className="py-12 bg-gradient-to-br from-blue-600 to-indigo-700 dark:from-slate-900 dark:to-blue-950 text-white">
+      <section className="py-12 bg-white border-t border-slate-200 text-slate-900 dark:border-slate-800 dark:bg-gradient-to-br dark:from-slate-900 dark:to-blue-950 dark:text-white">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
           <motion.div
             initial="hidden"
@@ -307,14 +307,14 @@ export default function Benefits() {
             >
               Ready to discover FlowPoint?
             </motion.h2>
-            <motion.p variants={fadeInUp} className="text-blue-100 mb-8">
+            <motion.p variants={fadeInUp} className="text-slate-600 dark:text-blue-100 mb-8">
               Create a free account and discover the full potential of the platform.
             </motion.p>
             <motion.div variants={fadeInUp} className="flex flex-col items-center">
               <Button
                 size="lg"
                 asChild
-                className="bg-white text-blue-600 border-white rounded-lg py-4 px-6 text-base"
+                className="bg-blue-600 text-white border-blue-600 hover:bg-blue-700 dark:bg-white dark:text-blue-600 dark:border-white dark:hover:bg-blue-50 rounded-lg py-4 px-6 text-base"
               >
                 <a
                   href={EXTERNAL_URL}

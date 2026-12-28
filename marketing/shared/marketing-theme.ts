@@ -32,7 +32,8 @@ export function readMarketingThemeCookie(
 }
 
 export function resolveMarketingThemeMode(
-  cookieHeader: string | undefined,
+  _cookieHeader: string | undefined,
 ): MarketingThemeMode {
-  return readMarketingThemeCookie(cookieHeader) ?? "system";
+  // Legacy preferences no longer override the OS theme.
+  return "system";
 }

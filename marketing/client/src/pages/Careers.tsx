@@ -224,7 +224,7 @@ export default function Careers() {
         </div>
       </section>
 
-      <section className="py-20 bg-gradient-to-br from-blue-600 to-indigo-600 dark:from-slate-900 dark:to-blue-950 text-white">
+      <section className="py-20 bg-white border-t border-slate-200 text-slate-900 dark:border-slate-800 dark:bg-gradient-to-br dark:from-slate-900 dark:to-blue-950 dark:text-white">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
           <motion.div
             initial="hidden"
@@ -238,7 +238,7 @@ export default function Careers() {
             >
               Didn't find the right role?
             </motion.h2>
-            <motion.p variants={fadeInUp} className="text-blue-100 mb-8 max-w-xl mx-auto">
+            <motion.p variants={fadeInUp} className="text-slate-600 dark:text-blue-100 mb-8 max-w-xl mx-auto">
               Send us an open application. We're always interested in meeting talented people.
             </motion.p>
             <motion.button
@@ -251,7 +251,7 @@ export default function Careers() {
                   window.location.assign("/contact");
                 }
               }}
-              className="inline-flex items-center gap-2 bg-white text-blue-600 px-8 py-4 rounded-full font-semibold hover:bg-blue-50 transition-colors"
+              className="inline-flex items-center gap-2 bg-blue-600 text-white border-blue-600 hover:bg-blue-700 dark:bg-white dark:text-blue-600 dark:border-white dark:hover:bg-blue-50 px-8 py-4 rounded-full font-semibold hover:bg-blue-700 dark:hover:bg-blue-50 transition-colors"
             >
               Send my application
             </motion.button>

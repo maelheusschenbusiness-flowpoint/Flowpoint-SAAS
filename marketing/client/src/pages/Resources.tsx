@@ -404,7 +404,7 @@ Every profile has specific needs, but the fundamentals remain the same: centrali
 
       {publishedArticles.length > 0 && (
         <section
-          className="py-16 bg-slate-50 dark:bg-slate-800/20"
+          className="py-16 bg-white dark:bg-slate-800/20"
           aria-labelledby="published-articles-heading"
         >
           <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -612,7 +612,7 @@ Every profile has specific needs, but the fundamentals remain the same: centrali
         </div>
       </section>
 
-      <section className="py-20 bg-gradient-to-br from-blue-600 to-indigo-600 dark:from-slate-900 dark:to-blue-950 text-white">
+      <section className="py-20 bg-white border-t border-slate-200 text-slate-900 dark:border-slate-800 dark:bg-gradient-to-br dark:from-slate-900 dark:to-blue-950 dark:text-white">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
           <motion.div
             initial="hidden"
@@ -626,7 +626,7 @@ Every profile has specific needs, but the fundamentals remain the same: centrali
             >
               Ready to take action?
             </motion.h2>
-            <motion.p variants={fadeInUp} className="text-blue-100 mb-8 max-w-xl mx-auto">
+            <motion.p variants={fadeInUp} className="text-slate-600 dark:text-blue-100 mb-8 max-w-xl mx-auto">
               Create your account for free and apply these best practices today with FlowPoint.
             </motion.p>
             <motion.a
@@ -634,7 +634,7 @@ Every profile has specific needs, but the fundamentals remain the same: centrali
               href="https://app.flowpoint.pro/signin.html"
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-2 bg-white text-blue-600 px-8 py-4 rounded-full font-semibold hover:bg-blue-50 transition-colors"
+              className="inline-flex items-center gap-2 bg-blue-600 text-white border-blue-600 hover:bg-blue-700 dark:bg-white dark:text-blue-600 dark:border-white dark:hover:bg-blue-50 px-8 py-4 rounded-full font-semibold hover:bg-blue-700 dark:hover:bg-blue-50 transition-colors"
             >
               Create my free account
               <ArrowRight className="h-4 w-4" />

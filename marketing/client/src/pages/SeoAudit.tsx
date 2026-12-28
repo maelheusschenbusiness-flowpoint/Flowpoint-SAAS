@@ -234,7 +234,7 @@ export default function SeoAudit() {
         </div>
       </section>
 
-      <section id="product-preview" className="py-20 bg-slate-50 dark:bg-slate-800/20">
+      <section id="product-preview" className="py-20 bg-white dark:bg-slate-800/20">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <motion.div
             initial="hidden"
@@ -291,7 +291,7 @@ export default function SeoAudit() {
         </div>
       </section>
 
-      <section className="py-20 bg-slate-50 dark:bg-slate-800/20">
+      <section className="py-20 bg-white dark:bg-slate-800/20">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="grid lg:grid-cols-2 gap-12 items-center">
             <motion.div
@@ -374,7 +374,7 @@ export default function SeoAudit() {
         </div>
       </section>
 
-      <section className="py-20 bg-blue-50 dark:bg-slate-950">
+      <section className="py-20 bg-white dark:bg-slate-950">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
           <motion.div
             initial="hidden"
@@ -490,7 +490,7 @@ export default function SeoAudit() {
         </div>
       </section>
 
-      <section className="py-20 bg-slate-50 dark:bg-slate-800/20">
+      <section className="py-20 bg-white dark:bg-slate-800/20">
         <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8">
           <motion.div
             initial="hidden"
@@ -522,7 +522,7 @@ export default function SeoAudit() {
         </div>
       </section>
 
-      <section className="py-20 bg-gradient-to-br from-blue-600 to-indigo-700 dark:from-slate-900 dark:to-blue-950 text-white">
+      <section className="py-20 bg-white border-t border-slate-200 text-slate-900 dark:border-slate-800 dark:bg-gradient-to-br dark:from-slate-900 dark:to-blue-950 dark:text-white">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
           <motion.div
             initial="hidden"
@@ -533,7 +533,7 @@ export default function SeoAudit() {
             <motion.h2 variants={fadeInUp} className="text-3xl font-display font-bold mb-4">
               Ready to analyze your site?
             </motion.h2>
-            <motion.p variants={fadeInUp} className="text-blue-100 mb-8 max-w-xl mx-auto">
+            <motion.p variants={fadeInUp} className="text-slate-600 dark:text-blue-100 mb-8 max-w-xl mx-auto">
               Start your FlowPoint trial and turn your SEO analysis into
               priority actions for your business.
             </motion.p>
@@ -541,7 +541,7 @@ export default function SeoAudit() {
               <Button
                 size="lg"
                 asChild
-                className="bg-white text-blue-700 hover:bg-blue-50 border-white"
+                className="bg-blue-600 text-white border-blue-600 hover:bg-blue-700 dark:bg-white dark:text-blue-600 dark:border-white dark:hover:bg-blue-50"
               >
                 <a
                   href={EXTERNAL_URL}

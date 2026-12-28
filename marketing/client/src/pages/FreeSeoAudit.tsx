@@ -203,7 +203,7 @@ export default function FreeSeoAudit() {
           </div>
         </section>
 
-        <section className="bg-slate-50 py-20 dark:bg-slate-800/40">
+        <section className="bg-white py-20 dark:bg-slate-800/40">
           <div className="mx-auto grid max-w-7xl gap-12 px-4 sm:px-6 lg:grid-cols-2 lg:px-8">
             <div>
               <p className="mb-3 text-sm font-semibold uppercase tracking-wider text-blue-700 dark:text-blue-300">
@@ -274,7 +274,7 @@ export default function FreeSeoAudit() {
           </div>
         </section>
 
-        <section className="bg-blue-50 py-16 dark:bg-slate-950">
+        <section className="bg-white py-16 dark:bg-slate-950">
           <div className="mx-auto max-w-4xl px-4 text-center sm:px-6 lg:px-8">
             <h2 className="mb-4 font-display text-3xl font-bold text-slate-900 dark:text-slate-100">
               Start with one page
