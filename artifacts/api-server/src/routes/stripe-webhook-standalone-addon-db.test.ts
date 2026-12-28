@@ -241,17 +241,31 @@ describe("signed subscription lifecycle — independent add-on vs main plan", ()
     expect(await rights(o.orgId)).toEqual([{quantity:1}]);
   });
 
-  it("dedicated cancellation removes the right only when no remaining paid subscription carries it; stale creation cannot reactivate", async () => {
+  it("expired dedicated cancellation removes the right only when no remaining paid subscription carries it; stale creation cannot reactivate", async () => {
     const o = await org(); const f = fixture(o); await setPlan(o.orgId);
     const before = await snapshot(o.orgId);
     await returned(f);
     const original = {...f.subscriptions[0]};
+    f.pi.created -= 31 * 86400;
     f.subscriptions[0].status = "canceled";
     expect((await event(f.subscriptions[0], "customer.subscription.deleted")).status).toBe(200);
     expect(await rights(o.orgId)).toEqual([]);
     expect((await event(original, "customer.subscription.created")).status).toBe(200);
     expect(await rights(o.orgId)).toEqual([]);
     expect(await snapshot(o.orgId)).toEqual(before);
+  });
+
+  it("early prepaid cancellation preserves the month already paid and records a durable review flag", async () => {
+    const o = await org(); const f = fixture(o); await setPlan(o.orgId);
+    const before = await snapshot(o.orgId);
+    await returned(f);
+    f.subscriptions[0].status = "canceled";
+    const id = "evt_early_cancel_"+randomUUID();
+    expect((await event(f.subscriptions[0], "customer.subscription.deleted", id)).status).toBe(200);
+    expect(await rights(o.orgId)).toEqual([{quantity:1}]);
+    expect(await snapshot(o.orgId)).toEqual(before);
+    const review = (await pool.query("SELECT metadata FROM billing_events WHERE stripe_event_id=$1",[id])).rows[0]?.metadata;
+    expect(review).toMatchObject({status:"processed", reconciliation_required:true, code:"addon_prepaid_cancellation_review_required"});
   });
 
   it("mismatched provider customer does not touch either organization", async () => {

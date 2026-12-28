@@ -570,7 +570,7 @@ function isDedicatedAddonSubscription(obj: Record<string, unknown>): boolean {
 async function reconcileSubscriptionLifecycle(args: {
   orgId: string; stripeKey: string; obj: Record<string, unknown>;
   deleted: boolean; removedPlan?: string; previous?: Record<string, unknown>;
-  created?: boolean;
+  created?: boolean; onPrepaidReview?: () => void;
 }): Promise<boolean> {
   const { orgId, stripeKey, obj, deleted, removedPlan, previous, created } = args;
   const customer = typeof obj["customer"] === "string" ? obj["customer"] : null;
@@ -630,10 +630,46 @@ async function reconcileSubscriptionLifecycle(args: {
   const active = await withOrgDb(orgId, client => client.query<{ addon_key: string }>(
     "SELECT addon_key FROM org_addons WHERE org_id = $1 AND active = true", [orgId],
   ));
-  const toRevoke = active.rows.map(row => row.addon_key).filter(key =>
+  let toRevoke = active.rows.map(row => row.addon_key).filter(key =>
     !created && affected.has(key) && !included.has(key) && !aggregate.has(key),
   );
   if (unknownItem && toRevoke.length) throw new Error("Unmapped Stripe price prevents safe revocation");
+  // A first prepaid month and the renewal are separate facts. A cancellation
+  // of a renewal before its paid anchor must NOT immediately remove that month.
+  // Until a durable expiry/reversal worker exists, retain affected existing
+  // rights and flag the event for manual reconciliation (never grant new ones).
+  const canceledSources: Record<string, unknown>[] = snapshot.data
+    .filter(sub => (deleted && sub.id === subId) || !["active", "trialing", "past_due"].includes(sub.status))
+    .map(sub => sub as unknown as Record<string, unknown>);
+  if (deleted && !snapshot.data.some(sub => sub.id === subId)) canceledSources.push(obj);
+  const protectedPrepaid = new Set<string>();
+  for (const source of canceledSources) {
+    const md = source["metadata"] as Record<string, string> | undefined;
+    const origin = md?.["origin_intent"];
+    if (!origin?.startsWith("pi_")) continue;
+    const keys = Object.keys(parseAddonsFromSubscription(source)).filter(key => toRevoke.includes(key));
+    if (!keys.length) continue;
+    // The renewal cannot predate its original payment. Old subscriptions need
+    // no extra provider lookup; recent/unknown dates must prove the paid anchor.
+    const createdAt = Number(source["created"] ?? 0);
+    const now = Math.floor(Date.now() / 1000);
+    if (createdAt > 0 && createdAt + 30 * 86400 <= now) continue;
+    const payment: Stripe.PaymentIntent = await stripe.paymentIntents.retrieve(origin, { expand: ["latest_charge"] });
+    const paymentCustomer = typeof payment.customer === "string" ? payment.customer : payment.customer?.id;
+    if (payment.id !== origin || payment.livemode !== live || paymentCustomer !== customer ||
+        payment.status !== "succeeded" || !Number.isSafeInteger(payment.created) || payment.created <= 0 ||
+        payment.amount_received <= 0) {
+      // Uncertain origin or reversal: retain the existing right for review.
+      keys.forEach(key => protectedPrepaid.add(key));
+      continue;
+    }
+    if (payment.created + 30 * 86400 > now) keys.forEach(key => protectedPrepaid.add(key));
+  }
+  if (protectedPrepaid.size > 0) {
+    args.onPrepaidReview?.();
+    toRevoke = toRevoke.filter(key => !protectedPrepaid.has(key));
+    logger.warn("[Webhook] First prepaid month preserved — expiry/reversal review required");
+  }
   for (const [key, quantity] of aggregate) {
     if (affected.has(key) && !included.has(key) && !(await activateAddon(key, orgId, quantity))) {
       throw new Error("Subscription lifecycle activation failed");
@@ -1580,6 +1616,8 @@ async function handleStripeWebhook(req: Request, res: Response): Promise<void> {
 
   let standaloneAddonReconciled = false;
   let standaloneRefundReview = false;
+  let standalonePrepaidReview = false;
+  const markPrepaidReview = () => { standalonePrepaidReview = true; };
   try {
   // ── Credits IA : remboursement ──────────────────────────────────────────────
   // Point d'insertion volontairement SEPARE du ledger vendeur (case "charge.refunded"
@@ -2476,6 +2514,7 @@ async function handleStripeWebhook(req: Request, res: Response): Promise<void> {
         if (!orgId) throw new Error("Add-on subscription organization unresolved");
         await reconcileSubscriptionLifecycle({
           orgId, stripeKey, obj, deleted: false, created: event.type === "customer.subscription.created",
+          onPrepaidReview: markPrepaidReview,
           previous: (event.data as { previous_attributes?: Record<string, unknown> }).previous_attributes,
         });
         logger.info("[Webhook] Dedicated add-on changed — main subscription untouched");
@@ -2737,7 +2776,7 @@ async function handleStripeWebhook(req: Request, res: Response): Promise<void> {
     case "customer.subscription.deleted": {
       if (isDedicatedAddonSubscription(obj)) {
         if (!orgId) throw new Error("Deleted add-on subscription organization unresolved");
-        await reconcileSubscriptionLifecycle({ orgId, stripeKey, obj, deleted: true });
+        await reconcileSubscriptionLifecycle({ orgId, stripeKey, obj, deleted: true, onPrepaidReview: markPrepaidReview });
         store.broadcast({ type: "subscription_status", status: "addon_canceled" }, orgId);
         break;
       }
@@ -2790,6 +2829,7 @@ async function handleStripeWebhook(req: Request, res: Response): Promise<void> {
         // remise a NULL ici — ce serait retirer un acces deja paye.
         if (!(await reconcileSubscriptionLifecycle({
           orgId, stripeKey, obj, deleted: true, removedPlan: parsePlanFromSubscription(obj) ?? undefined,
+          onPrepaidReview: markPrepaidReview,
         }))) break;
         const _delPeriodEnd = subPeriodEnd(obj);
         await persistSubscriptionMeta({
@@ -3164,7 +3204,7 @@ async function handleStripeWebhook(req: Request, res: Response): Promise<void> {
     // (the claim guard above will re-process a non-'processed' event), and return
     // 500 so Stripe schedules that retry. No secrets are logged.
     logger.error({ handlerErr, eventId, type: event.type }, "[Webhook] Handler failed — returning 500 for Stripe retry");
-    await markEventStatus("failed", standaloneRefundReview ? { reconciliation_required: true, code: "addon_refund_review_required" } : undefined);
+    await markEventStatus("failed", standaloneRefundReview ? { reconciliation_required: true, code: "addon_refund_review_required" } : standalonePrepaidReview ? { reconciliation_required: true, code: "addon_prepaid_cancellation_review_required" } : undefined);
     res.status(500).json({ received: false, error: "Webhook processing failed" });
     return;
   }
@@ -3199,6 +3239,7 @@ async function handleStripeWebhook(req: Request, res: Response): Promise<void> {
   await markEventStatus("processed", {
     ...(standaloneAddonReconciled ? { reconciliation_required: false, code: null } : {}),
     ...(standaloneRefundReview ? { reconciliation_required: true, code: "addon_refund_review_required" } : {}),
+    ...(standalonePrepaidReview ? { reconciliation_required: true, code: "addon_prepaid_cancellation_review_required" } : {}),
     ...(_aiLabStages.length > 0 && _aiLabOccurredAt
       ? { aiLabStages: _aiLabStages, aiLabOccurredAt: _aiLabOccurredAt, aiLabEmitted: false }
       : {}),
