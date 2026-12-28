@@ -14,7 +14,7 @@ import { injectMetadata } from "../server/seo-metadata";
 // source import: the homepage imports stylesheets that tsx cannot load.
 // Run: npm run build && npx tsx --test scripts/public-content-rendering.test.tsx
 const { render } = createRequire(import.meta.url)("../dist/server/entry-server.cjs") as {
-  render: (url: string, language?: string) => string;
+  render: (url: string, language?: string, themeMode?: "system" | "light" | "dark") => string;
 };
 const publicRoutes = [
   "/",
@@ -68,24 +68,19 @@ for (const route of publicRoutes) {
   });
 }
 
-test("every public route renders English SSR with the selected theme control", () => {
+test("every public route renders English SSR without a manual theme control", () => {
   for (const route of allPublicRoutes) {
-    const html = render(route, "en", "dark");
+    const html = render(route, "en", "system");
     assert.match(html, /<h1\b/, `${route} must render its primary heading`);
     assert.equal(
       (html.match(/<h1\b/g) ?? []).length,
       1,
       `${route} must have exactly one primary heading`,
     );
-    assert.match(html, /data-testid="theme-picker"/, `${route} must expose the theme selector`);
-    assert.match(
-      html,
-      /<option value="dark" selected/,
-      `${route} must render the selected dark theme`,
-    );
+    assert.doesNotMatch(html, /data-testid="theme-picker"|data-theme-picker/, `${route} must not expose a manual theme selector`);
 
-    const document = injectMetadata(clientTemplate, route, "en", "dark");
-    assert.match(document, /<html lang="en" data-theme="dark">/, `${route} document language/theme`);
+    const document = injectMetadata(clientTemplate, route, "en", "system");
+    assert.match(document, /<html lang="en" data-theme="system">/, `${route} document language/theme`);
     assert.match(document, /<meta name="description"/, `${route} SEO description`);
   }
 });

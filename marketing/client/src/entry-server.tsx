@@ -7,12 +7,12 @@ import type { MarketingThemeMode } from "@shared/marketing-theme";
 export function render(
   url: string,
   language = "en",
-  themeMode: MarketingThemeMode = "system",
+  _themeMode: MarketingThemeMode = "system",
 ): string {
   return renderToString(
     <Router ssrPath={url}>
       <MarketingLanguageContext.Provider value={language}>
-        <App initialThemeMode={themeMode} />
+        <App />
       </MarketingLanguageContext.Provider>
     </Router>
   );

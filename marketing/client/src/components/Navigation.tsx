@@ -2,7 +2,6 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Menu, X, Zap } from "lucide-react";
 import { LanguagePicker } from "@/components/LanguagePicker";
-import { ThemePicker } from "@/components/ThemePicker";
 import { trackSignupCta } from "@/lib/analytics";
 
 const EXTERNAL_URL = "https://app.flowpoint.pro/signin.html";
@@ -78,7 +77,7 @@ export function Navigation({
 
   return (
     <>
-      <nav className={`fixed w-full z-50 backdrop-blur-lg border-b ${isLanding ? "bg-slate-950/95 border-slate-800" : "bg-white/90 dark:bg-slate-900/90 border-gray-100 dark:border-slate-700"}`}>
+      <nav className={`fixed w-full z-50 backdrop-blur-lg border-b ${isLanding ? "bg-white/90 dark:bg-slate-950/95 border-slate-200 dark:border-slate-800" : "bg-white/90 dark:bg-slate-900/90 border-gray-100 dark:border-slate-700"}`}>
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex justify-between h-20 items-center">
             
@@ -87,7 +86,7 @@ export function Navigation({
                 <Zap className="h-6 w-6" />
               </div>
               <span
-                className={`font-display font-bold text-2xl ${isLanding ? "text-white" : "text-slate-900 dark:text-white"} tracking-tight ${isLanding || useEnglishCopy ? "notranslate" : ""}`}
+                className={`font-display font-bold text-2xl ${isLanding ? "text-slate-900 dark:text-white" : "text-slate-900 dark:text-white"} tracking-tight ${isLanding || useEnglishCopy ? "notranslate" : ""}`}
                 translate={isLanding || useEnglishCopy ? "no" : undefined}
               >
                 {isLanding || useEnglishCopy ? "FlowPoint" : "Flowpoint"}
@@ -100,13 +99,12 @@ export function Navigation({
                   key={link.name}
                   href={link.href}
                   onClick={link.anchor ? (e) => { e.preventDefault(); scrollToAnchor(link.anchor!); } : undefined}
-                  className={`inline-flex min-h-11 items-center ${isLanding ? "text-slate-300 hover:text-blue-300" : "text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-400"} font-medium transition-colors`}
+                  className={`inline-flex min-h-11 items-center ${isLanding ? "text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-300" : "text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-400"} font-medium transition-colors`}
                 >
                   {link.name}
                 </a>
               ))}
               <LanguagePicker />
-              <ThemePicker className="h-10 rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200" />
               <div className="flex flex-row items-center gap-2">
                 <Button
                   asChild
@@ -126,10 +124,9 @@ export function Navigation({
 
             <div className="md:hidden flex items-center gap-2">
               <LanguagePicker />
-              <ThemePicker className="h-10 max-w-24 rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200" />
               <button
                 onClick={() => setIsOpen(!isOpen)}
-                className={`min-h-11 min-w-11 p-2 ${isLanding ? "text-slate-300 hover:text-blue-300" : "text-slate-600 dark:text-slate-300 hover:text-blue-600"}`}
+                className={`min-h-11 min-w-11 p-2 ${isLanding ? "text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-300" : "text-slate-600 dark:text-slate-300 hover:text-blue-600"}`}
                 aria-label={
                   isOpen
                     ? useEnglishCopy ? "Close menu" : "Fermer le menu"
@@ -144,13 +141,13 @@ export function Navigation({
         </div>
 
         {isOpen && (
-          <div className={`md:hidden border-b ${isLanding ? "bg-slate-950 border-slate-800" : "bg-white dark:bg-slate-900 border-gray-100 dark:border-slate-700"}`}>
+          <div className={`md:hidden border-b ${isLanding ? "bg-white dark:bg-slate-950 border-slate-200 dark:border-slate-800" : "bg-white dark:bg-slate-900 border-gray-100 dark:border-slate-700"}`}>
             <div className="px-4 pt-2 pb-6 space-y-2">
               {navLinks.map((link) => (
                 <a
                   key={link.name}
                   href={link.href}
-                  className={`flex min-h-11 items-center px-3 py-2 text-base font-medium rounded-md transition-colors ${isLanding ? "text-slate-300 hover:text-blue-300 hover:bg-slate-800" : "text-slate-600 dark:text-slate-300 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-slate-800"}`}
+                  className={`flex min-h-11 items-center px-3 py-2 text-base font-medium rounded-md transition-colors ${isLanding ? "text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-300 hover:bg-blue-50 dark:hover:bg-slate-800" : "text-slate-600 dark:text-slate-300 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-slate-800"}`}
                   onClick={(e) => {
                     setIsOpen(false);
                     if (link.anchor) {
@@ -167,7 +164,7 @@ export function Navigation({
                   <a
                     key={link.name}
                     href={link.href}
-                  className={`flex min-h-11 items-center px-3 py-2 text-base font-medium rounded-md transition-colors ${isLanding ? "text-slate-300 hover:text-blue-300 hover:bg-slate-800" : "text-slate-600 dark:text-slate-300 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-slate-800"}`}
+                  className={`flex min-h-11 items-center px-3 py-2 text-base font-medium rounded-md transition-colors ${isLanding ? "text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-300 hover:bg-blue-50 dark:hover:bg-slate-800" : "text-slate-600 dark:text-slate-300 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-slate-800"}`}
                     onClick={() => setIsOpen(false)}
                   >
                     {link.name}

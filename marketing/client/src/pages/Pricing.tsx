@@ -311,7 +311,7 @@ export default function Pricing() {
         </div>
       </section>
 
-      <section className="py-12 bg-gradient-to-br from-blue-600 to-indigo-700 dark:from-slate-900 dark:to-blue-950 text-white">
+      <section className="py-12 bg-white border-t border-slate-200 text-slate-900 dark:border-slate-800 dark:bg-gradient-to-br dark:from-slate-900 dark:to-blue-950 dark:text-white">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
           <motion.div
             initial="hidden"
@@ -325,14 +325,14 @@ export default function Pricing() {
             >
               Start your 14-day trial
             </motion.h2>
-            <motion.p variants={fadeInUp} className="text-blue-100 mb-8">
+            <motion.p variants={fadeInUp} className="text-slate-600 dark:text-blue-100 mb-8">
               Create your account in minutes and explore all FlowPoint features free for 14 days.
             </motion.p>
             <motion.div variants={fadeInUp}>
               <Button
                 size="lg"
                 asChild
-                className="bg-white text-blue-600 border-white rounded-lg px-8 py-5 text-lg"
+                className="bg-blue-600 text-white border-blue-600 hover:bg-blue-700 dark:bg-white dark:text-blue-600 dark:border-white dark:hover:bg-blue-50 rounded-lg px-8 py-5 text-lg"
               >
                 <a
                   href={EXTERNAL_URL}

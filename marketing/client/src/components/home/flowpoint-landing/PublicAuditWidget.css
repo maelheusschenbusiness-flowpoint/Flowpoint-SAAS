@@ -174,3 +174,37 @@
   .fp-audit *::before,
   .fp-audit *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; transition-duration: .01ms !important; }
 }
+
+/* The free audit is light before submission, including validation and quota messages. */
+html:not(.dark) .fp-audit:not(.fp-audit--active) {
+  --audit-bg: #fff;
+  --audit-panel: #fff;
+  --audit-panel-raised: #fff;
+  --audit-line: #d5deeb;
+  --audit-ink: #182a42;
+  --audit-muted: #435670;
+  --audit-dim: #5a6c85;
+  --audit-blue: #2a56c6;
+  color: var(--audit-ink);
+  background: #fff;
+}
+html:not(.dark) .fp-audit:not(.fp-audit--active) .fp-audit__panel {
+  background: #fff;
+  border-color: var(--audit-line);
+  box-shadow: 0 18px 44px rgba(35, 54, 86, .10);
+}
+html:not(.dark) .fp-audit:not(.fp-audit--active) .fp-audit__form label,
+html:not(.dark) .fp-audit:not(.fp-audit--active) .fp-audit__input-wrap input { color: var(--audit-ink); }
+html:not(.dark) .fp-audit:not(.fp-audit--active) .fp-audit__input-wrap {
+  background: #fff;
+  border-color: var(--audit-line);
+  color: var(--audit-dim);
+}
+html:not(.dark) .fp-audit:not(.fp-audit--active) .fp-audit__privacy-note,
+html:not(.dark) .fp-audit:not(.fp-audit--active) .fp-audit__trust,
+html:not(.dark) .fp-audit:not(.fp-audit--active) .fp-audit__quota { color: var(--audit-muted); }
+html:not(.dark) .fp-audit:not(.fp-audit--active) .fp-audit__quota.is-exhausted { color: #8a5300; }
+html:not(.dark) .fp-audit:not(.fp-audit--active) .fp-audit__quota a,
+html:not(.dark) .fp-audit:not(.fp-audit--active) .fp-audit__eyebrow,
+html:not(.dark) .fp-audit:not(.fp-audit--active) .fp-audit__trust svg { color: #2a56c6; }
+html:not(.dark) .fp-audit:not(.fp-audit--active) .fp-audit__message--error { color: #b42318; background: #fff5f5; border-color: #efb3b0; }

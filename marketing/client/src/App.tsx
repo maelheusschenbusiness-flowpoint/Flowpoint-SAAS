@@ -10,10 +10,7 @@ import { GoogleAnalytics } from "@/components/GoogleAnalytics";
 import { FunnelTracking } from "@/components/FunnelTracking";
 import { ApolloTracker } from "@/components/ApolloTracker";
 import { ThemeProvider } from "@/components/ThemeProvider";
-import {
-  normalizeMarketingThemeMode,
-  type MarketingThemeMode,
-} from "@shared/marketing-theme";
+
 import { ScrollRestoration } from "@/components/ScrollRestoration";
 
 const ANALYTICS_DISABLED = import.meta.env.VITE_ANALYTICS_DISABLED === "true";
@@ -99,12 +96,7 @@ function GoogleTranslateLoader() {
   return null;
 }
 
-function App({ initialThemeMode }: { initialThemeMode?: MarketingThemeMode } = {}) {
-  const themeMode = initialThemeMode ??
-    (typeof document === "undefined"
-      ? "system"
-      : normalizeMarketingThemeMode(document.documentElement.dataset.theme) ?? "system");
-
+function App() {
   useEffect(() => {
     captureMarketingAttribution();
     getActiveFpLid();
@@ -112,7 +104,7 @@ function App({ initialThemeMode }: { initialThemeMode?: MarketingThemeMode } = {
   }, []);
 
   return (
-    <ThemeProvider initialMode={themeMode}>
+    <ThemeProvider>
       <QueryClientProvider client={queryClient}>
         <TooltipProvider>
           <Toaster />

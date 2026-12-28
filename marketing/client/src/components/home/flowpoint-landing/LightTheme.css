@@ -1,0 +1,80 @@
+/* White surfaces for the public site. Loaded after the original landing styles
+   so the legacy navy sections cannot leak into the light OS theme. */
+.fp2-page[data-theme="light"] {
+  --bg: #fff;
+  --bg-2: #fff;
+  --bg-3: #fff;
+  --surface: #fff;
+  --surface-2: #fff;
+  --ink: #203650;
+  --muted: #52657e;
+  --muted-2: #62748b;
+  background: #fff;
+  color: var(--ink);
+}
+.fp2-page[data-theme="light"] .fp2-header {
+  background: #fff;
+  border-color: #e2e8f0;
+}
+.fp2-page[data-theme="light"] .fp2-hero,
+.fp2-page[data-theme="light"] .fp2-integrations,
+.fp2-page[data-theme="light"] .fp2-premium-ai,
+.fp2-page[data-theme="light"] .fp2-premium-team,
+.fp2-page[data-theme="light"] .fp2-premium-security,
+.fp2-page[data-theme="light"] .fp2-signal-section,
+.fp2-page[data-theme="light"] .fp2-footer {
+  background: #fff;
+}
+.fp2-page[data-theme="light"] .fp2-hero::before,
+.fp2-page[data-theme="light"] .fp2-hero-grid {
+  opacity: 0;
+}
+.fp2-page[data-theme="light"] .fp2-current-body > div,
+.fp2-page[data-theme="light"] .fp2-current-body > div > section,
+.fp2-page[data-theme="light"] .fp2-current-body > div > section.fp2-current-benefits,
+.fp2-page[data-theme="light"] .fp2-current-control-band,
+.fp2-page[data-theme="light"] .fp2-current-faq {
+  background: #fff !important;
+  color: #203650 !important;
+}
+.fp2-page[data-theme="light"] .fp2-results-feature {
+  color: #203650;
+  border-color: #d5deea;
+  background: #fff;
+  box-shadow: 0 18px 42px rgb(40 58 84 / 8%);
+}
+.fp2-page[data-theme="light"] .fp2-results-feature-top,
+.fp2-page[data-theme="light"] .fp2-results-feature-content > span { color: #536d96; }
+.fp2-page[data-theme="light"] .fp2-results-feature-top svg { color: #4567ad; }
+.fp2-page[data-theme="light"] .fp2-results-feature-content h3 { color: #203650; }
+.fp2-page[data-theme="light"] .fp2-results-feature-content p { color: #52657e; }
+.fp2-page[data-theme="light"] .fp2-results-signal-strip { border-color: #d5deea; }
+.fp2-page[data-theme="light"] .fp2-results-signal-strip span {
+  color: #405873;
+  border-color: #d5deea;
+  background: #fff;
+}
+.fp2-page[data-theme="light"] .fp2-dash-bar,
+.fp2-page[data-theme="light"] .fp2-dash-side,
+.fp2-page[data-theme="light"] .fp2-chart-card,
+.fp2-page[data-theme="light"] .fp2-action-card,
+.fp2-page[data-theme="light"] .fp2-signal-sources,
+.fp2-page[data-theme="light"] .fp2-insight-panel,
+.fp2-page[data-theme="light"] .fp2-security-table,
+.fp2-page[data-theme="light"] .fp2-security-table-note,
+.fp2-page[data-theme="light"] .fp2-premium-security-stamp,
+.fp2-page[data-theme="light"] .fp2-premium-config,
+.fp2-page[data-theme="light"] .fp2-premium-caveat {
+  background: #fff;
+}
+.fp2-page[data-theme="light"] .fp2-premium-panel-title > span {
+  border-color: #d4dfef;
+  background: #eef4ff;
+  color: #4567ad;
+}
+.fp2-page[data-theme="light"] .fp2-animated-chart {
+  background: repeating-linear-gradient(to bottom, transparent 0, transparent 42px, #dce4ed 43px, transparent 44px);
+}
+@media (max-width: 640px) {
+  .fp2-page[data-theme="light"] .fp2-nav { background: #fff; }
+}

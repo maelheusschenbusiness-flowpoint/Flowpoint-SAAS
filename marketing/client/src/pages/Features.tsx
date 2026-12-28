@@ -712,7 +712,7 @@ export default function Features() {
       </section>
 
       {/* Platform features */}
-      <section className="py-24 bg-slate-50 dark:bg-slate-800/20">
+      <section className="py-24 bg-white dark:bg-slate-800/20">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <motion.div initial="hidden" whileInView="visible" viewport={{ once: true }} variants={stagger} className="text-center mb-16">
             <motion.div variants={fadeInUp} className="mb-4">
@@ -760,7 +760,7 @@ export default function Features() {
       </section>
 
       {/* For Agencies Strip — La plateforme des agences digitales */}
-      <section id="agencies" className="py-20 bg-blue-50 dark:bg-slate-800">
+      <section id="agencies" className="py-20 bg-white dark:bg-slate-800">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <motion.div initial="hidden" whileInView="visible" viewport={{ once: true }} variants={stagger}>
             <motion.div variants={fadeInUp} className="text-center mb-12">
@@ -848,7 +848,7 @@ export default function Features() {
       </section>
 
       {/* CTA */}
-      <section className="py-12 bg-gradient-to-br from-blue-600 to-indigo-700 dark:from-slate-900 dark:to-blue-950 text-white">
+      <section className="py-12 bg-white border-t border-slate-200 text-slate-900 dark:border-slate-800 dark:bg-gradient-to-br dark:from-slate-900 dark:to-blue-950 dark:text-white">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
           <motion.div
             initial="hidden"
@@ -862,14 +862,14 @@ export default function Features() {
             >
               Ready to discover FlowPoint?
             </motion.h2>
-            <motion.p variants={fadeInUp} className="text-blue-100 mb-8">
+            <motion.p variants={fadeInUp} className="text-slate-600 dark:text-blue-100 mb-8">
               Create a free account and discover the full potential of the platform.
             </motion.p>
             <motion.div variants={fadeInUp}>
               <Button
                 size="lg"
                 asChild
-                className="bg-white text-blue-600 border-white rounded-lg py-4 px-6 text-base"
+                className="bg-blue-600 text-white border-blue-600 hover:bg-blue-700 dark:bg-white dark:text-blue-600 dark:border-white dark:hover:bg-blue-50 rounded-lg py-4 px-6 text-base"
               >
                 <a
                   href={EXTERNAL_URL}
