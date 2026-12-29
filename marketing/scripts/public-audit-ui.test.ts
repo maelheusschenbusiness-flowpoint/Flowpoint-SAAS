@@ -95,3 +95,15 @@ test("homepage hero glow stays within the viewport", () => {
   assert.ok(heroGlow, "the hero glow should remain defined");
   assert.match(heroGlow, /\bright:\s*0(?:px)?\s*;/);
 });
+
+test("marketing pricing does not advertise unavailable or extra products as included", () => {
+  assert.doesNotMatch(pricingSource, /"Custom domain"|"Unlimited AI Missions"|"Revenue Leak AI"|"Advanced AI reports"|"Local visibility heatmaps"/);
+  assert.match(pricingSource, /"1,000 SEO audits per month"/);
+  assert.match(pricingSource, /"10,000,000 AI credits per month"/);
+  const preview = readFileSync("client/public/dashboard-preview/dashboard.js", "utf8");
+  const sso = preview.split("\n").find(line => line.includes("{ key:'ssoEnterprise'"));
+  assert.ok(sso);
+  assert.doesNotMatch(sso, /OIDC|SCIM/);
+  assert.match(sso, /SAML 2\.0/);
+  assert.match(preview, /SSO SAML \(add-on\)/);
+});

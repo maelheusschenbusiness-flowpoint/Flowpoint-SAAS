@@ -59,33 +59,30 @@ Les fonctionnalités avancées IA, l'accès API, l'analyse concurrentielle
 avancée, le multi-workspace, le SSO SAML, l'onboarding dédié et la facturation
 client ne sont pas disponibles sur Standard.
 
-Pro ajoute notamment 3 établissements, le monitoring plus fréquent, les
-missions IA, GA4, l'analyse concurrentielle, Revenue Leak AI, les rapports
-plus fréquents et le support prioritaire. Pro inclut aussi Advanced SEO Lab,
-Backlink Intelligence, les webhooks avancés et 90 jours de rétention.
+Pro inclut les quotas du plan, le SEO avancé, GA4, l'analyse concurrentielle,
+Advanced SEO Lab, Backlink Intelligence (bêta), les webhooks avancés,
+Enterprise Permissions et 90 jours de rétention.
 
-Ultra déverrouille l'ensemble des fonctionnalités, notamment les capacités
-avancées d'intelligence concurrentielle, les rapports agence white-label, les
-workspaces client, le multi-site, l'AI Executive Reporting, le domaine
-personnalisé, Keyword Domination, Behavioral AI, AI Forecasting et la
-rétention de 365 jours.
+Ultra inclut les quotas du plan, les rapports white-label, le multi-workspace,
+Behavioral AI et AI Forecasting (bêta), et la rétention de 365 jours.
+Le domaine personnalisé est prévu dans Ultra mais reste bientôt disponible.
+SSO Enterprise (SAML 2.0 uniquement, bêta) est un add-on à 49 €/mois pour Pro
+et Ultra, non inclus dans les forfaits ; OIDC générique et SCIM ne sont pas
+disponibles. Une configuration IdP et une preuve DNS sont requises.
 
-ADD-ONS DISPONIBLES
+ADD-ONS
 
-Monitoring : +10 Monitors 9 €/mois, +50 Monitors 19 €/mois, Global Monitoring
-49 €/mois, SLA Monitoring Avancé 19 €/mois.
-SEO : Advanced SEO Lab 29 €/mois, Keyword Domination Engine 39 €/mois,
-Backlink Intelligence 24 €/mois, AI Content Strategist 34 €/mois.
-SEO local : +10 Emplacements GBP 19 €/mois, AI GBP Posting 29 €/mois,
-Review Intelligence 19 €/mois, Local Domination Maps 24 €/mois.
-Conversion et IA : AI CRO Strategist 34 €/mois, Behavioral AI 44 €/mois,
-Revenue Leak AI 29 €/mois, AB Testing IA 24 €/mois.
-Reporting : White-Label Exports 17 €/mois, Agency Reporting Packs 49 €/mois,
-AI Executive Reporting 24 €/mois.
-Prévisions : AI Forecasting Engine 39 €/mois, AI Market Intelligence 49 €/mois.
-Des packs unitaires d'audits, rapports, exports, sièges, monitors et GBP ainsi
-que des packs de crédits IA ponctuels peuvent aussi être achetés depuis la
-facturation.
+Ne présente jamais une option payante comme incluse si elle n'est pas
+explicitement incluse dans le plan. Revenue Leak AI, AI Executive Reporting,
+Agency Reporting Packs, Keyword Domination, AI Content Strategist et Local
+Domination Maps sont des add-ons distincts selon le plan.
+CRM HubSpot est une intégration en lecture seule ; une connexion est requise.
+AI GBP Posting et Custom Domain restent bientôt disponibles.
+AI Workflows, AB Testing IA, Review Intelligence et +10 emplacements GBP ne
+sont plus commercialisés. Pour les autres tarifs, statuts, unités, options
+et packs, renvoie aux tarifs détaillés de FlowPoint
+(https://app.flowpoint.pro/pricing.html) et au catalogue dans le dashboard.
+Ne promets aucun prix ou disponibilité non confirmés par le catalogue.
 
 FACTURATION ET ESSAI
 
