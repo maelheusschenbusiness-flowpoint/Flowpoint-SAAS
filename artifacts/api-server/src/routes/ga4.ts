@@ -14,7 +14,7 @@ import {
   setStoredProperty,
   getGA4ConnectionStatus,
 } from "../services/ga4-service.js";
-import { pool } from "@workspace/db";
+import { orgScopedDb } from "../lib/org-scoped-queryable.js";
 import { logger } from "../lib/logger.js";
 
 const router = Router();
@@ -78,7 +78,7 @@ async function resolveProperty(
   req: Request,
   orgId: string
 ): Promise<string | null> {
-  const stored    = await getStoredProperty(orgId);
+  const stored    = await getStoredProperty(orgId, orgScopedDb(orgId));
   const storedPid = stored?.propertyId ?? null;
 
   const clientPid = (req.query["propertyId"] as string | undefined)?.trim() ||
@@ -138,8 +138,8 @@ function handleRouteError(res: Response, e: unknown, label: string): void {
 router.get("/ga4/status", async (req: Request, res: Response) => {
   try {
     const orgId = getOrgId(req);
-    const { connected, discovering } = await getGA4ConnectionStatus(orgId);
-    const stored = connected ? await getStoredProperty(orgId) : null;
+    const { connected, discovering } = await getGA4ConnectionStatus(orgId, orgScopedDb(orgId));
+    const stored = connected ? await getStoredProperty(orgId, orgScopedDb(orgId)) : null;
     res.json({
       ok: true,
       connected,
@@ -157,7 +157,7 @@ router.get("/ga4/status", async (req: Request, res: Response) => {
 router.get("/ga4/accounts", async (req: Request, res: Response) => {
   try {
     const orgId    = getOrgId(req);
-    const accounts = await listGA4Accounts(orgId);
+    const accounts = await listGA4Accounts(orgId, orgScopedDb(orgId));
     res.json({ ok: true, accounts });
   } catch (e) {
     handleRouteError(res, e, "/ga4/accounts");
@@ -170,7 +170,7 @@ router.get("/ga4/properties", async (req: Request, res: Response) => {
   try {
     const orgId      = getOrgId(req);
     const { accountId } = req.query as { accountId?: string };
-    const properties = await listGA4Properties(accountId ?? "", orgId);
+    const properties = await listGA4Properties(accountId ?? "", orgId, orgScopedDb(orgId));
     res.json({ ok: true, properties });
   } catch (e) {
     handleRouteError(res, e, "/ga4/properties");
@@ -187,9 +187,9 @@ router.post("/ga4/property", async (req: Request, res: Response) => {
       res.status(400).json({ ok: false, error: "propertyId is required" });
       return;
     }
-    await setStoredProperty(orgId, propertyId.trim(), propertyName || propertyId.trim());
+    await setStoredProperty(orgId, propertyId.trim(), propertyName || propertyId.trim(), orgScopedDb(orgId));
     // Re-enable product flag when user explicitly sets a property
-    pool.query(
+    orgScopedDb(orgId).query(
       `INSERT INTO google_product_connections (org_id, product, connected, updated_at)
        VALUES ($1,'ga4',true,NOW())
        ON CONFLICT (org_id, product) DO UPDATE SET connected=true, updated_at=NOW()`,
@@ -213,7 +213,7 @@ router.get("/ga4/overview", async (req: Request, res: Response) => {
       return;
     }
     const { startDate, endDate } = daysToRange(days);
-    const data = await getGA4Overview(orgId, startDate, endDate);
+    const data = await getGA4Overview(orgId, startDate, endDate, orgScopedDb(orgId));
     const isEmpty = !data.rows?.length && !data.totals?.length;
     res.json({
       ok: true,
@@ -239,7 +239,7 @@ router.get("/ga4/realtime", async (req: Request, res: Response) => {
       res.status(400).json({ ok: false, error: "No GA4 property configured." });
       return;
     }
-    const data = await getGA4Realtime(orgId);
+    const data = await getGA4Realtime(orgId, orgScopedDb(orgId));
     res.json({
       ok: true,
       propertyId: pid,
@@ -261,7 +261,7 @@ router.get(["/ga4/sources", "/ga4/traffic-sources"], async (req: Request, res: R
     const pid   = await resolveProperty(req, orgId);
     if (!pid) { res.status(400).json({ ok: false, error: "No GA4 property configured." }); return; }
     const { startDate, endDate } = daysToRange(days);
-    const data = await getGA4Sources(orgId, startDate, endDate);
+    const data = await getGA4Sources(orgId, startDate, endDate, orgScopedDb(orgId));
     const isEmpty = !data.rows?.length;
     res.json({
       ok: true,
@@ -284,7 +284,7 @@ async function handlePagesRequest(req: Request, res: Response): Promise<void> {
     const pid   = await resolveProperty(req, orgId);
     if (!pid) { res.status(400).json({ ok: false, error: "No GA4 property configured." }); return; }
     const { startDate, endDate } = daysToRange(days);
-    const data = await getGA4Pages(orgId, startDate, endDate);
+    const data = await getGA4Pages(orgId, startDate, endDate, orgScopedDb(orgId));
     const isEmpty = !data.rows?.length;
     res.json({
       ok: true,
@@ -308,7 +308,7 @@ async function handleFunnelsRequest(req: Request, res: Response): Promise<void> 
     const orgId = getOrgId(req);
     const pid   = await resolveProperty(req, orgId);
     if (!pid) { res.status(400).json({ ok: false, error: "No GA4 property configured." }); return; }
-    const data = await getGA4Funnels(orgId);
+    const data = await getGA4Funnels(orgId, orgScopedDb(orgId));
     const isEmpty = !data.landingPages?.rows?.length && !data.conversionPaths?.rows?.length;
     res.json({
       ok: true,
@@ -333,7 +333,7 @@ router.get("/ga4/conversions", async (req: Request, res: Response) => {
     const pid   = await resolveProperty(req, orgId);
     if (!pid) { res.status(400).json({ ok: false, error: "No GA4 property configured." }); return; }
     const { startDate, endDate } = daysToRange(days);
-    const data = await getGA4Conversions(orgId, startDate, endDate);
+    const data = await getGA4Conversions(orgId, startDate, endDate, orgScopedDb(orgId));
     const isEmpty = !data.rows?.length;
     res.json({
       ok: true,
@@ -356,7 +356,7 @@ router.get("/ga4/audience", async (req: Request, res: Response) => {
     const pid   = await resolveProperty(req, orgId);
     if (!pid) { res.status(400).json({ ok: false, error: "No GA4 property configured." }); return; }
     const { startDate, endDate } = daysToRange(days);
-    const data = await getGA4Audience(orgId, startDate, endDate);
+    const data = await getGA4Audience(orgId, startDate, endDate, orgScopedDb(orgId));
     const isEmpty = !data.devices?.rows?.length;
     res.json({
       ok: true,
@@ -379,7 +379,7 @@ router.get("/ga4/campaigns", async (req: Request, res: Response) => {
     const pid   = await resolveProperty(req, orgId);
     if (!pid) { res.status(400).json({ ok: false, error: "No GA4 property configured." }); return; }
     const { startDate, endDate } = daysToRange(days);
-    const data = await getGA4Campaigns(orgId, startDate, endDate);
+    const data = await getGA4Campaigns(orgId, startDate, endDate, orgScopedDb(orgId));
     res.json({
       ok: true,
       propertyId: pid,
@@ -406,9 +406,9 @@ router.get("/ga4/export", async (req: Request, res: Response) => {
     const { startDate, endDate } = daysToRange(days);
 
     const [overview, sources, pages] = await Promise.all([
-      getGA4Overview(orgId, startDate, endDate),
-      getGA4Sources(orgId, startDate, endDate),
-      getGA4Pages(orgId, startDate, endDate),
+      getGA4Overview(orgId, startDate, endDate, orgScopedDb(orgId)),
+      getGA4Sources(orgId, startDate, endDate, orgScopedDb(orgId)),
+      getGA4Pages(orgId, startDate, endDate, orgScopedDb(orgId)),
     ]);
 
     const isEmpty =
@@ -436,10 +436,10 @@ router.post("/ga4/disconnect", async (req: Request, res: Response) => {
   try {
     const orgId = getOrgId(req);
     // Deactivate stored property for this org
-    await pool.query(`UPDATE ga4_properties SET is_active=false WHERE org_id=$1`, [orgId]);
+    await orgScopedDb(orgId).query(`UPDATE ga4_properties SET is_active=false WHERE org_id=$1`, [orgId]);
     // Mark per-product disconnect flag so status endpoint reports disconnected
     // even while the shared Google token remains valid for GBP/GSC.
-    await pool.query(
+    await orgScopedDb(orgId).query(
       `INSERT INTO google_product_connections (org_id, product, connected, updated_at)
        VALUES ($1,'ga4',false,NOW())
        ON CONFLICT (org_id, product) DO UPDATE SET connected=false, updated_at=NOW()`,

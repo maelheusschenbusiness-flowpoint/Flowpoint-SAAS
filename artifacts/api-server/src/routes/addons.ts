@@ -169,8 +169,7 @@ router.post("/addons/:key/deactivate", ownerOnly, async (req: Request, res: Resp
   // restores the exact same entitlement (not a default of 1 pack).
   let priorQuantity = 1;
   try {
-    const { pool } = await import("@workspace/db");
-    const q = await pool.query<{ quantity: number | null }>(
+    const q = await req.orgDb(
       `SELECT quantity FROM org_addons WHERE org_id = $1 AND addon_key = $2`,
       [orgId, key]
     );

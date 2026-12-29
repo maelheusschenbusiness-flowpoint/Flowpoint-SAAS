@@ -3,6 +3,7 @@ import { promises as dns } from "node:dns";
 import https from "node:https";
 import { logger } from "../lib/logger.js";
 
+import { requestExecutor } from "../lib/rls-misc-db.js";
 const router = Router();
 
 type OrgReq = Request & {
@@ -67,7 +68,7 @@ router.post("/white-label/templates", async (req: Request, res: Response) => {
   // Feature gate — loadBillingContext overlays plan-bundled add-ons so Pro/Ultra
   // subscribers are granted access without a manual org_addons row.
   const { loadBillingContext } = await import("../services/billing-context.js");
-  const ctx = await loadBillingContext(org(req)).catch(() => null);
+  const ctx = await loadBillingContext(org(req), requestExecutor(req)).catch(() => null);
   if (!ctx?.addons?.["whiteLabel"]) {
     res.status(403).json({ error: "White-label add-on required" }); return;
   }
@@ -137,7 +138,7 @@ router.post("/white-label/domains", async (req: Request, res: Response) => {
   // Feature gate — loadBillingContext overlays plan-bundled add-ons so Ultra
   // subscribers are granted access without a manual org_addons row.
   const { loadBillingContext } = await import("../services/billing-context.js");
-  const ctx = await loadBillingContext(org(req)).catch(() => null);
+  const ctx = await loadBillingContext(org(req), requestExecutor(req)).catch(() => null);
   if (!ctx?.addons?.["customDomain"]) {
     res.status(403).json({ error: "Custom domain add-on required" }); return;
   }

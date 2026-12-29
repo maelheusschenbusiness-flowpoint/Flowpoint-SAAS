@@ -1,4 +1,4 @@
-import { pool } from "@workspace/db";
+import { pool, type Queryable } from "@workspace/db";
 import { getGA4Overview, getGA4ConversionHistory } from "./ga4-service.js";
 import { getImpressionsOverTime } from "./gsc-service.js";
 import { PLAN_AI_CREDITS } from "../lib/plans.js";
@@ -81,7 +81,11 @@ export interface OverviewMetrics {
 /** In-memory cache keyed by `orgId:range` — 60 s TTL */
 const _cache = new Map<string, { data: OverviewMetrics; expiresAt: number }>();
 
-export async function getOverviewMetrics(orgId = "default", range = 30, rangeLabel = "30d"): Promise<OverviewMetrics> {
+/**
+ * `db` : executeur des lectures de l'organisation. Les appelants de REQUETE passent l'executeur lie a
+ * l'organisation (RLS) ; `pool` (privilegie) reste le defaut pour les appelants internes.
+ */
+export async function getOverviewMetrics(orgId = "default", range = 30, rangeLabel = "30d", db: Queryable = pool): Promise<OverviewMetrics> {
   const cacheKey = `${orgId}:${rangeLabel}`;
   const cached = _cache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) return cached.data;
@@ -99,14 +103,14 @@ export async function getOverviewMetrics(orgId = "default", range = 30, rangeLab
       ga4ConvHistQ, localPackQ, revLeakExistsQ,
     ] = await Promise.allSettled([
       // Current period audit avg + count
-      pool.query(
+      db.query(
         `SELECT AVG(score) as avg_score, COUNT(*) as count
          FROM audits
          WHERE org_id = $1 AND created_at > NOW() - INTERVAL '1 day' * $2`,
         [orgId, range]
       ),
       // Previous period for trend (same length as selected range, immediately prior)
-      pool.query(
+      db.query(
         `SELECT AVG(score) as prev_avg
          FROM audits
          WHERE org_id = $1
@@ -114,7 +118,7 @@ export async function getOverviewMetrics(orgId = "default", range = 30, rangeLab
         [orgId, range * 2, range]
       ),
       // Real weekly audit score history (last 16 weeks)
-      pool.query(
+      db.query(
         `SELECT date_trunc('week', created_at)::date::text AS date,
                 ROUND(AVG(score))::int AS avg
          FROM audits
@@ -124,14 +128,14 @@ export async function getOverviewMetrics(orgId = "default", range = 30, rangeLab
          ORDER BY date_trunc('week', created_at) ASC`,
         [orgId]
       ),
-      pool.query(
+      db.query(
         `SELECT status,
                 AVG(latency) as avg_latency,
                 AVG(uptime)  as avg_uptime
          FROM monitors WHERE org_id = $1 GROUP BY status`,
         [orgId]
       ),
-      pool.query(
+      db.query(
         `SELECT COUNT(*) as total,
                 SUM(CASE WHEN current_position <= 3  THEN 1 ELSE 0 END) as top3,
                 SUM(CASE WHEN current_position <= 10 THEN 1 ELSE 0 END) as top10,
@@ -140,15 +144,15 @@ export async function getOverviewMetrics(orgId = "default", range = 30, rangeLab
          FROM tracked_keywords WHERE org_id=$1 AND active=true`,
         [orgId]
       ),
-      pool.query(
+      db.query(
         `SELECT status, COUNT(*) as count FROM missions WHERE org_id=$1 GROUP BY status`,
         [orgId]
       ),
-      pool.query(
+      db.query(
         `SELECT credits_used FROM ai_monthly_usage WHERE org_id=$1 ORDER BY month DESC LIMIT 1`,
         [orgId]
       ),
-      pool.query(
+      db.query(
         `SELECT COUNT(*) as count,
                 COALESCE(SUM(estimated_monthly_loss) FILTER (
                   WHERE metadata->>'financialClassification'='measured'
@@ -157,34 +161,34 @@ export async function getOverviewMetrics(orgId = "default", range = 30, rangeLab
          FROM revenue_leaks WHERE org_id=$1 AND status='active'`,
         [orgId]
       ),
-      pool.query(
+      db.query(
         `SELECT 1 FROM connectors
          WHERE org_id=$1 AND provider IN ('ga4','google_analytics','matomo') AND status='active' LIMIT 1`,
         [orgId]
       ),
-      pool.query(`SELECT COUNT(*) as count FROM gbp_posts WHERE org_id=$1`, [orgId]),
-      pool.query(`SELECT COUNT(*) as count FROM competitors WHERE org_id=$1`, [orgId]),
-      pool.query(`SELECT plan, addons FROM org_settings WHERE org_id=$1 LIMIT 1`, [orgId]),
+      db.query(`SELECT COUNT(*) as count FROM gbp_posts WHERE org_id=$1`, [orgId]),
+      db.query(`SELECT COUNT(*) as count FROM competitors WHERE org_id=$1`, [orgId]),
+      db.query(`SELECT plan, addons FROM org_settings WHERE org_id=$1 LIMIT 1`, [orgId]),
       getGA4Overview(orgId, rangeAgo, today),
       getImpressionsOverTime(orgId, range),
       // Unresolved alert events
-      pool.query(
+      db.query(
         `SELECT COUNT(*) as count FROM alert_events WHERE org_id=$1 AND resolved_at IS NULL`,
         [orgId]
       ),
       // GBP profile data
-      pool.query(
+      db.query(
         `SELECT avg_rating, review_count, unanswered_count, completion_pct
          FROM gbp_profiles WHERE org_id=$1
          ORDER BY updated_at DESC NULLS LAST LIMIT 1`,
         [orgId]
       ).catch(() => ({ rows: [] as Array<Record<string, unknown>> })),
       // GBP connected = google_tokens exists
-      pool.query(`SELECT 1 FROM google_tokens WHERE org_id=$1 LIMIT 1`, [orgId]),
+      db.query(`SELECT 1 FROM google_tokens WHERE org_id=$1 LIMIT 1`, [orgId]),
       // GA4 conversion time series (daily)
       getGA4ConversionHistory(orgId, rangeAgo, today),
       // Local Pack position history (last 90 days, most recent first)
-      pool.query(
+      db.query(
         `SELECT recorded_date::text AS date, avg_position AS value
          FROM local_pack_history
          WHERE org_id=$1 AND avg_position IS NOT NULL
@@ -192,7 +196,7 @@ export async function getOverviewMetrics(orgId = "default", range = 30, rangeLab
         [orgId]
       ).catch(() => ({ rows: [] as Array<{ date: string; value: string }> })),
       // Revenue observations depend on recent behavioral events, not legacy estimated-loss rows.
-      pool.query(
+      db.query(
         `SELECT 1 FROM behavior_events
           WHERE org_id=$1 AND created_at >= now() - interval '30 days'
           LIMIT 1`,
@@ -334,7 +338,7 @@ export async function getOverviewMetrics(orgId = "default", range = 30, rangeLab
     const unresolvedAlerts = Number(alertEvRow?.count ?? 0);
     let lowScoreAudits = 0;
     try {
-      const lsQ = await pool.query(
+      const lsQ = await db.query(
         `SELECT COUNT(*) as count FROM audits
          WHERE org_id=$1 AND score < 50 AND created_at > NOW() - INTERVAL '1 day' * $2`,
         [orgId, range]
@@ -351,9 +355,9 @@ export async function getOverviewMetrics(orgId = "default", range = 30, rangeLab
     let workspaceHealth: number | null = null;
     {
       const [alertRulesQ, reportsQ] = await Promise.allSettled([
-        pool.query(`SELECT COUNT(*) as count FROM alert_rules WHERE org_id=$1 AND enabled=true`, [orgId])
+        db.query(`SELECT COUNT(*) as count FROM alert_rules WHERE org_id=$1 AND enabled=true`, [orgId])
           .catch(() => ({ rows: [{ count: 0 }] })),
-        pool.query(`SELECT COUNT(*) as count FROM report_exports WHERE org_id=$1 AND created_at > NOW() - INTERVAL '30 days'`, [orgId])
+        db.query(`SELECT COUNT(*) as count FROM report_exports WHERE org_id=$1 AND created_at > NOW() - INTERVAL '30 days'`, [orgId])
           .catch(() => ({ rows: [{ count: 0 }] })),
       ]);
       const enabledRules  = Number(alertRulesQ.status === "fulfilled"

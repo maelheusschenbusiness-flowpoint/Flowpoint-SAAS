@@ -1,4 +1,3 @@
-import type { PoolClient } from "pg";
 /**
  * keyword-engine.ts — Keyword tracking + DataForSEO SERP sync
  *
@@ -7,7 +6,7 @@ import type { PoolClient } from "pg";
  * appends a row to keyword_history.
  */
 
-import { pool } from "@workspace/db";
+import { pool, withOrgDb, type Queryable } from "@workspace/db";
 import { logger } from "../lib/logger.js";
 import { getQuota } from "../lib/config.js";
 import {
@@ -37,10 +36,10 @@ export function getKeywordLimit(plan: string): number {
 export async function trackKeyword(
   orgId: string,
   keyword: string,
-  opts: { targetUrl?: string; location?: string; device?: string; intent?: string; tag?: string }
+  opts: { targetUrl?: string; location?: string; device?: string; intent?: string; tag?: string },
+  client: Queryable = pool,
 ): Promise<string> {
-  const client = await pool.connect();
-  try {
+  {
     const loc    = opts.location ?? "France";
     const device = opts.device   ?? "desktop";
     const id = `kw_${orgId}_${keyword.replace(/\s+/g, "_").toLowerCase().slice(0, 40)}_${Date.now()}`;
@@ -53,8 +52,6 @@ export async function trackKeyword(
       [id, orgId, keyword, opts.targetUrl ?? null, loc, device, opts.intent ?? null, opts.tag ?? null]
     );
     return id;
-  } finally {
-    client.release();
   }
 }
 
@@ -88,14 +85,13 @@ async function batchSERP(
   }>>;
 }
 
-export async function syncOrgRankings(orgId: string): Promise<{ configured: boolean; synced: number }> {
+export async function syncOrgRankings(orgId: string, client: Queryable = pool): Promise<{ configured: boolean; synced: number }> {
   if (!await isDataForSEOConfigured(orgId)) {
     logger.warn({ orgId }, "[keyword-engine] DataForSEO not configured — skipping rank sync");
     return { configured: false, synced: 0 };
   }
 
-  const client = await pool.connect();
-  try {
+  {
     // Get org's website for domain matching
     const settingsRes = await client.query(
       `SELECT website FROM org_settings WHERE org_id=$1 LIMIT 1`, [orgId]
@@ -203,17 +199,14 @@ export async function syncOrgRankings(orgId: string): Promise<{ configured: bool
 
     logger.info({ orgId, total: kwRes.rows.length, synced: syncedCount }, "[keyword-engine] syncOrgRankings done");
     return { configured: true, synced: syncedCount };
-  } finally {
-    client.release();
   }
 }
 
 // ── Read functions ────────────────────────────────────────────────────────────
 
 export async function getRankingHistory(
-  orgId: string, keywordId: string, days = 30
+  orgId: string, keywordId: string, days = 30, client: Queryable = pool,
 ): Promise<Array<{ date: string; position: number | null; volume: number }>> {
-  const client = await pool.connect();
   try {
     const res = await client.query(
       `SELECT recorded_at AS date, position, search_volume AS volume
@@ -225,11 +218,10 @@ export async function getRankingHistory(
       [orgId, keywordId]
     );
     return res.rows;
-  } catch { return []; } finally { client.release(); }
+  } catch { return []; }
 }
 
-export async function getKeywordStats(orgId: string): Promise<KeywordStats> {
-  const client = await pool.connect();
+export async function getKeywordStats(orgId: string, client: Queryable = pool): Promise<KeywordStats> {
   try {
     const res = await client.query(
       `SELECT
@@ -260,21 +252,39 @@ export async function getKeywordStats(orgId: string): Promise<KeywordStats> {
     };
   } catch {
     return { total:0,top3:0,top10:0,top100:0,gaining:0,losing:0,avgPosition:0,totalVolume:0,visibilityScore:0 };
-  } finally {
-    client.release();
   }
 }
 
 const CLUSTER_COLORS = ["#2563EB", "#8b5cf6", "#22c55e", "#f59e0b", "#ef4444", "#06b6d4", "#ec4899", "#84cc16"];
 
-export async function generateClusters(
-  orgId: string
-): Promise<Array<{ id: string; name: string; intent: string; keywords: number; avgPosition: number }>> {
-  // Connexion obtenue SEULEMENT pour la transaction d'ecriture : elle n'est plus
-  // retenue pendant l'appel au fournisseur IA (plusieurs secondes).
-  let client: PoolClient | null = null;
+/**
+ * Transaction d'ecriture. `db === pool` (worker / appelant privilegie) : connexion dediee BEGIN/COMMIT.
+ * Tout autre executeur est lie a une organisation : la transaction passe alors par `withOrgDb(orgId)`
+ * (RLS appliquee, COMMIT/ROLLBACK geres par `withOrgDb`).
+ */
+async function inTransaction<T>(orgId: string, db: Queryable, fn: (tx: Queryable) => Promise<T>): Promise<T> {
+  if (db !== pool) return withOrgDb(orgId, (c) => fn(c));
+  const tx = await pool.connect();
   try {
-    const kwRes = await pool.query<{
+    await tx.query("BEGIN");
+    const out = await fn(tx);
+    await tx.query("COMMIT");
+    return out;
+  } catch (err) {
+    await tx.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    tx.release();
+  }
+}
+
+export async function generateClusters(
+  orgId: string, db: Queryable = pool,
+): Promise<Array<{ id: string; name: string; intent: string; keywords: number; avgPosition: number }>> {
+  // La transaction d'ecriture n'est ouverte qu'apres l'appel au fournisseur IA (plusieurs secondes) :
+  // aucune connexion n'est retenue pendant cet appel.
+  {
+    const kwRes = await db.query<{
       id: string; keyword: string; intent: string | null;
       current_position: number | null; search_volume: number; difficulty: number;
     }>(
@@ -334,66 +344,60 @@ Utilise les mots-clés EXACTEMENT tels qu'écrits. Entre 2 et 8 clusters.`;
     const validIntents = new Set(["informational", "commercial", "transactional", "navigational"]);
 
     // Replace previous clustering atomically — a partial/invalid AI result must not erase valid clusters
-    const tx: PoolClient = await pool.connect();
-    client = tx;
-    await tx.query("BEGIN");
-    await tx.query(`DELETE FROM keyword_clusters WHERE org_id=$1`, [orgId]);
-    await tx.query(`UPDATE tracked_keywords SET cluster_id=NULL, updated_at=NOW() WHERE org_id=$1`, [orgId]);
+    const out = await inTransaction(orgId, db, async (tx) => {
+      await tx.query(`DELETE FROM keyword_clusters WHERE org_id=$1`, [orgId]);
+      await tx.query(`UPDATE tracked_keywords SET cluster_id=NULL, updated_at=NOW() WHERE org_id=$1`, [orgId]);
 
-    const out: Array<{ id: string; name: string; intent: string; keywords: number; avgPosition: number }> = [];
-    const stamp = Date.now();
-    let idx = 0;
-    for (const c of aiClusters) {
-      const members = (Array.isArray(c.keywords) ? c.keywords : [])
-        .map(k => byKeyword.get(String(k).trim().toLowerCase()))
-        .filter((r): r is NonNullable<typeof r> => Boolean(r));
-      if (members.length === 0) continue;
+      const created: Array<{ id: string; name: string; intent: string; keywords: number; avgPosition: number }> = [];
+      const stamp = Date.now();
+      let idx = 0;
+      for (const c of aiClusters) {
+        const members = (Array.isArray(c.keywords) ? c.keywords : [])
+          .map(k => byKeyword.get(String(k).trim().toLowerCase()))
+          .filter((r): r is NonNullable<typeof r> => Boolean(r));
+        if (members.length === 0) continue;
 
-      const id = `cl_${stamp}_${idx}`;
-      const name = String(c.name || `Cluster ${idx + 1}`).slice(0, 120);
-      const intent = validIntents.has(String(c.intent)) ? String(c.intent) : "mixed";
-      const positions = members.map(m => m.current_position).filter((p): p is number => p != null && Number.isFinite(Number(p)));
-      const avgPosition = positions.length ? Math.round((positions.reduce((a, b) => a + Number(b), 0) / positions.length) * 10) / 10 : 0;
-      const totalVolume = members.reduce((a, m) => a + Number(m.search_volume || 0), 0);
-      const avgVolume = Math.round(totalVolume / members.length);
-      const avgDifficulty = Math.round(members.reduce((a, m) => a + Number(m.difficulty || 0), 0) / members.length);
-      const color = CLUSTER_COLORS[idx % CLUSTER_COLORS.length];
+        const id = `cl_${stamp}_${idx}`;
+        const name = String(c.name || `Cluster ${idx + 1}`).slice(0, 120);
+        const intent = validIntents.has(String(c.intent)) ? String(c.intent) : "mixed";
+        const positions = members.map(m => m.current_position).filter((p): p is number => p != null && Number.isFinite(Number(p)));
+        const avgPosition = positions.length ? Math.round((positions.reduce((a, b) => a + Number(b), 0) / positions.length) * 10) / 10 : 0;
+        const totalVolume = members.reduce((a, m) => a + Number(m.search_volume || 0), 0);
+        const avgVolume = Math.round(totalVolume / members.length);
+        const avgDifficulty = Math.round(members.reduce((a, m) => a + Number(m.difficulty || 0), 0) / members.length);
+        const color = CLUSTER_COLORS[idx % CLUSTER_COLORS.length];
 
-      await tx.query(
-        `INSERT INTO keyword_clusters
-           (id, org_id, name, description, intent, keywords, keyword_count,
-            avg_position, avg_volume, avg_difficulty, total_volume, color, created_at, updated_at)
-         VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,$10,$11,$12,NOW(),NOW())`,
-        [id, orgId, name, String(c.description || "").slice(0, 500) || null, intent,
-         JSON.stringify(members.map(m => m.keyword)), members.length,
-         avgPosition || null, avgVolume, avgDifficulty, totalVolume, color]
-      );
-      await tx.query(
-        `UPDATE tracked_keywords SET cluster_id=$1, updated_at=NOW() WHERE org_id=$2 AND id = ANY($3::text[])`,
-        [id, orgId, members.map(m => m.id)]
-      );
+        await tx.query(
+          `INSERT INTO keyword_clusters
+             (id, org_id, name, description, intent, keywords, keyword_count,
+              avg_position, avg_volume, avg_difficulty, total_volume, color, created_at, updated_at)
+           VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,$10,$11,$12,NOW(),NOW())`,
+          [id, orgId, name, String(c.description || "").slice(0, 500) || null, intent,
+           JSON.stringify(members.map(m => m.keyword)), members.length,
+           avgPosition || null, avgVolume, avgDifficulty, totalVolume, color]
+        );
+        await tx.query(
+          `UPDATE tracked_keywords SET cluster_id=$1, updated_at=NOW() WHERE org_id=$2 AND id = ANY($3::text[])`,
+          [id, orgId, members.map(m => m.id)]
+        );
 
-      out.push({ id, name, intent, keywords: members.length, avgPosition });
-      idx++;
-    }
-    if (out.length === 0) {
-      await tx.query("ROLLBACK");
-      throw new Error("Le clustering IA n'a associé aucun mot-clé suivi — réessayez.");
-    }
-    await tx.query("COMMIT");
+        created.push({ id, name, intent, keywords: members.length, avgPosition });
+        idx++;
+      }
+      if (created.length === 0) {
+        throw new Error("Le clustering IA n'a associé aucun mot-clé suivi — réessayez.");
+      }
+      return created;
+    });
     logger.info({ orgId, clusters: out.length }, "[keyword-engine] AI clustering persisted");
     return out;
-  } catch (err) {
-    await client?.query("ROLLBACK").catch(() => {});
-    throw err;
-  } finally { client?.release(); }
+  }
 }
 
 export async function generateOpportunities(
-  orgId: string
+  orgId: string, client: Queryable = pool,
 ): Promise<Array<{ keyword: string; position: number; volume: number; potentialTraffic: number; difficulty: number; opportunity: string }>> {
-  const client = await pool.connect();
-  try {
+  {
     const res = await client.query(
       `SELECT id, keyword, current_position AS position, search_volume AS volume, difficulty, intent
        FROM tracked_keywords
@@ -449,14 +453,14 @@ export async function generateOpportunities(
     logger.info({ orgId, count: opps.length }, "[keyword-engine] opportunities persisted");
     return opps.map(({ keyword, position, volume, potentialTraffic, difficulty, opportunity }) =>
       ({ keyword, position, volume, potentialTraffic, difficulty, opportunity }));
-  } finally { client.release(); }
+  }
 }
 
 export async function getAIRecommendations(
-  orgId: string
+  orgId: string, db: Queryable = pool,
 ): Promise<Array<{ type: string; title: string; description: string; keywords: string[]; priority: string }>> {
   // Returns personalised recs based on actual keyword stats
-  const stats = await getKeywordStats(orgId);
+  const stats = await getKeywordStats(orgId, db);
   const recs = [];
 
   if (stats.total === 0) {

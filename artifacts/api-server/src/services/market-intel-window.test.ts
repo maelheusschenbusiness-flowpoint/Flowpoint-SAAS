@@ -4,6 +4,11 @@ const mockQuery = vi.fn();
 const mockRelease = vi.fn();
 vi.mock("@workspace/db", () => ({
   pool: { connect: async () => ({ query: mockQuery, release: mockRelease }) },
+  // Les lectures passent par l'executeur lie a l'organisation (withOrgDb) : simulation connect -> callback -> release.
+  withOrgDb: async (_orgId: string, cb: (c: unknown) => Promise<unknown>) => {
+    const c = { query: mockQuery, release: mockRelease };
+    try { return await cb(c); } finally { c.release(); }
+  },
 }));
 
 import { getMarketDashboard, marketDashboardSource } from "./market-intel-service.js";

@@ -17,6 +17,7 @@
 import { describe, it, expect } from "vitest";
 import {
   PLAN_INCLUDED_ADDONS,
+  PLAN_DEFINITIONS,
   ADDON_PRICE_IDS,
   BETA_ADDONS,
   COMING_SOON_ADDONS,
@@ -191,5 +192,14 @@ describe("canonical add-on availability", () => {
     expect(getAddonStatus("monitorsPack10", { active: 2 })).toBe("active");
     expect(getAddonStatus("marketIntelligence")).toBe("beta");
     expect(getAddonStatus("monitorsPack10")).toBe("available");
+  });
+});
+
+
+describe("Ultra AI allowance display", () => {
+  it("advertises the actual finite monthly AI quota", () => {
+    expect(PLAN_DEFINITIONS.ultra.aiCredits).toBe(10_000_000);
+    expect(PLAN_DEFINITIONS.ultra.features).toContain("10 000 000 crédits IA/mois");
+    expect(PLAN_DEFINITIONS.ultra.features.join(" ")).not.toContain("∞ crédits IA");
   });
 });

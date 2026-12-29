@@ -1,0 +1,18 @@
+{
+  "middlewares/dbContext.ts": 1,
+  "routes/admin.ts": 101,
+  "routes/ai.ts": 5,
+  "routes/audit.ts": 2,
+  "routes/auth.ts": 9,
+  "routes/connectors.ts": 6,
+  "routes/dataforseo-cron.ts": 1,
+  "routes/google.ts": 5,
+  "routes/health.ts": 1,
+  "routes/integrations.ts": 1,
+  "routes/monitors.ts": 10,
+  "routes/org-data-export.ts": 1,
+  "routes/public-billing.ts": 1,
+  "routes/qa-fixtures.ts": 2,
+  "routes/share.ts": 2,
+  "routes/team.ts": 2
+}

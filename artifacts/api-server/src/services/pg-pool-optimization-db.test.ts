@@ -21,17 +21,10 @@ const probe = vi.hoisted(() => ({
   inFlight: 0,
   maxConcurrent: 0,
   activeClientsDuringProbe: [] as number[],
-  dnsError: null as Error | null,
 }));
-// Production : la sonde est un fetch HEAD precede d'une verification DNS/IP privee.
-// On simule les deux (jamais de reseau reel) ; `probe.fn` represente la reponse du site.
-vi.mock("../middlewares/validateMonitorUrl.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../middlewares/validateMonitorUrl.js")>()),
-  isPrivateHost: () => false,
-  checkDnsResolution: async () => {
-    if (probe.dnsError) { const e = probe.dnsError; probe.dnsError = null; throw e; }
-    return null;
-  },
+vi.mock("./url-fetcher.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./url-fetcher.js")>()),
+  probeUrlPinned: probe.fn,
 }));
 vi.mock("./store.js", () => ({
   store: { broadcast: vi.fn(), logActivity: vi.fn().mockResolvedValue(undefined), me: { plan: "pro" } },
@@ -43,15 +36,6 @@ import { pool, withOrgDb } from "@workspace/db";
 import { checkCalendarReminders } from "./monitor-cron.js";
 import { checkAllMonitorsDue, monitorClaimTimestamp, MONITOR_CLAIM_RETRY_MS } from "../routes/monitors.js";
 import { acquireAiOperationLease, AiLeaseLostError } from "./ai-operation-lease.js";
-
-beforeAll(() => {
-  vi.stubGlobal("fetch", async () => {
-    const r = await probe.fn();
-    if (!r.reached) throw new Error(r.error ?? "unreachable");
-    return new Response(null, { status: r.statusCode });
-  });
-});
-afterAll(() => { vi.unstubAllGlobals(); });
 
 const ORG_A = "poolopt-org-a";
 const ORG_B = "poolopt-org-b";
@@ -466,14 +450,12 @@ describe("moniteurs — echec de sonde, arret apres reservation, absence de doub
 
   it("echec exceptionnel de la sonde : nouvelle tentative dans un delai borne, sans changement d'etat ni alerte", async () => {
     await mon("mf-1", 60, "60min");
-    // En production un echec de sonde reseau est un resultat « down » normal ; l'echec
-    // EXCEPTIONNEL est une exception qui s'echappe du controle (ici la verification DNS).
-    probe.dnsError = new Error("socket hang up");
+    probe.fn.mockRejectedValueOnce(new Error("socket hang up"));
     const r1 = await checkAllMonitorsDue();
     expect(r1).toEqual({ checked: 0, errors: 1 });
     // Immediatement apres : reserve, donc NON echu (pas de martelage, pas de 2e instance).
     expect(await checkAllMonitorsDue()).toEqual({ checked: 0, errors: 0 });
-    expect(probe.fn).not.toHaveBeenCalled();
+    expect(probe.fn).toHaveBeenCalledTimes(1);
     // Reservation = echeance dans <= 3 min (et non 60 min).
     const age = await lastCheckAgeMs("mf-1");
     expect(age).toBeGreaterThan(56 * 60_000);
@@ -482,7 +464,7 @@ describe("moniteurs — echec de sonde, arret apres reservation, absence de doub
     await rewind("mf-1", 3 * 60_000 + 5_000);
     probe.fn.mockResolvedValue({ blocked: false, reached: true, statusCode: 200, error: null });
     expect(await checkAllMonitorsDue()).toEqual({ checked: 1, errors: 0 });
-    expect(probe.fn).toHaveBeenCalledTimes(1);
+    expect(probe.fn).toHaveBeenCalledTimes(2);
     const m = await pool.query(`SELECT status FROM monitors WHERE id='mf-1'`);
     expect(m.rows[0].status).toBe("up");
     expect((await pool.query(`SELECT COUNT(*)::int n FROM monitor_incidents WHERE monitor_id='mf-1'`)).rows[0].n).toBe(0);

@@ -1,12 +1,16 @@
 import { Router, type Request, type Response } from "express";
 import { store } from "../services/store.js";
 import { logger } from "../lib/logger.js";
+import { sessionCookieSameSite } from "../lib/session-cookie.js";
 import { ownerOnly, canAdmin, canWrite } from "../middlewares/requireRole.js";
 import { PLAN_PRICE_IDS, PLAN_PRICE_IDS_TEST, ADDON_PRICE_IDS, ADDON_PRICE_IDS_TEST, getPlanPriceId, getAddonPriceId, priceModeFromStripeKey, isPriceNotConfiguredError, requireAddonPriceId, FLAG_ADDONS, QTY_ADDONS, PLAN_LIMITS, PLAN_INCLUDED_ADDONS, getIncludedAddonsForOrg, getPlanForPriceId } from "../lib/plans.js";
 import { persistOrgData, loadOrgData, findOrgByStripeCustomer } from "../services/org-data.js";
 import { loadBillingContext } from "../services/billing-context.js";
-import { createStripeClient, getStripeCheckoutModeLog, getStripeKey } from "../services/stripe-factory.js";
+import { createStripeClient, getStripeCheckoutModeLog, getStripeKey, getPublishableKey } from "../services/stripe-factory.js";
 import { ensureStripeCustomer } from "../services/ensure-stripe-customer.js";
+import {
+  classifyStripeRetrieveError, isWellFormedCheckoutSessionId, resolveVerifiedPlan, sessionBelongsToOrg,
+} from "../services/billing-verify-guards.js";
 import { createBillingQuote, quoteToStripeLineItems, type BillingQuote } from "../services/billing-quote.js";
 import { ensureStripeScheduleTarget } from "../services/billing-schedule.js";
 import {
@@ -18,6 +22,7 @@ import { createRateLimit } from "../middlewares/rateLimiter.js";
 import { provisionPlanAddons } from "../services/addons-service.js";
 import { getSession, invalidateAllSessions } from "../services/sessions.js";
 
+import { requestExecutor } from "../lib/rls-misc-db.js";
 /* PLAN_INCLUDED_ADDONS imported from plans.ts — do NOT duplicate here */
 
 /** Dedicated billing rate limiters — do NOT share quota with reports/exports. */
@@ -145,7 +150,7 @@ router.post("/billing/checkout", billingCheckoutRateLimit, ownerOnly, async (req
   const orgId = req.orgId ?? "default";
 
   // Load billing state from DB — never from the in-memory store singleton
-  const billingCtx = await loadBillingContext(orgId);
+  const billingCtx = await loadBillingContext(orgId, requestExecutor(req));
 
   // Guard: reject if a subscription is already active — direct to upgrade instead
   const currentStatus = billingCtx.subscriptionStatus;
@@ -288,6 +293,10 @@ router.post("/billing/checkout", billingCheckoutRateLimit, ownerOnly, async (req
 router.get("/billing/verify", async (req: Request, res: Response) => {
   const sessionId = String(req.query["session_id"] || "");
   if (!sessionId) { res.status(400).json({ error: "session_id required" }); return; }
+  if (!isWellFormedCheckoutSessionId(sessionId)) {
+    res.status(400).json({ error: "session_id invalide", code: "INVALID_SESSION_ID" });
+    return;
+  }
 
   const stripeKey = getStripeKey();
 
@@ -304,7 +313,27 @@ router.get("/billing/verify", async (req: Request, res: Response) => {
 
   try {
     const stripe = await createStripeClient(stripeKey);
-    const session = await stripe.checkout.sessions.retrieve(sessionId, { expand: ["subscription"] });
+    let session: Awaited<ReturnType<typeof stripe.checkout.sessions.retrieve>>;
+    try {
+      session = await stripe.checkout.sessions.retrieve(sessionId, { expand: ["subscription"] });
+    } catch (retrieveErr) {
+      const failure = classifyStripeRetrieveError(retrieveErr);
+      // Cause journalisee sans donnee personnelle : type + code Stripe, jamais le message ni le session_id.
+      logger.warn({ stripeType: failure.stripeType, stripeCode: failure.stripeCode, httpStatus: failure.status, orgId: req.orgId ?? "default" },
+        "[Billing] verify: Stripe checkout session retrieve failed");
+      res.status(failure.status).json({ error: failure.error, code: failure.code });
+      return;
+    }
+
+    // ── Propriete de la session : AVANT toute lecture d'etat, ecriture ou broadcast ──
+    const orgIdVerify = req.orgId ?? "default";
+    const billingCtx = await loadBillingContext(orgIdVerify, requestExecutor(req));
+    if (!sessionBelongsToOrg(session as never, orgIdVerify, billingCtx.stripeCustomerId)) {
+      logger.warn({ orgId: orgIdVerify, httpStatus: 403 },
+        "[Billing] Checkout verification rejected — session does not belong to the authenticated organization");
+      res.status(403).json({ error: "Cette session de paiement ne correspond pas à votre organisation.", code: "SESSION_NOT_OWNED" });
+      return;
+    }
 
     if (session.payment_status !== "paid" && session.status !== "complete") {
       res.status(402).json({ error: "Payment not completed", status: session.status });
@@ -312,75 +341,118 @@ router.get("/billing/verify", async (req: Request, res: Response) => {
     }
 
     // ── Detect checkout type from metadata ─────────────────────────────────────
-    // AI credits-only sessions must not be treated as plan subscriptions;
-    // the caller (checkout-return.html) uses checkoutType to show the right UI.
+    // Hosted add-on/credit checkouts must never fall through to the legacy
+    // default-plan path below. Their entitlement is written by the webhook.
     const sessionMeta = (session.metadata ?? {}) as Record<string, string>;
     const checkoutType: string = sessionMeta["flowpoint_checkout_type"] ?? sessionMeta["type"] ?? "subscription";
-    const isAiCredits = checkoutType === "ai_credits_only" || checkoutType === "ai_credits";
-
-    // Credits field: parse from ai_credits metadata or credits field
-    let creditsGranted = 0;
-    if (isAiCredits) {
-      const rawCredits = sessionMeta["credits"] ?? "0";
-      creditsGranted = parseInt(rawCredits, 10) || 0;
-      if (!creditsGranted) {
-        // Try resolving from ai_credits pack key list
-        const AI_CREDITS_FROM_PACK: Record<string, number> = {
-          aiCreditsPack50k: 50000, aiCreditsPack200k: 200000, aiCreditsPack500k: 500000,
-        };
-        const packKey = (sessionMeta["ai_credits"] ?? "").split(",").find(k => k.startsWith("aiCreditsPack"));
-        if (packKey) creditsGranted = AI_CREDITS_FROM_PACK[packKey] ?? 0;
-        if (!creditsGranted) {
-          const packName = sessionMeta["pack"] ?? "";
-          creditsGranted = AI_CREDITS_FROM_PACK[packName] ?? 0;
-        }
-      }
-    }
-
-    const orgIdVerify = req.orgId ?? "default";
-
-    // Bind the Stripe Checkout session to this authenticated organization
-    // before reporting or persisting anything (same rule as Test-Replit).
-    const ownerCtx = await loadBillingContext(orgIdVerify);
-    const sessionOrgId = String(sessionMeta["orgId"] ?? "").trim();
-    const sessionCustomerId = typeof session.customer === "string"
-      ? session.customer
-      : session.customer && typeof session.customer === "object" && "id" in session.customer
-        ? String(session.customer.id)
-        : "";
-    const metadataOrgMatches = !!sessionOrgId && sessionOrgId === orgIdVerify;
-    const customerMatches = !!sessionCustomerId &&
-      !!ownerCtx.stripeCustomerId &&
-      sessionCustomerId === ownerCtx.stripeCustomerId;
-    if ((sessionOrgId && !metadataOrgMatches) ||
-        (sessionCustomerId && ownerCtx.stripeCustomerId && !customerMatches) ||
-        (!metadataOrgMatches && !customerMatches)) {
-      logger.warn({ checkoutType, sessionId, orgId: orgIdVerify },
-        "[Billing] Checkout verification rejected — session does not match authenticated organization");
-      res.status(403).json({ error: "Cette session de paiement ne correspond pas à votre organisation." });
-      return;
-    }
-
-    // For AI credits: no plan update needed; webhook already credited the org.
-    // Return early with credits info so checkout-return.html can show proper confirmation.
-    if (isAiCredits) {
-      logger.info({ checkoutType, creditsGranted, sessionId, orgId: orgIdVerify }, "[Billing] AI credits session verified");
-      res.json({ ok: true, checkoutType, credits: creditsGranted });
-      return;
-    }
-
-    // Only a subscription-mode plan checkout may change the organization's plan.
-    // Add-on and credit purchases are applied by the webhook; never infer a plan.
     const sessionAddonKey = String(sessionMeta["addonKey"] ?? "").trim();
-    const isNonPlanCheckout =
-      checkoutType === "addon_only" ||
-      !!sessionAddonKey ||
-      AI_CREDIT_PACK_KEYS.has(String(sessionMeta["pack"] ?? "").trim()) ||
-      session.mode !== "subscription";
-    if (isNonPlanCheckout) {
-      logger.info({ checkoutType, sessionId, orgId: orgIdVerify }, "[Billing] Non-plan checkout verified — plan unchanged");
-      res.json({ ok: true, checkoutType: checkoutType === "subscription" ? "addon_only" : checkoutType, planChanged: false });
+    const sessionPackKey = String(sessionMeta["pack"] ?? "").trim();
+    const immediateAddonKeys = String(sessionMeta["immediate_addons"] ?? "")
+      .split(",")
+      .map(key => key.trim())
+      .filter(Boolean);
+    const aiCreditPacks = String(sessionMeta["ai_credits"] ?? "")
+      .split(",")
+      .map(key => key.trim())
+      .filter(key => AI_CREDIT_PACK_KEYS.has(key));
+    const isAiCreditsOnly =
+      checkoutType === "ai_credits_only" ||
+      checkoutType === "ai_credits" ||
+      sessionMeta["type"] === "ai_credits" ||
+      AI_CREDIT_PACK_KEYS.has(sessionAddonKey) ||
+      AI_CREDIT_PACK_KEYS.has(sessionPackKey);
+    const hasAiCreditPurchase = isAiCreditsOnly || aiCreditPacks.length > 0;
+    const isAddonCheckout = !isAiCreditsOnly &&
+      (checkoutType === "addon_only" || Boolean(sessionAddonKey));
+
+    const requestedAddonKeys = Array.from(new Set([
+      ...(sessionAddonKey && !isAiCreditsOnly ? [sessionAddonKey] : []),
+      ...immediateAddonKeys,
+    ]));
+    if (requestedAddonKeys.some(key => !KNOWN_ADDON_KEYS.has(key))) {
+      res.status(422).json({ error: "Add-on inconnu dans la session de paiement." });
       return;
+    }
+
+    // AI credit packs can be combined with a plan or add-ons in public Checkout.
+    // Do not acknowledge any part of such a purchase until its session/org-scoped
+    // purchase ledger row exists.
+    let verifiedAiCredits = 0;
+    if (hasAiCreditPurchase) {
+      if (session.payment_status !== "paid" && session.payment_status !== "no_payment_required") {
+        res.status(session.status === "complete" ? 202 : 402).json({
+          ok: false,
+          pending: session.status === "complete",
+          status: session.status === "complete" ? "processing" : session.status,
+          checkoutType,
+        });
+        return;
+      }
+      const { pool: verifyPool } = await import("@workspace/db");
+      const purchase = await verifyPool.query<{ credits: number | string }>(
+        `SELECT COALESCE(SUM(credits), 0)::text AS credits
+           FROM ai_credit_purchases
+          WHERE stripe_session_id = $1 AND org_id::text = $2
+        `,
+        [sessionId, orgIdVerify],
+      );
+      verifiedAiCredits = Number(purchase.rows[0]?.credits ?? 0);
+      if (verifiedAiCredits <= 0) {
+        res.status(202).json({ ok: false, pending: true, status: "processing", checkoutType });
+        return;
+      }
+      logger.info({ checkoutType, credits: verifiedAiCredits, sessionId, orgId: orgIdVerify }, "[Billing] AI credits session verified from purchase ledger");
+    }
+
+    // Credit-only sessions have no subscription state to persist.
+    if (isAiCreditsOnly) {
+      res.json({ ok: true, checkoutType, credits: verifiedAiCredits });
+      return;
+    }
+
+    // Direct add-on checkouts and hosted add-on-only carts are activated by
+    // Stripe's webhook. Never infer a plan or show success while that write is
+    // still pending.
+    if (isAddonCheckout || immediateAddonKeys.length > 0) {
+      const addonKeys = requestedAddonKeys;
+      if (!addonKeys.length) {
+        res.status(422).json({ error: "Add-ons inconnus dans la session de paiement." });
+        return;
+      }
+      if (session.payment_status !== "paid" && session.payment_status !== "no_payment_required") {
+        res.status(session.status === "complete" ? 202 : 402).json({
+          ok: false,
+          pending: session.status === "complete",
+          status: session.status === "complete" ? "processing" : session.status,
+          checkoutType: isAddonCheckout ? "addon_only" : checkoutType,
+        });
+        return;
+      }
+      const requestedQuantity = Math.max(1, parseInt(sessionMeta["quantity"] ?? "1", 10) || 1);
+      const missingAddons = addonKeys.filter(key => {
+        const value = billingCtx.addons[key];
+        if (value !== true && !(typeof value === "number" && value > 0)) return true;
+        return key === sessionAddonKey && QTY_ADDONS.has(key) &&
+          typeof value === "number" && value < requestedQuantity;
+      });
+      if (missingAddons.length) {
+        res.status(202).json({
+          ok: false,
+          pending: true,
+          status: "processing",
+          checkoutType: isAddonCheckout ? "addon_only" : checkoutType,
+        });
+        return;
+      }
+      if (isAddonCheckout) {
+        res.json({
+          ok: true,
+          checkoutType: "addon_only",
+          addonKeys,
+          ...(verifiedAiCredits > 0 ? { credits: verifiedAiCredits } : {}),
+        });
+        return;
+      }
     }
 
     const verifiedSub = typeof session.subscription === "object" && session.subscription
@@ -401,7 +473,7 @@ router.get("/billing/verify", async (req: Request, res: Response) => {
       res.status(422).json({ ok: false, error: "Aucun abonnement valide dans cette session de paiement.", code: "PLAN_UNRESOLVED", checkoutType });
       return;
     }
-    const currentCtx = await loadBillingContext(orgIdVerify);
+    const currentCtx = await loadBillingContext(orgIdVerify, requestExecutor(req));
     if (currentCtx.stripeSubscriptionId && currentCtx.stripeSubscriptionId !== verifiedSub.id &&
         ["active", "trialing", "past_due"].includes(String(currentCtx.subscriptionStatus ?? ""))) {
       logger.warn({ checkoutType, sessionId, orgId: orgIdVerify }, "[Billing] verify: session subscription is not the organization's current subscription — nothing persisted");
@@ -421,8 +493,6 @@ router.get("/billing/verify", async (req: Request, res: Response) => {
       if (addonsMeta[key] !== undefined) activatedAddons[key] = Number(addonsMeta[key] || 0);
     }
 
-    const billingCtx = await loadBillingContext(orgIdVerify);
-
     // Persist billing state to organizations (new source of truth) + mirror to org_settings
     const subscription = typeof session.subscription === "object" && session.subscription
       ? session.subscription as { id?: string; status?: string; trial_end?: number | null }
@@ -439,7 +509,12 @@ router.get("/billing/verify", async (req: Request, res: Response) => {
     }).catch(err => logger.error({ err }, "[Billing] Failed to persist billing state after checkout verify"));
     logger.info({ plan: planMeta, sessionId, orgId: orgIdVerify }, "[Billing] Checkout verified — plan activated");
 
-    res.json({ ok: true, plan: planMeta, checkoutType });
+    res.json({
+      ok: true,
+      plan: planMeta,
+      checkoutType,
+      ...(verifiedAiCredits > 0 ? { credits: verifiedAiCredits } : {}),
+    });
   } catch (err) {
     logger.error({ err }, "[Billing] Failed to verify checkout session");
     res.status(500).json({ error: "Failed to verify checkout session" });
@@ -475,7 +550,7 @@ router.post("/billing/portal", billingPortalRateLimit, ownerOnly, async (req: Re
   }
 
   const orgId = req.orgId ?? "default";
-  const billingCtx = await loadBillingContext(orgId);
+  const billingCtx = await loadBillingContext(orgId, requestExecutor(req));
   // Snapshot the DB value BEFORE ensureStripeCustomer so we can tell whether
   // a new Customer was created during this call (customerCreated = true).
   const dbStripeCustomerId: string | null = billingCtx.stripeCustomerId ?? null;
@@ -556,7 +631,7 @@ router.get("/billing/mrr", async (req: Request, res: Response) => {
 router.get("/billing/invoices", async (req: Request, res: Response) => {
   const limit = Math.min(Number((req.query as Record<string, string>)["limit"] || 20), 100);
   const orgId = req.orgId ?? "default";
-  const billingCtx = await loadBillingContext(orgId);
+  const billingCtx = await loadBillingContext(orgId, requestExecutor(req));
   const stripeCustomerId = billingCtx.stripeCustomerId ?? undefined;
   try {
     const result = await getInvoices(limit, stripeCustomerId);
@@ -571,7 +646,7 @@ router.get("/billing/invoices", async (req: Request, res: Response) => {
 router.get("/billing/payment-methods", async (req: Request, res: Response) => {
   const orgId = req.orgId ?? "default";
   const stripeKey = getStripeKey();
-  const billingCtx = await loadBillingContext(orgId);
+  const billingCtx = await loadBillingContext(orgId, requestExecutor(req));
   const stripeCustomerId = billingCtx.stripeCustomerId ?? undefined;
 
   if (!stripeKey || !stripeCustomerId) {
@@ -671,7 +746,7 @@ router.post("/billing/trial", ownerOnly, async (req: Request, res: Response) => 
   if (days === null) { res.status(400).json({ error: "days doit être un entier entre 1 et 30" }); return; }
   const orgId = req.orgId ?? "default";
 
-  const billingCtx = await loadBillingContext(orgId);
+  const billingCtx = await loadBillingContext(orgId, requestExecutor(req));
   if (billingCtx.subscriptionStatus === "active" || billingCtx.subscriptionStatus === "trialing") {
     res.status(409).json({ error: "Vous avez déjà un abonnement actif ou en période d'essai" });
     return;
@@ -705,7 +780,7 @@ router.post("/billing/cancel", ownerOnly, async (req: Request, res: Response) =>
   const stripeKey = getStripeKey();
   const orgId = req.orgId ?? "default";
 
-  const billingCtx = await loadBillingContext(orgId);
+  const billingCtx = await loadBillingContext(orgId, requestExecutor(req));
 
   if (!stripeKey || !billingCtx.stripeCustomerId) {
     await persistOrgData(orgId, { subscriptionStatus: "canceled" }).catch(() => {});
@@ -768,7 +843,7 @@ router.post("/billing/cancel", ownerOnly, async (req: Request, res: Response) =>
 router.post("/billing/reactivate", ownerOnly, async (req: Request, res: Response) => {
   const stripeKey = getStripeKey();
   const orgId = req.orgId ?? "default";
-  const billingCtx = await loadBillingContext(orgId);
+  const billingCtx = await loadBillingContext(orgId, requestExecutor(req));
 
   if (!stripeKey || !billingCtx.stripeCustomerId) {
     await persistOrgData(orgId, { subscriptionStatus: "active" }).catch(() => {});
@@ -818,7 +893,7 @@ router.post("/billing/cancel-trial", ownerOnly, async (req: Request, res: Respon
   const { atPeriodEnd = false } = req.body as { atPeriodEnd?: boolean };
   const stripeKey = getStripeKey();
   const orgId = req.orgId ?? "default";
-  const billingCtx = await loadBillingContext(orgId);
+  const billingCtx = await loadBillingContext(orgId, requestExecutor(req));
 
   if (!stripeKey || !billingCtx.stripeCustomerId) {
     await persistOrgData(orgId, { subscriptionStatus: "canceled" }).catch(() => {});
@@ -901,7 +976,7 @@ router.post("/billing/cancel-trial", ownerOnly, async (req: Request, res: Respon
         // If session is already invalid (e.g. duplicate request), continue — idempotent
       }
       const _isProd = process.env["NODE_ENV"] === "production" || !!process.env["RENDER"];
-      res.clearCookie("fp_token", { httpOnly: true, secure: _isProd, sameSite: _isProd ? "none" : "lax", path: "/" });
+      res.clearCookie("fp_token", { httpOnly: true, secure: _isProd, sameSite: sessionCookieSameSite(), path: "/" });
       logger.info({ orgId, subId: sub.id }, "[Billing] Trial cancelled immediately — session revoked");
       res.json({ ok: true, cancelAtPeriodEnd: false });
     }
@@ -1171,7 +1246,7 @@ router.post("/billing/upgrade", billingCheckoutRateLimit, ownerOnly, async (req:
   if (plan === null) return;
 
   const orgId = req.orgId ?? "default";
-  const billingCtx = await loadBillingContext(orgId);
+  const billingCtx = await loadBillingContext(orgId, requestExecutor(req));
   // Resolve the persistent UUID anchor before evaluating subscription state.
   const { pool: billingPool } = await import("@workspace/db");
   const anchor = await billingPool.query(
@@ -1429,7 +1504,9 @@ router.post("/billing/upgrade", billingCheckoutRateLimit, ownerOnly, async (req:
         const priceId    = getPlanPriceId(targetPlan, stripeKey);
         if (!priceId) { res.status(400).json({ error: `Unknown plan: ${plan}` }); return; }
 
-        const planItem = sub.items.data.find((item: SubItem) => planPriceIdSet.has(item.price.id));
+        const planItems = sub.items.data.filter((item: SubItem) => planPriceIdSet.has(item.price.id));
+        const planItem = planItems[0];
+        const duplicatePlanItems = planItems.slice(1);
 
         // Add-on items now included in the new plan (to be removed from billing)
         const removedIncludedItems = sub.items.data
@@ -1658,7 +1735,8 @@ router.post("/billing/upgrade", billingCheckoutRateLimit, ownerOnly, async (req:
         const prorationBehavior = isUpgrade && !isTrialing ? "create_prorations" : "none";
         await stripe.subscriptions.update(sub.id, {
           items: [
-            { id: planItem?.id, price: priceId },
+            { id: planItem?.id, price: priceId, quantity: 1 },
+            ...duplicatePlanItems.map((item: SubItem) => ({ id: item.id, deleted: true as const })),
             ...keptAddonItems.map((item: SubItem) => ({ id: item.id })),
           ],
           proration_behavior: prorationBehavior,
@@ -1957,7 +2035,7 @@ router.post("/billing/upgrade", billingCheckoutRateLimit, ownerOnly, async (req:
 // ── GET /billing/subscription ────────────────────────────────────────────────
 router.get("/billing/subscription", async (req: Request, res: Response) => {
   const orgId = req.orgId ?? "default";
-  const billingCtx = await loadBillingContext(orgId);
+  const billingCtx = await loadBillingContext(orgId, requestExecutor(req));
 
   const plan                  = billingCtx.plan;
   const trialEndsAt           = billingCtx.trialEndsAt ?? null;
@@ -2183,7 +2261,7 @@ router.post("/billing/checkout/annual", ownerOnly, async (req: Request, res: Res
   const coupon = typeof req.body?.coupon === "string" ? req.body.coupon.trim() || undefined : undefined;
   const orgId = req.orgId ?? "default";
 
-  const billingCtx = await loadBillingContext(orgId);
+  const billingCtx = await loadBillingContext(orgId, requestExecutor(req));
 
   // Guard: reject if a subscription is already active
   const currentStatusAnnual = billingCtx.subscriptionStatus;
@@ -2272,7 +2350,7 @@ router.post("/billing/checkout/annual", ownerOnly, async (req: Request, res: Res
 // ── GET /billing/usage-details ───────────────────────────────────────────────
 router.get("/billing/usage-details", async (req: Request, res: Response): Promise<void> => {
   const orgId = req.orgContext?.orgId ?? "default";
-  const billingCtx = await loadBillingContext(orgId);
+  const billingCtx = await loadBillingContext(orgId, requestExecutor(req));
   const baseLimits = PLAN_LIMITS[billingCtx.plan.toLowerCase()] ?? PLAN_LIMITS["standard"];
   // Expand limits with active add-ons (org_addons is the source of truth)
   const limits = { ...baseLimits };
@@ -2446,7 +2524,7 @@ router.post("/billing/checkout-ai-credits", billingCheckoutRateLimit, ownerOnly,
   }
 
   const orgId = req.orgId ?? "default";
-  const billingCtx = await loadBillingContext(orgId);
+  const billingCtx = await loadBillingContext(orgId, requestExecutor(req));
 
   const stripeKey = getStripeKey();
   const publicUrl = process.env["PUBLIC_URL"] || "http://localhost:3001";
@@ -2495,9 +2573,9 @@ router.post("/billing/checkout-ai-credits", billingCheckoutRateLimit, ownerOnly,
       mode: "payment",
       customer: customerId,
       line_items: [{ price: priceId, quantity: 1 }],
-      // checkout-return.html handles ai_credits type via billing/verify checkoutType field
-      success_url: `${publicUrl}/checkout-return.html?session_id={CHECKOUT_SESSION_ID}`,
-      cancel_url:  `${publicUrl}/dashboard.html#billing`,
+      // The return page restores the existing browser session before verification.
+      success_url: `${publicUrl}/checkout-return.html?session_id={CHECKOUT_SESSION_ID}&kind=ai_credits`,
+      cancel_url:  `${publicUrl}/checkout-return.html?cancelled=1&kind=ai_credits`,
       metadata: {
         type:           "ai_credits",
         pack,
@@ -2539,7 +2617,10 @@ router.post("/billing/ai-credits-intent", billingCheckoutRateLimit, ownerOnly, a
 
   const orgId = req.orgId ?? "default";
   const stripeKey = getStripeKey();
-  const publishableKey = process.env["STRIPE_PUBLISHABLE_KEY"] ?? process.env["PUBLIC_STRIPE_API_KEY"] ?? "";
+  // Selecteur unique, aligne sur le mode de stripeKey : une cle du mauvais
+  // mode est ignoree (rend ""), ce qui declenche le 503 explicite ci-dessous
+  // plutot qu'un echec silencieux dans Stripe.js.
+  const publishableKey = getPublishableKey(stripeKey);
 
   if (!stripeKey || !publishableKey) {
     logger.error({ orgId, pack }, "[Billing] Stripe keys missing — AI credits in-app payment unavailable");
@@ -2548,7 +2629,7 @@ router.post("/billing/ai-credits-intent", billingCheckoutRateLimit, ownerOnly, a
   }
 
   try {
-    const billingCtx = await loadBillingContext(orgId);
+    const billingCtx = await loadBillingContext(orgId, requestExecutor(req));
     const stripe = await createStripeClient(stripeKey);
     const customerId = await ensureStripeCustomer(orgId, billingCtx, stripeKey);
 
@@ -2584,8 +2665,7 @@ router.post("/billing/ai-credits-intent", billingCheckoutRateLimit, ownerOnly, a
 
 // ── GET /billing/config ──────────────────────────────────────────────────────
 router.get("/billing/config", (_req: Request, res: Response) => {
-  const publishableKey = process.env["STRIPE_PUBLISHABLE_KEY"] ?? process.env["PUBLIC_STRIPE_API_KEY"] ?? "";
-  res.json({ publishableKey });
+  res.json({ publishableKey: getPublishableKey() });
 });
 
 // ── GET /billing/events (SSE) ─────────────────────────────────────────────────
@@ -2599,7 +2679,7 @@ router.get("/billing/events", async (req: Request, res: Response) => {
   res.flushHeaders();
 
   // Load current plan from DB for the initial "connected" event
-  const billingCtx = await loadBillingContext(orgId);
+  const billingCtx = await loadBillingContext(orgId, requestExecutor(req));
   res.write(`data: ${JSON.stringify({ type: "connected", plan: billingCtx.plan })}\n\n`);
 
   const send = (data: string) => res.write(data);
@@ -2625,7 +2705,7 @@ router.post("/billing/addon-checkout", billingCheckoutRateLimit, ownerOnly, asyn
     : 1;
 
   const orgId = req.orgId ?? "default";
-  const billingCtx = await loadBillingContext(orgId);
+  const billingCtx = await loadBillingContext(orgId, requestExecutor(req));
 
   const stripeKeyForAddonCheck = getStripeKey();
   const addonPriceId = getAddonPriceId(addonKey, stripeKeyForAddonCheck);
@@ -2725,13 +2805,34 @@ router.post("/billing/addon-checkout", billingCheckoutRateLimit, ownerOnly, asyn
     }
 
     const isAiCreditPack = AI_CREDIT_PACK_KEYS.has(addonKey);
+    const aiCreditDetails: Record<string, { credits: number; amountEurCents: number }> = {
+      aiCreditsPack50k: { credits: 50000, amountEurCents: 400 },
+      aiCreditsPack200k: { credits: 200000, amountEurCents: 900 },
+      aiCreditsPack500k: { credits: 500000, amountEurCents: 1900 },
+    };
+    const aiCreditPurchase = aiCreditDetails[addonKey];
+    const checkoutKind = isAiCreditPack ? "ai_credits" : "addon";
     const session = await stripe.checkout.sessions.create({
       mode: isAiCreditPack ? "payment" : "subscription",
       ...(addonCustomerId ? { customer: addonCustomerId } : {}),
       line_items: [{ price: priceId, quantity: checkoutQty }],
-      success_url: `${publicUrl}/billing?addon_success=${encodeURIComponent(addonKey)}`,
-      cancel_url:  `${publicUrl}/billing?addon_cancel=1`,
-      metadata: { addonKey, addonName, orgId, quantity: String(checkoutQty) },
+      success_url: `${publicUrl}/checkout-return.html?session_id={CHECKOUT_SESSION_ID}&kind=${checkoutKind}`,
+      cancel_url:  `${publicUrl}/checkout-return.html?cancelled=1&kind=${checkoutKind}`,
+      metadata: isAiCreditPack
+        ? {
+            type: "ai_credits",
+            pack: addonKey,
+            credits: String(aiCreditPurchase?.credits ?? 0),
+            amountEurCents: String(aiCreditPurchase?.amountEurCents ?? 0),
+            orgId,
+          }
+        : {
+            flowpoint_checkout_type: "addon_only",
+            addonKey,
+            addonName,
+            orgId,
+            quantity: String(checkoutQty),
+          },
     });
 
     const sessionId: string = typeof session.id === "string" ? session.id : String(session.id ?? "");
@@ -2762,10 +2863,9 @@ router.delete("/billing/account", billingDeleteRateLimit, ownerOnly, async (req:
   const orgId = req.orgId ?? "default";
 
   try {
-    const billingCtx = await loadBillingContext(orgId);
+    const billingCtx = await loadBillingContext(orgId, requestExecutor(req));
     const email      = billingCtx.email ?? "";
     const name       = billingCtx.firstName ?? email.split("@")[0] ?? "utilisateur";
-
     const { deleteAccount } = await import("../services/account-deletion.js");
     const report = await deleteAccount({
       orgId,
@@ -2848,7 +2948,7 @@ router.post("/billing/reconcile-subscription", ownerOnly, async (req: Request, r
   }
 
   try {
-    const billingCtx = await loadBillingContext(orgId);
+    const billingCtx = await loadBillingContext(orgId, requestExecutor(req));
     const stripeCustomerId = billingCtx.stripeCustomerId ?? null;
     if (!stripeCustomerId) {
       res.status(400).json({ error: "No Stripe customer ID on record for this organisation. Cannot reconcile." });
@@ -3001,7 +3101,7 @@ router.post("/billing/reconcile-subscription", ownerOnly, async (req: Request, r
     // Idempotency: deactivateAddon sets active=false without touching quantity.
     // A re-purchase via activateAddon(key, orgId, 1) correctly restores qty=1.
 
-    const phase3Ctx = await loadBillingContext(orgId);
+    const phase3Ctx = await loadBillingContext(orgId, requestExecutor(req));
     const billingPlan = phase3Ctx.plan?.toLowerCase() ?? "";
     // Guard A: plan-included addons for this org's current plan (+ droits historiques préservés)
     const planIncluded: ReadonlySet<string> = getIncludedAddonsForOrg(billingPlan, phase3Ctx.createdAt);

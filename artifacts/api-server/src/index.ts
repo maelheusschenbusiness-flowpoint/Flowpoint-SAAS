@@ -1,7 +1,8 @@
 import { env } from "./lib/env.js";
 import { logger } from "./lib/logger.js";
 import { getStripeKey } from "./services/stripe-factory.js";
-import app from "./app.js";
+import { enforceSecurityConfig } from "./lib/security-config.js";
+import { assertDbStartupReady, assertRenderTestMigrationsApplied } from "./services/render-test-startup.js";
 import { pool, probeAppUserRole } from "@workspace/db";
 import { initMissionsTables } from "./services/init-missions.js";
 import { initAutomationTables } from "./services/init-automation.js";
@@ -11,7 +12,13 @@ import { initMarketIntelTables } from "./services/init-market-intel-tables.js";
 import { initContentStrategistTables } from "./services/init-content-strategist-tables.js";
 import { initRlsSetup } from "./services/init-rls-setup.js";
 import { runRlsMigrationIfNeeded } from "./services/init-rls-migration.js";
+import { ensureOrganizationsTenantPolicy } from "./services/init-organizations-rls-policy.js";
+import { ensureUsersTenantPolicy } from "./services/init-users-rls-policy.js";
+import { ensureRlsCoveragePolicies } from "./services/init-rls-coverage-policies.js";
+import { ensureCompetitorMapResultsTenantPolicies } from "./services/init-competitor-map-results-rls-policy.js";
+import { ensureActivityLogsTenantPolicies } from "./services/init-activity-logs-rls-policy.js";
 import { ensureBsOwnershipSchema } from "./services/init-bs-ownership.js";
+import { ensureCheckoutPostTokensSchema } from "./services/init-checkout-post-tokens.js";
 import { initAiMigration } from "./services/init-ai-migration.js";
 import { initPhase1Users } from "./services/init-phase1-users.js";
 import { initAgentTables } from "./services/init-agent-tables.js";
@@ -19,11 +26,15 @@ import { initBehavioralCroTables } from "./services/init-behavioral-cro-tables.j
 import { loadBehavioralCorsAllowlist } from "./routes/behavioral.js";
 import { initCrmTables } from "./services/init-crm-tables.js";
 import { initGbpPostingTables } from "./services/init-gbp-posting-tables.js";
+import { assertMigrationsIntact } from "./services/reconcile-migrations.js";
 import { startBackgroundJobs } from "./services/background-jobs.js";
 import { startPoolMonitor } from "./services/pool-monitor.js";
 import { runCriticalStartupStep, getErrorCode, getSafeErrorMessage } from "./lib/startup-retry.js";
 
 const PORT = env.PORT;
+
+// C-15 : garde-fous de configuration de securite, avant toute ouverture de port.
+enforceSecurityConfig(logger);
 
 // ── Schema health check ────────────────────────────────────────────────────────
 //
@@ -48,6 +59,9 @@ async function schemaAlreadyMigrated(): Promise<boolean> {
 }
 
 async function main() {
+  await assertDbStartupReady(pool);
+  await assertRenderTestMigrationsApplied(pool, new URL("../migrations/", import.meta.url));
+  const { default: app } = await import("./app.js");
   // ── 0-pre. Google Maps key audit ───────────────────────────────────────────
   //
   // GOOGLE_MAPS_API_KEY  = server key (API-restricted, no referer restriction)
@@ -149,6 +163,18 @@ async function main() {
     // whether to use SET ROLE or GUC-only mode.
     logger.info("[startup] Schema already migrated — skipping full init (Pre-Deploy completed)");
     await runCriticalStartupStep("app_user role probe", probeAppUserRole);
+    // Non critique : sans cette politique l'etat reste celui d'avant (mode GUC seul).
+    await ensureOrganizationsTenantPolicy(pool).catch((err) =>
+      logger.warn({ err }, "[startup] organizations RLS policy not applied (non-fatal)"));
+    await ensureUsersTenantPolicy(pool).catch((err) =>
+      logger.warn({ err }, "[startup] users RLS policy not applied (non-fatal)"));
+    await ensureRlsCoveragePolicies(pool).then((r) => {
+      if (r.applied.length || r.errors.length) logger.info({ applied: r.applied, errors: r.errors }, "[startup] RLS coverage policies");
+    }).catch((err) => logger.warn({ err }, "[startup] RLS coverage policies not applied (non-fatal)"));
+    await ensureCompetitorMapResultsTenantPolicies(pool).catch((err) =>
+      logger.warn({ err }, "[startup] competitor_map_results RLS policies not applied (non-fatal)"));
+    await ensureActivityLogsTenantPolicies(pool).catch((err) =>
+      logger.warn({ err }, "[startup] activity_logs RLS policies not applied (non-fatal)"));
     // Always run phase1-users on fast-path: adds first_name/last_name/status columns.
     // NEVER fatal — a warning is enough; the inline self-heal in finalize-checkout is the real gate.
     try { await initPhase1Users(); } catch (_p1Err) {
@@ -259,39 +285,10 @@ async function main() {
         await client.query(
           `DELETE FROM magic_link_tokens WHERE expires_at < NOW() - INTERVAL '1 day' OR used = true`
         ).catch(() => {});
-        // checkout_post_tokens: single-use token created by webhook after org creation.
-        // SECURITY: token_hash = SHA256(stripe_session_id) — raw session ID never stored in plaintext.
-        // Expiry: 15 minutes (spec requirement). Row is DELETED on consumption (not merely flagged).
-        // Migration: if old schema (stripe_session_id PK, no token_hash column) exists, drop + recreate.
-        await client.query(`
-          DO $$ BEGIN
-            IF NOT EXISTS (
-              SELECT 1 FROM information_schema.columns
-              WHERE table_name = 'checkout_post_tokens' AND column_name = 'token_hash'
-            ) THEN
-              DROP TABLE IF EXISTS checkout_post_tokens;
-            END IF;
-          END $$
-        `);
-        await client.query(`
-          CREATE TABLE IF NOT EXISTS checkout_post_tokens (
-            token_hash         TEXT        PRIMARY KEY,           -- SHA256(stripe_session_id)
-            stripe_session_id  TEXT        UNIQUE NOT NULL,       -- kept for Stripe event idempotency
-            stripe_event_id    TEXT,
-            org_id             TEXT        NOT NULL,
-            email              TEXT        NOT NULL,
-            pre_register_token TEXT,
-            created_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-            expires_at         TIMESTAMPTZ NOT NULL DEFAULT NOW() + INTERVAL '15 minutes'
-          )
-        `);
-        await client.query(`CREATE INDEX IF NOT EXISTS cpt_org_idx     ON checkout_post_tokens(org_id)`);
-        await client.query(`CREATE INDEX IF NOT EXISTS cpt_expires_idx ON checkout_post_tokens(expires_at)`);
-        // SECURITY: RLS enabled with no public policies → deny-all for anon/authenticated.
-        // Backend pool.query() uses BYPASSRLS superuser and is unaffected.
-        // token_hash (SHA256 of Stripe session ID) must never be accessible via PostgREST.
-        await client.query(`ALTER TABLE checkout_post_tokens ENABLE ROW LEVEL SECURITY`);
-        await client.query(`ALTER TABLE checkout_post_tokens FORCE ROW LEVEL SECURITY`);
+        // checkout_post_tokens : schema ET policies d'isolation poses ensemble
+        // (voir services/init-checkout-post-tokens.ts) : la table porte org_id
+        // et ne doit jamais exister sans ses policies tenant_*.
+        await ensureCheckoutPostTokensSchema(client);
         // Appartenance des moniteurs Better Stack (isolation multi-locataire du compte partage).
         // Best-effort : si la table manque, le service Better Stack refuse toute operation client.
         try {
@@ -340,6 +337,16 @@ async function main() {
       .catch((err: unknown) => {
         logger.warn({ err }, "[startup] init-data-tables step failed (non-fatal)");
       });
+    // Mode strict (FP_MIGRATIONS_STRICT=1) : refuse de demarrer si un fichier de migration enregistre au registre
+    // schema_migrations a ete modifie apres application (docs/MIGRATIONS-RECONCILIATION.md). Inactif par defaut.
+    if (process.env["FP_MIGRATIONS_STRICT"] === "1") {
+      try {
+        await assertMigrationsIntact(pool, new URL("../migrations/", import.meta.url));
+      } catch (err: unknown) {
+        logger.error({ err }, "[startup] FP_MIGRATIONS_STRICT : migration modifiee apres application — arret");
+        process.exit(1);
+      }
+    }
     await runCriticalStartupStep("init-gbp-posting-tables", initGbpPostingTables)
       .catch((err: unknown) => {
         logger.warn({ err }, "[startup] init-gbp-posting-tables step failed (non-fatal)");
@@ -399,10 +406,25 @@ async function main() {
 
     await runCriticalStartupStep("init-rls-setup", initRlsSetup);
     await runCriticalStartupStep("app_user role probe", probeAppUserRole);
+    // Non critique : sans cette politique l'etat reste celui d'avant (mode GUC seul).
+    await ensureOrganizationsTenantPolicy(pool).catch((err) =>
+      logger.warn({ err }, "[startup] organizations RLS policy not applied (non-fatal)"));
+    await ensureUsersTenantPolicy(pool).catch((err) =>
+      logger.warn({ err }, "[startup] users RLS policy not applied (non-fatal)"));
+    await ensureRlsCoveragePolicies(pool).then((r) => {
+      if (r.applied.length || r.errors.length) logger.info({ applied: r.applied, errors: r.errors }, "[startup] RLS coverage policies");
+    }).catch((err) => logger.warn({ err }, "[startup] RLS coverage policies not applied (non-fatal)"));
+    await ensureCompetitorMapResultsTenantPolicies(pool).catch((err) =>
+      logger.warn({ err }, "[startup] competitor_map_results RLS policies not applied (non-fatal)"));
+    await ensureActivityLogsTenantPolicies(pool).catch((err) =>
+      logger.warn({ err }, "[startup] activity_logs RLS policies not applied (non-fatal)"));
     await runCriticalStartupStep("rls-migration", runRlsMigrationIfNeeded);
     // init-data-tables MUST run first: creates organizations, users, org_settings
     // and all core tables that init-missions/automation/monitors depend on.
     await runCriticalStartupStep("init-data-tables", initDataTables);
+    // La table competitor_map_results n'existe qu'apres init-data-tables : (re)tente la politique ici.
+    await ensureCompetitorMapResultsTenantPolicies(pool).catch((err) =>
+      logger.warn({ err }, "[startup] competitor_map_results RLS policies not applied (non-fatal)"));
     await runCriticalStartupStep("init-behavioral-cro-tables", initBehavioralCroTables)
       .then(() => loadBehavioralCorsAllowlist())
       .catch((err: unknown) => {

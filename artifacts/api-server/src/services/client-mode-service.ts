@@ -1,4 +1,5 @@
-import { pool } from "@workspace/db";
+import type { Queryable } from "@workspace/db";
+import { orgExecutor } from "../lib/rls-misc-db.js";
 import { logger } from "../lib/logger.js";
 
 export interface ClientKPIs {
@@ -77,22 +78,19 @@ async function selfHealDataTables(): Promise<void> {
   await initDataTables();
 }
 
-export async function getClientStatus(orgId: string): Promise<ClientStatus> {
+export async function getClientStatus(orgId: string, db: Queryable = orgExecutor(orgId)): Promise<ClientStatus> {
   let plan: string | null = null;
   let siteCount = 0;
-  const client = await pool.connect();
   try {
-    const r = await client.query(`SELECT plan FROM organizations WHERE id=$1 LIMIT 1`, [orgId]);
+    const r = await db.query(`SELECT plan FROM organizations WHERE id=$1 LIMIT 1`, [orgId]);
     plan = r.rows?.[0]?.plan ? String(r.rows[0].plan) : null;
-    const sc = await client.query(`SELECT COUNT(*) as c FROM audits WHERE org_id=$1`, [orgId]);
+    const sc = await db.query(`SELECT COUNT(*) as c FROM audits WHERE org_id=$1`, [orgId]);
     siteCount = Number(sc.rows?.[0]?.c ?? 0);
   } catch (err) {
     // Do not silently pretend the org has no plan / no sites on a real DB
     // failure — surface it so the route returns 500 and the client retries.
     logger.error({ err, orgId }, "[client-mode] getClientStatus query failed");
     throw err;
-  } finally {
-    client.release();
   }
   return {
     org_id: orgId,
@@ -112,7 +110,7 @@ export async function getClientStatus(orgId: string): Promise<ClientStatus> {
   };
 }
 
-export async function getClientKPIs(orgId: string): Promise<ClientKPIs> {
+export async function getClientKPIs(orgId: string, db: Queryable = orgExecutor(orgId)): Promise<ClientKPIs> {
   let avgSeoScore: number | null = null;
   let auditCount = 0;
   let monitorCount = 0;
@@ -123,15 +121,13 @@ export async function getClientKPIs(orgId: string): Promise<ClientKPIs> {
   let missionsTotal = 0;
   let missionsDone = 0;
   let gbpRating: number | null = null;
-
-  const client = await pool.connect();
   try {
-    const ar = await client.query(`SELECT COUNT(*) as c, AVG(score) as avg FROM audits WHERE org_id=$1`, [orgId]);
+    const ar = await db.query(`SELECT COUNT(*) as c, AVG(score) as avg FROM audits WHERE org_id=$1`, [orgId]);
     auditCount = Number(ar.rows?.[0]?.c ?? 0);
     const rawAvg = ar.rows?.[0]?.avg;
     if (rawAvg != null) avgSeoScore = Math.round(Number(rawAvg));
 
-    const mr = await client.query(
+    const mr = await db.query(
       `SELECT COUNT(*) as total, COUNT(*) FILTER (WHERE status='up') as up, COUNT(*) FILTER (WHERE status='down') as down, AVG(uptime) as avg_up FROM monitors WHERE org_id=$1`,
       [orgId]
     );
@@ -141,13 +137,13 @@ export async function getClientKPIs(orgId: string): Promise<ClientKPIs> {
     const rawUp = mr.rows?.[0]?.avg_up;
     if (rawUp != null) avgUptime = Math.round(Number(rawUp) * 10) / 10;
 
-    const rr = await client.query(
+    const rr = await db.query(
       `SELECT COUNT(*) FILTER (WHERE shared=true) as shared FROM reports WHERE org_id=$1`,
       [orgId]
     );
     reportsShared = Number(rr.rows?.[0]?.shared ?? 0);
 
-    const misr = await client.query(
+    const misr = await db.query(
       `SELECT COUNT(*) as total, COUNT(*) FILTER (WHERE status='done') as done FROM missions WHERE org_id=$1`,
       [orgId]
     );
@@ -159,7 +155,7 @@ export async function getClientKPIs(orgId: string): Promise<ClientKPIs> {
     // OTHER SQL error is a real failure and must propagate so the whole KPI
     // payload is not silently served as partial/zeroed data.
     try {
-      const gr = await client.query(`SELECT avg_rating FROM gbp_profiles WHERE org_id=$1 LIMIT 1`, [orgId]);
+      const gr = await db.query(`SELECT avg_rating FROM gbp_profiles WHERE org_id=$1 LIMIT 1`, [orgId]);
       const raw = gr.rows?.[0]?.avg_rating;
       if (raw != null) gbpRating = Math.round(Number(raw) * 10) / 10;
     } catch (err) {
@@ -172,8 +168,6 @@ export async function getClientKPIs(orgId: string): Promise<ClientKPIs> {
   } catch (err) {
     logger.error({ err, orgId }, "[client-mode] getClientKPIs query failed");
     throw err;
-  } finally {
-    client.release();
   }
 
   return {
@@ -196,7 +190,7 @@ export async function getClientKPIs(orgId: string): Promise<ClientKPIs> {
  * is missing we self-heal ONCE and retry, so a fresh/drifted DB does not
  * masquerade as "no shared reports". Any non-schema error propagates.
  */
-export async function getClientReports(orgId: string): Promise<ClientReport[]> {
+export async function getClientReports(orgId: string, db: Queryable = orgExecutor(orgId)): Promise<ClientReport[]> {
   const sql =
     `SELECT r.id, r.name, r.type, r.date, r.pages, st.token
        FROM reports r
@@ -205,20 +199,15 @@ export async function getClientReports(orgId: string): Promise<ClientReport[]> {
        ORDER BY r.date DESC LIMIT 50`;
 
   const runQuery = async () => {
-    const client = await pool.connect();
-    try {
-      const r = await client.query(sql, [orgId]);
-      return (r.rows ?? []).map((row) => ({
-        id: String(row.id ?? ""),
-        name: String(row.name ?? ""),
-        type: String(row.type ?? "PDF"),
-        date: row.date ? new Date(row.date as string).toLocaleDateString("fr-FR") : "—",
-        pages: row.pages != null ? Number(row.pages) : null,
-        token: row.token ? String(row.token) : null,
-      }));
-    } finally {
-      client.release();
-    }
+    const r = await db.query(sql, [orgId]);
+    return (r.rows ?? []).map((row) => ({
+      id: String(row.id ?? ""),
+      name: String(row.name ?? ""),
+      type: String(row.type ?? "PDF"),
+      date: row.date ? new Date(row.date as string).toLocaleDateString("fr-FR") : "—",
+      pages: row.pages != null ? Number(row.pages) : null,
+      token: row.token ? String(row.token) : null,
+    }));
   };
 
   try {
@@ -235,24 +224,19 @@ export async function getClientReports(orgId: string): Promise<ClientReport[]> {
   }
 }
 
-export async function getClientAudits(orgId: string, limit = 20): Promise<Record<string, unknown>[]> {
+export async function getClientAudits(orgId: string, limit = 20, db: Queryable = orgExecutor(orgId)): Promise<Record<string, unknown>[]> {
   const sql =
     `SELECT id, url, score, created_at, status FROM audits WHERE org_id=$1 ORDER BY created_at DESC LIMIT $2`;
 
   const runQuery = async () => {
-    const client = await pool.connect();
-    try {
-      const r = await client.query(sql, [orgId, limit]);
-      return (r.rows ?? []).map((row) => ({
-        id: String(row.id ?? ""),
-        url: String(row.url ?? "—"),
-        score: row.score != null ? Number(row.score) : null,
-        status: String(row.status ?? "done"),
-        date: row.created_at ? new Date(row.created_at as string).toLocaleDateString("fr-FR") : "—",
-      }));
-    } finally {
-      client.release();
-    }
+    const r = await db.query(sql, [orgId, limit]);
+    return (r.rows ?? []).map((row) => ({
+      id: String(row.id ?? ""),
+      url: String(row.url ?? "—"),
+      score: row.score != null ? Number(row.score) : null,
+      status: String(row.status ?? "done"),
+      date: row.created_at ? new Date(row.created_at as string).toLocaleDateString("fr-FR") : "—",
+    }));
   };
 
   try {

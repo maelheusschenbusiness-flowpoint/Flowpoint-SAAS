@@ -25,8 +25,16 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 vi.hoisted(() => { process.env["STRIPE_TEST_MODE"] = "false"; });
 import express from "express";
 import request from "supertest";
-import { PLAN_INCLUDED_ADDONS, ADDON_DEFINITIONS } from "../lib/plans.js";
+import { PLAN_INCLUDED_ADDONS, ADDON_DEFINITIONS, ADDON_PRICE_IDS_TEST, getAddonPriceId, applyPriceGatedAddons } from "../lib/plans.js";
 import { setStripeForTesting } from "../services/stripe-factory.js";
+
+vi.hoisted(() => {
+  process.env["STRIPE_TEST_PRICE_ID_STANDARD"] = "price_ci_test_standard";
+  process.env["STRIPE_TEST_PRICE_ID_PRO"] = "price_ci_test_pro";
+  process.env["STRIPE_TEST_PRICE_ID_ADDON_MONITORS10"] = "price_ci_test_monitors10";
+  process.env["STRIPE_TEST_PRICE_AI_50K"] = "price_ci_test_ai50k";
+  process.env["STRIPE_TEST_PRICE_AI_500K"] = "price_ci_test_ai500k";
+});
 
 vi.mock("../lib/logger.js", () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn(), fatal: vi.fn() },
@@ -62,6 +70,10 @@ vi.mock("../middlewares/rateLimiter.js", () => ({
   createIpRateLimit: () => (_req: unknown, _res: unknown, next: () => void) => next(),
   // public-billing now imports a per-IP limiter instead of an org-keyed one.
   publicCheckoutRateLimit: (_req: unknown, _res: unknown, next: () => void) => next(),
+  // Ajoute le 18/10/2026 : public-billing importe desormais aussi ce limiteur,
+  // pour la telemetrie du tunnel. Ce mock enumere ses exports, il faut donc
+  // l'y declarer sinon le module ne se charge plus.
+  funnelEventRateLimit: (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
 
 // DB pool used by finalize-checkout (session lookup + AI credit insert).
@@ -72,6 +84,14 @@ vi.mock("@workspace/db", () => ({
     connect: async () => ({
       query: async (sql: string, values: unknown[] = []) => {
         dbQueries.push({ sql, values });
+  // Verrou anti-double-facturation (checkout_subscription_claims) : le stub
+  // accorde la propriete, comme le ferait un INSERT reel qui a insere.
+  if (/checkout_subscription_claims/.test(sql)) {
+    return /^\s*INSERT/i.test(sql)
+      ? { rows: [{ subscription_id: null, inserted: true }], rowCount: 1 }
+      : { rows: [], rowCount: 0 };
+  }
+        if (/FROM organizations WHERE id = \$1::uuid/.test(sql)) return { rows: [{ ok: 1 }] };
         if (/FROM user_sessions/.test(sql)) {
           return values[0] === "tok-subscriber"
             ? { rows: [{ org_id: "org-uuid-1" }] }
@@ -85,6 +105,14 @@ vi.mock("@workspace/db", () => ({
     }),
     query: async (sql: string, values: unknown[] = []) => {
       dbQueries.push({ sql, values });
+  // Verrou anti-double-facturation (checkout_subscription_claims) : le stub
+  // accorde la propriete, comme le ferait un INSERT reel qui a insere.
+  if (/checkout_subscription_claims/.test(sql)) {
+    return /^\s*INSERT/i.test(sql)
+      ? { rows: [{ subscription_id: null, inserted: true }], rowCount: 1 }
+      : { rows: [], rowCount: 0 };
+  }
+      if (/FROM organizations WHERE id = \$1::uuid/.test(sql)) return { rows: [{ ok: 1 }] };
       if (/FROM organizations WHERE id::text/.test(sql)) {
         return canonicalAnchorCustomer
           ? { rows: [{ stripe_customer_id: canonicalAnchorCustomer, subscription_status: "active" }] }
@@ -105,6 +133,16 @@ vi.mock("../services/addons-service.js", () => ({
   provisionPlanAddons: vi.fn(async () => {}),
 }));
 
+// Le customer Stripe du PaymentIntent appartient a l'organisation UUID authentifiee.
+const CREDIT_ORG = "10000000-0000-4000-8000-000000000003";
+vi.mock("../services/org-data.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../services/org-data.js")>()),
+  findOrgByStripeCustomer: vi.fn(async () => "10000000-0000-4000-8000-000000000003"),
+}));
+
+// The router snapshots its known add-on keys at module load. Mirror Render's
+// configured TEST catalogue before importing it, not after parsing has frozen.
+applyPriceGatedAddons({ STRIPE_TEST_PRICE_ID_ADDON_SEO_CONTENT_DECAY_RADAR: "price_ci_test_radar" }, true);
 const { default: publicBillingRouter } = await import("./public-billing.js");
 
 function makeApp(orgId?: string, cookieToken?: string) {
@@ -119,16 +157,36 @@ function makeApp(orgId?: string, cookieToken?: string) {
   return app;
 }
 
+/** PaymentIntent de credits tel que cree par /public/payment-intent : panier serveur dans metadata.addons. */
+function creditPi(addons: Record<string, number>, amount: number, extra: Record<string, string> = {}, status = "succeeded") {
+  return {
+    intentMetadata: { type: "ai_credits", addons: JSON.stringify(addons), orgId: CREDIT_ORG, ...extra },
+    intentAmount: amount, intentStatus: status,
+  };
+}
+
 /** Recording fake Stripe client — no network. */
 function makeFakeStripe(opts?: {
   existingPlanSubId?: string;
   intentCustomerId?: string;
   intentMetadata?: Record<string, string>;
+  intentAmount?: number;
+  intentStatus?: string;
+  intentLivemode?: boolean;
+  refunded?: boolean;
+  paymentCurrency?: string;
+  failAddonSubCreate?: boolean;
+  intentCreated?: number;
+  paymentMethodCustomer?: string | null;
+  failPaymentMethodAttach?: boolean;
 }) {
   const created: any[] = [];
   const setupCreated: any[] = [];
   const subsCreated: any[] = [];
   const subsItemsCreated: any[] = [];
+  const intentCreated = opts?.intentCreated ?? Math.floor(Date.now() / 1000);
+  const live = opts?.intentLivemode ?? process.env["STRIPE_TEST_MODE"] !== "true";
+
   const existingSubData = opts?.existingPlanSubId
     ? [{
         id: opts.existingPlanSubId,
@@ -150,23 +208,69 @@ function makeFakeStripe(opts?: {
       }),
       retrieve: vi.fn(async (id: string) => ({
         id,
-        status: "succeeded",
+        status: opts?.intentStatus ?? "succeeded",
+        created: intentCreated,
         payment_method: "pm_fake_1",
         customer: opts?.intentCustomerId ?? "cus_test_sub",
+        amount: opts?.intentAmount ?? 0, amount_received: opts?.intentAmount ?? 0,
+        currency: opts?.paymentCurrency ?? "eur", livemode: live,
+        latest_charge: { id: "ch_fake", paid: true, refunded: opts?.refunded ?? false,
+          amount_refunded: opts?.refunded ? (opts?.intentAmount ?? 0) : 0, disputed: false,
+          amount: opts?.intentAmount ?? 0, currency: opts?.paymentCurrency ?? "eur" },
         metadata: opts?.intentMetadata ?? {},
       })),
     },
+    prices: {
+      retrieve: vi.fn(async (priceId: string) => {
+        const key = Object.keys(ADDON_DEFINITIONS).find(k => getAddonPriceId(k) === priceId);
+        return { id: priceId, active: true, livemode: live, currency: "eur",
+          unit_amount: key ? eur(key) : -1, recurring: { interval: "month", interval_count: 1 } };
+      }),
+    },
     setupIntents: {
+      retrieve: vi.fn(async (id: string) => ({ id, status: "succeeded", created: intentCreated,
+        payment_method: "pm_fake_1", customer: "cus_test_sub", metadata: opts?.intentMetadata ?? {} })),
       create: vi.fn(async (params: any) => {
         setupCreated.push(params);
         return { id: "seti_fake_1", client_secret: "seti_fake_1_secret", ...params };
       }),
     },
     subscriptions: {
-      list: vi.fn(async () => ({ data: existingSubData })),
+      list: vi.fn(async () => ({
+        data: [
+          ...existingSubData,
+          ...subsCreated.map((params: any, index: number) => ({
+            id: `sub_fake_addon_${index + 1}`,
+            status: "trialing",
+            customer: params.customer,
+            trial_end: params.trial_end,
+            metadata: params.metadata,
+            items: {
+              data: (params.items ?? []).map((item: any, itemIndex: number) => ({
+                id: `si_fake_${index}_${itemIndex}`,
+                price: { id: item.price },
+                quantity: item.quantity,
+              })),
+            },
+          })),
+        ],
+      })),
       create: vi.fn(async (params: any) => {
+        if (opts?.failAddonSubCreate) throw new Error("stripe addon subscription unavailable");
         subsCreated.push(params);
-        return { id: "sub_fake_addon_1", ...params };
+        return {
+          ...params,
+          id: `sub_fake_addon_${subsCreated.length}`,
+          status: "trialing",
+          metadata: params.metadata,
+          items: {
+            data: (params.items ?? []).map((item: any, index: number) => ({
+              id: `si_fake_created_${index}`,
+              price: { id: item.price },
+              quantity: item.quantity,
+            })),
+          },
+        };
       }),
     },
     subscriptionItems: {
@@ -176,8 +280,16 @@ function makeFakeStripe(opts?: {
       }),
     },
     paymentMethods: {
-      attach: vi.fn(async () => ({})),
-      retrieve: vi.fn(async () => ({ billing_details: { email: "subscriber@x.co" } })),
+      attach: vi.fn(async () => {
+        if (opts?.failPaymentMethodAttach) throw Object.assign(new Error("payment method cannot be reused"), {
+          type: "StripeInvalidRequestError", param: "payment_method", statusCode: 400,
+        });
+        return {};
+      }),
+      retrieve: vi.fn(async () => ({
+        billing_details: { email: "subscriber@x.co" },
+        customer: opts?.paymentMethodCustomer === undefined ? "cus_test_sub" : opts.paymentMethodCustomer,
+      })),
     },
     customers: {
       retrieve: vi.fn(async () => ({ id: "cus_test_sub", deleted: false })),
@@ -193,6 +305,12 @@ const PRO_BUNDLE = PLAN_INCLUDED_ADDONS["pro"] ?? new Set<string>();
 const PAID_ADDON = Object.entries(ADDON_DEFINITIONS)
   .find(([k, d]) => !d.oneTime && !PRO_BUNDLE.has(k))![0];
 const eur = (k: string) => Math.round(ADDON_DEFINITIONS[k]!.priceEur * 100);
+const paidAddonPi = (addons: Record<string, boolean | number> = { [PAID_ADDON]: true }, orgId = "org-uuid-1") => ({
+  intentMetadata: { source: "checkout_payment", flowpoint_cart: "true", plan: "", orgId, org_id: orgId,
+    addons: JSON.stringify(addons), addon_quote_plan: "pro" },
+  intentAmount: Object.entries(addons).reduce((sum, [k, q]) => sum + eur(k) * Number(q), 0),
+});
+
 /** An add-on the mocked subscriber's plan (pro) already bundles, if any. */
 const PRO_INCLUDED = [...PRO_BUNDLE].find(k => ADDON_DEFINITIONS[k]);
 
@@ -280,6 +398,35 @@ describe("active subscriber — payment initiation (checkout.html path)", () => 
     expect(fake.created[0].amount).toBe(eur(PAID_ADDON));
     // Charged to the subscriber's own Stripe customer, not an anonymous PI.
     expect(fake.created[0].customer).toBe("cus_test_sub");
+    expect(fake.created[0].setup_future_usage).toBe("off_session");
+  });
+
+  it("prepares recurring add-on renewals in a mixed cart without saving a card for credits alone", async () => {
+    const fake = makeFakeStripe();
+    setStripeForTesting(fake);
+    const mixed = await request(makeApp("org-uuid-1"))
+      .post("/api/public/payment-intent")
+      .send({ plan: "", addons: { [PAID_ADDON]: true, aiCreditsPack50k: 1 } });
+    expect(mixed.status).toBe(200);
+    expect(fake.created[0].setup_future_usage).toBe("off_session");
+    const credits = await request(makeApp("org-uuid-1"))
+      .post("/api/public/payment-intent")
+      .send({ plan: "", addons: { aiCreditsPack50k: 1 } });
+    expect(credits.status).toBe(200);
+    expect(fake.created[1].setup_future_usage).toBeUndefined();
+  });
+
+  it("does not charge a standalone monthly add-on when the customer cannot be resolved", async () => {
+    const fake = makeFakeStripe();
+    setStripeForTesting(fake);
+    const { ensureStripeCustomer } = await import("../services/ensure-stripe-customer.js");
+    vi.mocked(ensureStripeCustomer).mockRejectedValueOnce(new Error("customer unavailable"));
+    const r = await request(makeApp("org-uuid-1"))
+      .post("/api/public/payment-intent")
+      .send({ plan: "", addons: { [PAID_ADDON]: true } });
+    expect(r.status).toBe(503);
+    expect(r.body.code).toBe("BILLING_CUSTOMER_UNAVAILABLE");
+    expect(fake.created).toHaveLength(0);
   });
 
   it("never asks a bundled add-on to be paid at payment initiation", async () => {
@@ -346,9 +493,10 @@ describe("authenticated plan finalize — canonical Customer invariant", () => {
 describe("active subscriber — finalize-checkout provisions the add-on (no plan)", () => {
   beforeEach(() => { activatedAddons.length = 0; dbQueries.length = 0; });
 
-  it("creates the month-2 add-on subscription when no existing plan sub is found (fallback)", async () => {
-    // No existing plan sub (list returns []) → falls back to creating a new subscription.
-    const fake = makeFakeStripe();
+  it("creates a dedicated add-on subscription without moving items onto the plan", async () => {
+    // Plan subscription is not modified; each checkout gets an independently renewing add-on sub.
+    const intentCreated = Math.floor(Date.now() / 1000) - 120;
+    const fake = makeFakeStripe({ ...paidAddonPi(), intentCreated });
     setStripeForTesting(fake);
     const r = await request(makeApp("org-uuid-1", "tok-subscriber"))
       .post("/api/public/finalize-checkout")
@@ -360,17 +508,18 @@ describe("active subscriber — finalize-checkout provisions the add-on (no plan
     // Recurring subscription starts at month 2 (trial_end set) — month 1 was the PI.
     expect(fake.subsCreated).toHaveLength(1);
     expect(fake.subsCreated[0].items).toEqual([{ price: expect.stringMatching(/^price_/), quantity: 1 }]);
-    expect(fake.subsCreated[0].trial_end).toBeGreaterThan(Math.floor(Date.now() / 1000));
+    expect(fake.subsCreated[0].trial_end).toBe(intentCreated + 30 * 24 * 60 * 60);
+    expect(fake.paymentMethods.attach).not.toHaveBeenCalled();
     expect(fake.subsCreated[0].metadata.org_id).toBe("org-uuid-1");
+    expect(fake.subsCreated[0].metadata.addonSub).toBe("true");
     // No subscriptionItems.create called (no existing sub to add to).
     expect(fake.subsItemsCreated).toHaveLength(0);
     // Entitlement granted immediately, not left to webhook latency.
     expect(activatedAddons).toEqual([{ key: PAID_ADDON, orgId: "org-uuid-1", qty: 1 }]);
   });
 
-  it("adds add-on items to existing plan subscription instead of creating a second sub", async () => {
-    // Has existing plan sub → must add items to it, NOT create a second subscription.
-    const fake = makeFakeStripe({ existingPlanSubId: "sub_existing_plan" });
+  it("leaves the existing plan subscription unchanged when buying an add-on", async () => {
+    const fake = makeFakeStripe({ ...paidAddonPi(), existingPlanSubId: "sub_existing_plan" });
     setStripeForTesting(fake);
     const r = await request(makeApp("org-uuid-1", "tok-subscriber"))
       .post("/api/public/finalize-checkout")
@@ -378,21 +527,141 @@ describe("active subscriber — finalize-checkout provisions the add-on (no plan
     expect(r.status).toBe(200);
     expect(r.body.success).toBe(true);
     expect(r.body.checkoutType).toBe("addon_only");
-    // No second subscription must be created.
-    expect(fake.subsCreated).toHaveLength(0);
-    // Item was added to the existing plan subscription.
-    expect(fake.subsItemsCreated).toHaveLength(1);
-    expect(fake.subsItemsCreated[0].subscription).toBe("sub_existing_plan");
-    expect(fake.subsItemsCreated[0].proration_behavior).toBe("none");
-    expect(fake.subsItemsCreated[0].price).toMatch(/^price_/);
+    expect(fake.subsCreated).toHaveLength(1);
+    expect(fake.subsCreated[0].metadata.addonSub).toBe("true");
+    expect(fake.subsItemsCreated).toHaveLength(0);
     // Entitlement granted immediately regardless of which Stripe path was taken.
     expect(activatedAddons.some(a => a.key === PAID_ADDON && a.orgId === "org-uuid-1")).toBe(true);
   });
 
-  it("credits AI packs idempotently for a credits-only cart", async () => {
-    const fake = makeFakeStripe();
+  it("sums the same quantity add-on across independent monthly subscriptions", async () => {
+    const fake = makeFakeStripe({ ...paidAddonPi({ monitorsPack10: 1 }), existingPlanSubId: "sub_existing_plan" });
+    setStripeForTesting(fake);
+
+    for (const intentId of ["pi_qty_purchase_1", "pi_qty_purchase_2"]) {
+      const r = await request(makeApp("org-uuid-1", "tok-subscriber"))
+        .post("/api/public/finalize-checkout")
+        .send({ intentId, intentType: "payment", plan: "", addons: { monitorsPack10: 1 } });
+      expect(r.status).toBe(200);
+    }
+
+    expect(fake.subsCreated).toHaveLength(2);
+    expect(fake.subsCreated.every((sub: any) => sub.metadata.addonSub === "true")).toBe(true);
+    expect(activatedAddons.filter(a => a.key === "monitorsPack10").at(-1)?.qty).toBe(2);
+  });
+
+  it("does not attempt a subscription or new charge after an unusable legacy payment method", async () => {
+    const fake = makeFakeStripe({ ...paidAddonPi(), paymentMethodCustomer: null, failPaymentMethodAttach: true });
     setStripeForTesting(fake);
     const r = await request(makeApp("org-uuid-1", "tok-subscriber"))
+      .post("/api/public/finalize-checkout")
+      .send({ intentId: "pi_legacy_single_use", intentType: "payment", plan: "", addons: { [PAID_ADDON]: true } });
+    expect(r.status).toBe(500);
+    expect(r.body.addonProvisioningFailed).toBe(true);
+    expect(fake.paymentMethods.attach).toHaveBeenCalledTimes(1);
+    expect(fake.subsCreated).toHaveLength(0);
+    expect(fake.created).toHaveLength(0);
+    expect(activatedAddons).toHaveLength(0);
+  });
+
+  it("rejects a recurring add-on intent for a different Stripe customer", async () => {
+    const fake = makeFakeStripe({ ...paidAddonPi(), intentCustomerId: "cus_other" });
+    setStripeForTesting(fake);
+    const r = await request(makeApp("org-uuid-1", "tok-subscriber"))
+      .post("/api/public/finalize-checkout")
+      .send({ intentId: "pi_wrong_customer", intentType: "payment", plan: "", addons: { [PAID_ADDON]: true } });
+    expect(r.status).toBe(409);
+    expect(fake.paymentMethods.attach).not.toHaveBeenCalled();
+    expect(fake.subsCreated).toHaveLength(0);
+    expect(activatedAddons).toHaveLength(0);
+  });
+
+  it("rejects a payment method attached to another customer", async () => {
+    const fake = makeFakeStripe({ ...paidAddonPi(), paymentMethodCustomer: "cus_other" });
+    setStripeForTesting(fake);
+    const r = await request(makeApp("org-uuid-1", "tok-subscriber"))
+      .post("/api/public/finalize-checkout")
+      .send({ intentId: "pi_wrong_method_customer", intentType: "payment", plan: "", addons: { [PAID_ADDON]: true } });
+    expect(r.status).toBe(409);
+    expect(fake.paymentMethods.attach).not.toHaveBeenCalled();
+    expect(fake.subsCreated).toHaveLength(0);
+    expect(activatedAddons).toHaveLength(0);
+  });
+
+  it("does not grant an entitlement when Stripe cannot create the recurring subscription", async () => {
+    const fake = makeFakeStripe({ ...paidAddonPi(), failAddonSubCreate: true });
+    setStripeForTesting(fake);
+    const r = await request(makeApp("org-uuid-1", "tok-subscriber"))
+      .post("/api/public/finalize-checkout")
+      .send({ intentId: "pi_failed_addon_sub", intentType: "payment", plan: "", addons: { [PAID_ADDON]: true } });
+
+    expect(r.status).toBe(500);
+    expect(r.body.addonProvisioningFailed).toBe(true);
+    expect(activatedAddons).toHaveLength(0);
+  });
+
+  it("rejects a fake cart, underpayment, refund, foreign tenant and mismatched mode before any renewal", async () => {
+    const base = paidAddonPi();
+    for (const opts of [
+      { ...base, intentMetadata: {} },
+      { ...base, intentAmount: base.intentAmount - 1 },
+      { ...base, refunded: true },
+      { ...base, paymentCurrency: "usd" },
+      { ...base, intentLivemode: false },
+      paidAddonPi({ [PAID_ADDON]: true }, "other-org"),
+    ]) {
+      const fake = makeFakeStripe(opts);
+      setStripeForTesting(fake);
+      const r = await request(makeApp("org-uuid-1", "tok-subscriber"))
+        .post("/api/public/finalize-checkout")
+        .send({ intentId: "pi_invalid_proof", intentType: "payment", plan: "", addons: { [PAID_ADDON]: true } });
+      expect([409, 422]).toContain(r.status);
+      expect(fake.subsCreated).toHaveLength(0);
+      expect(activatedAddons).toHaveLength(0);
+    }
+  });
+
+  it("does not grant a monthly add-on for a SetupIntent", async () => {
+    const fake = makeFakeStripe(paidAddonPi());
+    setStripeForTesting(fake);
+    const r = await request(makeApp("org-uuid-1", "tok-subscriber"))
+      .post("/api/public/finalize-checkout")
+      .send({ intentId: "seti_unpaid", intentType: "setup", plan: "", addons: { [PAID_ADDON]: true } });
+    expect(r.status).toBe(422);
+    expect(fake.subsCreated).toHaveLength(0);
+    expect(activatedAddons).toHaveLength(0);
+  });
+
+  it("ignores an altered browser selection and reuses the already provisioned renewal on replay", async () => {
+    const fake = makeFakeStripe(paidAddonPi());
+    setStripeForTesting(fake);
+    for (const attempted of [{ monitorsPack10: 2 }, {}]) {
+      const r = await request(makeApp("org-uuid-1", "tok-subscriber"))
+        .post("/api/public/finalize-checkout")
+        .send({ intentId: "pi_replayed", intentType: "payment", plan: "", addons: attempted });
+      expect(r.status, r.body.error).toBe(200);
+      expect(r.body.addons).toEqual([PAID_ADDON]);
+    }
+    expect(fake.subsCreated).toHaveLength(1);
+    expect(fake.created).toHaveLength(0);
+  });
+
+  it("sends a stale unpaid-renewal attempt to reconciliation rather than creating a second charge", async () => {
+    const fake = makeFakeStripe({ ...paidAddonPi(), intentCreated: Math.floor(Date.now()/1000) - 25*3600 });
+    setStripeForTesting(fake);
+    const r = await request(makeApp("org-uuid-1", "tok-subscriber"))
+      .post("/api/public/finalize-checkout")
+      .send({ intentId: "pi_old", intentType: "payment", plan: "", addons: { [PAID_ADDON]: true } });
+    expect(r.status).toBe(409);
+    expect(r.body.reconciliation_required).toBe(true);
+    expect(fake.subsCreated).toHaveLength(0);
+    expect(activatedAddons).toHaveLength(0);
+  });
+
+  it("credits AI packs idempotently for a credits-only cart", async () => {
+    const fake = makeFakeStripe(creditPi({ aiCreditsPack50k: 1 }, 400));
+    setStripeForTesting(fake);
+    const r = await request(makeApp(CREDIT_ORG, "tok-uuid-subscriber"))
       .post("/api/public/finalize-checkout")
       .send({ intentId: "pi_fake_2", intentType: "payment", plan: "", addons: { aiCreditsPack50k: 1 } });
     expect(r.status).toBe(200);
@@ -401,7 +670,7 @@ describe("active subscriber — finalize-checkout provisions the add-on (no plan
     expect(insert).toBeDefined();
     // Key must match acp_pi_<intentId> — same format the payment_intent.succeeded webhook uses.
     expect(insert!.values[0]).toBe("acp_pi_pi_fake_2");
-    expect(insert!.values[1]).toBe("org-uuid-1");
+    expect(insert!.values[1]).toBe(CREDIT_ORG);
     expect(insert!.values[3]).toBe(50000);
     expect(fake.subsCreated).toHaveLength(0); // one-time — no subscription
   });
@@ -433,9 +702,9 @@ describe("AI credits idempotency — all order combinations", () => {
 
   // ── T1: Normal — finalize-checkout runs, credits ×1 ──────────────────────
   it("T1 — normal return: finalize-checkout credits the org exactly once", async () => {
-    const fake = makeFakeStripe();
+    const fake = makeFakeStripe(creditPi({ [AI_PACK]: 1 }, 1900));
     setStripeForTesting(fake);
-    const r = await request(makeApp("org-uuid-1", "tok-subscriber"))
+    const r = await request(makeApp(CREDIT_ORG, "tok-uuid-subscriber"))
       .post("/api/public/finalize-checkout")
       .send({ intentId: INTENT_ID, intentType: "payment", plan: "", addons: { [AI_PACK]: 1 } });
     expect(r.status).toBe(200);
@@ -452,13 +721,13 @@ describe("AI credits idempotency — all order combinations", () => {
 
   // ── T2: finalize-checkout called twice (browser reload / double-submit) ───
   it("T2 — double finalize: both calls return 200, same idempotency key used both times", async () => {
-    const fake = makeFakeStripe();
+    const fake = makeFakeStripe(creditPi({ [AI_PACK]: 1 }, 1900));
     setStripeForTesting(fake);
     const body = { intentId: INTENT_ID, intentType: "payment", plan: "", addons: { [AI_PACK]: 1 } };
-    const r1 = await request(makeApp("org-uuid-1", "tok-subscriber"))
+    const r1 = await request(makeApp(CREDIT_ORG, "tok-uuid-subscriber"))
       .post("/api/public/finalize-checkout").send(body);
     expect(r1.status).toBe(200);
-    const r2 = await request(makeApp("org-uuid-1", "tok-subscriber"))
+    const r2 = await request(makeApp(CREDIT_ORG, "tok-uuid-subscriber"))
       .post("/api/public/finalize-checkout").send(body);
     expect(r2.status).toBe(200);
     const inserts = allCreditInserts();
@@ -480,9 +749,9 @@ describe("AI credits idempotency — all order combinations", () => {
     });
     const insertsBefore = allCreditInserts().length;
 
-    const fake = makeFakeStripe();
+    const fake = makeFakeStripe(creditPi({ [AI_PACK]: 1 }, 1900));
     setStripeForTesting(fake);
-    const r = await request(makeApp("org-uuid-1", "tok-subscriber"))
+    const r = await request(makeApp(CREDIT_ORG, "tok-uuid-subscriber"))
       .post("/api/public/finalize-checkout")
       .send({ intentId: INTENT_ID, intentType: "payment", plan: "", addons: { [AI_PACK]: 1 } });
     expect(r.status).toBe(200);
@@ -498,9 +767,9 @@ describe("AI credits idempotency — all order combinations", () => {
   // Verified by confirming finalize uses acp_pi_<intentId> — the same key
   // the payment_intent.succeeded handler inserts at stripe-webhook.ts line 903.
   it("T4 — finalize then webhook: idempotency key is acp_pi_<intentId> on BOTH sides", async () => {
-    const fake = makeFakeStripe();
+    const fake = makeFakeStripe(creditPi({ [AI_PACK]: 1 }, 1900));
     setStripeForTesting(fake);
-    const r = await request(makeApp("org-uuid-1", "tok-subscriber"))
+    const r = await request(makeApp(CREDIT_ORG, "tok-uuid-subscriber"))
       .post("/api/public/finalize-checkout")
       .send({ intentId: INTENT_ID, intentType: "payment", plan: "", addons: { [AI_PACK]: 1 } });
     expect(r.status).toBe(200);
@@ -537,9 +806,12 @@ describe("AI credits idempotency — all order combinations", () => {
     fake.paymentIntents.retrieve = vi.fn(async (id: string) => ({
       id,
       status: "requires_payment_method", // payment failed
+      created: Math.floor(Date.now() / 1000),
       payment_method: "" as string,        // no PM attached on failure
       customer: "cus_test_sub",
-      metadata: {},
+      amount: 0, amount_received: 0, currency: "eur", livemode: false,
+      latest_charge: { id: "ch_failed_fixture", paid: false, refunded: false, amount_refunded: 0, disputed: false, amount: 0, currency: "eur" },
+      metadata: {} as Record<string, string>,
     }));
     setStripeForTesting(fake);
     const r = await request(makeApp("org-uuid-1", "tok-subscriber"))
@@ -548,5 +820,80 @@ describe("AI credits idempotency — all order combinations", () => {
     // Must reject the finalize — payment did not succeed.
     expect([400, 402, 422]).toContain(r.status);
     expect(allCreditInserts()).toHaveLength(0); // 0 credits attributed
+  });
+});
+
+
+// ── Composition du panier : finalize-checkout applique la MEME source de verite que le webhook ──
+describe("finalize-checkout — credits = panier serveur du PaymentIntent (jamais le corps)", () => {
+  beforeEach(() => { dbQueries.length = 0; activatedAddons.length = 0; });
+  const inserts = () => dbQueries.filter(q => /INSERT INTO ai_credit_purchases/.test(q.sql));
+  const finalize = (fake: unknown, body: Record<string, unknown>) => {
+    setStripeForTesting(fake as never);
+    return request(makeApp(CREDIT_ORG, "tok-uuid-subscriber")).post("/api/public/finalize-checkout")
+      .send({ intentType: "payment", plan: "", ...body });
+  };
+
+  it("quantite 2 : 100 000 credits (ancien code : 50 000, sous-credit)", async () => {
+    const r = await finalize(makeFakeStripe(creditPi({ aiCreditsPack50k: 2 }, 800)), { intentId: "pi_q2", addons: { aiCreditsPack50k: 2 } });
+    expect(r.status).toBe(200);
+    expect(r.body.credits).toBe(100000);
+    expect(inserts()).toHaveLength(1);
+    expect(inserts()[0]!.values[3]).toBe(100000);
+  });
+  it("corps de requete gonfle (500k) alors que le PaymentIntent paye 50k : seuls 50 000 credits", async () => {
+    const r = await finalize(makeFakeStripe(creditPi({ aiCreditsPack50k: 1 }, 400)), { intentId: "pi_inflate", addons: { aiCreditsPack500k: 1 } });
+    expect(r.status).toBe(200);
+    expect(inserts()[0]!.values[3]).toBe(50000);
+  });
+  it("corps de requete tronque : les credits payes ne sont pas perdus", async () => {
+    const r = await finalize(makeFakeStripe(creditPi({ aiCreditsPack50k: 3 }, 1200)), { intentId: "pi_trunc", addons: { monitorsPack10: 1 } });
+    expect(r.status).toBe(200);
+    expect(inserts()[0]!.values[3]).toBe(150000);
+  });
+  it("montant recu different du catalogue : aucun credit, 422", async () => {
+    const r = await finalize(makeFakeStripe(creditPi({ aiCreditsPack50k: 2 }, 400)), { intentId: "pi_short", addons: { aiCreditsPack50k: 2 } });
+    expect(r.status).toBe(422);
+    expect(inserts()).toHaveLength(0);
+  });
+  it("paiement en cours (processing) : aucun credit tant que non reussi (le webhook creditera)", async () => {
+    const r = await finalize(makeFakeStripe(creditPi({ aiCreditsPack50k: 1 }, 400, {}, "processing")), { intentId: "pi_proc", addons: { aiCreditsPack50k: 1 } });
+    expect(inserts()).toHaveLength(0);
+    expect([200, 202, 400]).toContain(r.status);
+  });
+  it("quantite invalide dans le panier du PaymentIntent : aucun credit", async () => {
+    const r = await finalize(makeFakeStripe(creditPi({ aiCreditsPack50k: 0.5 }, 400)), { intentId: "pi_badq", addons: { aiCreditsPack50k: 1 } });
+    expect(r.status).toBe(422);
+    expect(inserts()).toHaveLength(0);
+  });
+  it("panier mixte credits x2 + add-on recurrent : credits = 100 000 exactement", async () => {
+    const fake = makeFakeStripe({ ...paidAddonPi({ aiCreditsPack50k: 2, [PAID_ADDON]: 1 }, CREDIT_ORG), existingPlanSubId: "sub_existing_plan" });
+    const r = await finalize(fake, { intentId: "pi_mixed", addons: { aiCreditsPack50k: 2, [PAID_ADDON]: 1 } });
+    expect(r.status).toBe(200);
+    expect(inserts()).toHaveLength(1);
+    expect(inserts()[0]!.values[3]).toBe(100000);
+  });
+});
+
+describe("Render TEST regression — SEO Content Decay Radar as standalone purchase", () => {
+  it("collects exactly 1200 EUR minor units and prepares the recurring TEST payment method", async () => {
+    const fake = makeFakeStripe();
+    setStripeForTesting(fake);
+    vi.stubEnv("STRIPE_TEST_MODE", "true");
+    vi.stubEnv("STRIPE_TEST_KEY", "sk_test_ci_radar_dummy");
+    try {
+      const r = await request(makeApp("org-uuid-1"))
+        .post("/api/public/payment-intent")
+        .send({ plan: "", addons: { seoContentDecayRadar: true } });
+      expect(r.status, r.body.error ?? r.body.code ?? "Radar TEST checkout").toBe(200);
+      expect(r.body.quote.checkoutType).toBe("addon_only");
+      expect(r.body.quote.lines[0].priceId).toBe("price_ci_test_radar");
+      expect(fake.created).toHaveLength(1);
+      expect(fake.created[0]).toMatchObject({
+        amount: 1200, currency: "eur", customer: "cus_test_sub", setup_future_usage: "off_session",
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

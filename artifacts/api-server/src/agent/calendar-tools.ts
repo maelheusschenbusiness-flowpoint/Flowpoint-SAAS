@@ -10,7 +10,7 @@
  */
 import { z } from "zod";
 import type { ToolDef } from "./mission-tools.js";
-import type { Pool } from "pg";
+import type { Queryable } from "@workspace/db";
 
 // ── Catalogue d'outils — Phase 3 : Calendrier ─────────────────────────────
 export const CALENDAR_TOOLS: ToolDef[] = [
@@ -522,7 +522,7 @@ export const CALENDAR_ARG_SCHEMAS = {
 export async function snapCalendarEvent(
   eventId: string,
   orgId: string,
-  pool: Pool
+  pool: Queryable
 ): Promise<Record<string, unknown> | null> {
   try {
     const r = await pool.query(
@@ -658,7 +658,7 @@ export async function detectCalendarConflicts(opts: {
   startTime?: string;
   duration?: number;
   excludeId?: string;
-  pool: Pool;
+  pool: Queryable;
 }): Promise<Array<{ id: string; title: string; start_time: string; duration: number }>> {
   if (!opts.startTime) return [];
   try {

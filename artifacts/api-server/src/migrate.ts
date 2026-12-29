@@ -17,7 +17,12 @@
  *   1 — fatal error (DB unreachable, unrecoverable DDL failure, etc.)
  */
 
+// Avant @workspace/db : résolution PG et vérification de la cible.
+import "./lib/url-base.js";
 import { readFile } from "node:fs/promises";
+import { migrateFunnelEvents } from "./services/migrate-funnel-events.js";
+import { assertDbStartupReady } from "./services/render-test-startup.js";
+import { isRenderTestRuntime } from "./lib/render-test-config.js";
 import { pool, probeAppUserRole } from "@workspace/db";
 import { initRlsSetup }          from "./services/init-rls-setup.js";
 import { runRlsMigrationIfNeeded } from "./services/init-rls-migration.js";
@@ -27,6 +32,8 @@ import { initMonitorsTables }    from "./services/init-monitors.js";
 import { initDataTables }        from "./services/init-data-tables.js";
 import { initAiMigration }       from "./services/init-ai-migration.js";
 import { runCanonicalSystemSeeds } from "./services/canonical-system-seeds.js";
+import { tableBootstrapSteps, policyBootstrapSteps, bootParitySteps, runSteps } from "./services/schema-bootstrap.js";
+import { applyReconcileMigrations, bootstrapLegacyLedger } from "./services/reconcile-migrations.js";
 
 function section(label: string) {
   console.log("\n" + "─".repeat(60));
@@ -35,10 +42,14 @@ function section(label: string) {
 }
 
 async function migrate() {
+  if (isRenderTestRuntime() && process.env["FP_RECONCILE_MIGRATIONS"] !== "apply") {
+    throw new Error("Render TEST : migration explicite FP_RECONCILE_MIGRATIONS=apply obligatoire.");
+  }
+  await assertDbStartupReady(pool);
   console.log("=".repeat(60));
   console.log("FlowPoint — full migration runner");
   console.log("=".repeat(60));
-  console.log(`  DATABASE_URL host : ${process.env["DATABASE_URL"]?.replace(/\/\/[^@]+@/, "//***@") ?? "(not set)"}`);
+  console.log("  Database target: configuration checked (no connection fields logged)");
   console.log(`  Timestamp         : ${new Date().toISOString()}`);
   console.log("=".repeat(60));
 
@@ -102,25 +113,8 @@ async function migrate() {
 
   section("[9/11] Funnel events");
   try {
-    const sql = await readFile(
-      new URL("../migrations/019_funnel_events.sql", import.meta.url),
-      "utf8",
-    );
-    await pool.query(sql);
-    console.log("  ✓ funnel_events migration applied");
-    const utmSql = await readFile(
-      new URL("../migrations/020_funnel_events_utm.sql", import.meta.url),
-      "utf8",
-    );
-    await pool.query(utmSql);
-    console.log("  ✓ funnel_events utm columns applied");
-    // 021 apres 019 : 019 reecrit la contrainte avec l'ancienne liste, 021 la rend a jour.
-    const etapesSql = await readFile(
-      new URL("../migrations/021_funnel_events_etapes_transactionnelles.sql", import.meta.url),
-      "utf8",
-    );
-    await pool.query(etapesSql);
-    console.log("  ✓ funnel_events etapes applied");
+    await migrateFunnelEvents(pool, new URL("../migrations/", import.meta.url));
+    console.log("  ✓ funnel_events schema and current constraint applied atomically");
   } catch (err: any) {
     console.error(`  ✗ funnel_events migration failed: ${err.message}`);
     process.exit(1);
@@ -163,6 +157,45 @@ async function migrate() {
     process.exit(1);
   }
 
+  // ── 14. (execute AVANT la passe RLS pour que ses tables y soient traitees des la 1re execution) Reconciliation Test-Replit -> Flowpoint (migrations additives 029+) ─────
+  // Voir docs/MIGRATIONS-RECONCILIATION.md. En PRODUCTION (NODE_ENV=production) rien n'est applique
+  // sans FP_RECONCILE_MIGRATIONS=apply : par defaut on liste seulement l'etat (mode report).
+  section("[14/14] Reconciliation migrations (029+)");
+  try {
+    const explicit = process.env["FP_RECONCILE_MIGRATIONS"];
+    const mode: "apply" | "report" =
+      explicit === "apply" ? "apply"
+      : explicit === "off" || explicit === "report" ? "report"
+      : process.env["NODE_ENV"] === "production" ? "report" : "apply";
+    if (mode === "report") console.log("  (mode report : aucune migration appliquee ; FP_RECONCILE_MIGRATIONS=apply pour appliquer)");
+    const strict = process.env["FP_MIGRATIONS_STRICT"] === "1" || process.env["CI"] === "true";
+    const migDir = new URL("../migrations/", import.meta.url);
+    if (mode === "apply") await bootstrapLegacyLedger(pool, migDir, { strict, log: (l) => console.log(l) });
+    await applyReconcileMigrations(pool, {
+      dir: migDir,
+      mode,
+      // 034 (index unique e-mail proprietaire) dormante tant que le code 23505 n'est pas deploye.
+      enableOwnerEmailUnique: process.env["FP_RECONCILE_OWNER_EMAIL_UNIQUE"] === "apply",
+      log: (l) => console.log(l),
+    });
+    console.log("  ✓ Done");
+  } catch (err: any) {
+    console.error(`  ✗ reconciliation migrations failed: ${err.message}`);
+    process.exit(1);
+  }
+
+  // ── 11b. Tables creees historiquement au demarrage de l'application ──────────
+  // Sans cette etape, `users` / `organization_members` / les tables agent, CRM, CRO... n'existaient
+  // qu'apres le premier boot : une base vierge etait incomplete (revue ChatGPT #638/#640).
+  section("[11b] Application tables (users, organization_members, agent, CRM, CRO, GBP...)");
+  try {
+    await runSteps(tableBootstrapSteps());
+    console.log("  ✓ Done");
+  } catch (err: any) {
+    console.error(`  ✗ application tables bootstrap failed: ${err.message}`);
+    process.exit(1);
+  }
+
   // Tables created by migration 005 must exist before the RLS pass can see them.
   section("[12/13] RLS policies for initialized tables");
   try {
@@ -170,6 +203,20 @@ async function migrate() {
     console.log("  ✓ RLS checked after table creation");
   } catch (err: any) {
     console.error(`  ✗ post-initialization RLS migration failed: ${err.message}`);
+    process.exit(1);
+  }
+
+  // ── 12b. Politiques d'isolation du demarrage + passe de parite avec un premier boot ──────────────
+  section("[12b] Tenant policies + boot parity");
+  try {
+    // Les inits sont rejoues apres la passe RLS generique : ils remplacent ses politiques `*_isolation`
+    // par leurs politiques `tenant_*` (meme resultat qu'un premier demarrage).
+    await runSteps(bootParitySteps());
+    await runSteps(tableBootstrapSteps());
+    await runSteps(policyBootstrapSteps());
+    console.log("  ✓ Done");
+  } catch (err: any) {
+    console.error(`  ✗ tenant policies bootstrap failed: ${err.message}`);
     process.exit(1);
   }
 

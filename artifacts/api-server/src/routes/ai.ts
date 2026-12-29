@@ -1,6 +1,7 @@
 import { Router, type Request, type Response } from "express";
 import { createHash } from "node:crypto";
-import { pool, db, auditsTable, monitorsTable, withOrgDb } from "@workspace/db";
+import { pool, auditsTable, monitorsTable, withOrgDb, type Queryable } from "@workspace/db";
+import { drizzle } from "drizzle-orm/node-postgres";
 import { acquireAiOperationLease, AiLeaseLostError, type AiOperationLease } from "../services/ai-operation-lease.js";
 import { desc, eq } from "drizzle-orm";
 import { store } from "../services/store.js";
@@ -236,7 +237,19 @@ function categorizeIssues(titles: string[]): Record<string, string[]> {
   return cats;
 }
 
-async function buildFlowpointContext(extra?: Record<string, unknown>, orgId?: string, contextFactor = 1.0): Promise<string> {
+/**
+ * Executeur SQL lie a l'organisation de la requete : chaque appel passe par `req.orgDb`
+ * (transaction courte, `SET LOCAL app.current_org_id`, role `app_user` => RLS evaluee).
+ */
+function reqDb(req: Request): Queryable {
+  return { query: ((text: string, values?: unknown[]) => req.orgDb(text, values)) as Queryable["query"] };
+}
+
+/**
+ * `db` = executeur des lectures propres a l'organisation. Les appelants de requete passent `reqDb(req)` (sous RLS) ;
+ * le defaut `pool` (prive) ne sert qu'aux appelants sans requete HTTP.
+ */
+async function buildFlowpointContext(extra?: Record<string, unknown>, orgId?: string, contextFactor = 1.0, db: Queryable = pool): Promise<string> {
   try {
     const oid = orgId ?? "default";
 
@@ -259,7 +272,7 @@ async function buildFlowpointContext(extra?: Record<string, unknown>, orgId?: st
 
     {
       const [kwRes, compRes, gbpRes, clientDrRes] = await Promise.allSettled([
-        pool.query(
+        db.query(
           `SELECT keyword, current_position, prev_position, position_change, search_volume, trend
            FROM tracked_keywords
            WHERE org_id=$1 AND active=true
@@ -267,17 +280,17 @@ async function buildFlowpointContext(extra?: Record<string, unknown>, orgId?: st
            LIMIT ${kwLimit}`,
           [oid]
         ),
-        pool.query(
+        db.query(
           `SELECT name, url, domain_rating, keywords AS kw_count
            FROM competitors WHERE org_id=$1 ORDER BY domain_rating DESC LIMIT ${compLimit}`,
           [oid]
         ),
-        pool.query(
+        db.query(
           `SELECT id FROM google_tokens WHERE org_id=$1 LIMIT 1`,
           [oid]
         ),
         // Client's own domain authority from DataForSEO metrics cache (if available)
-        pool.query(
+        db.query(
           `SELECT domain, domain_authority, backlinks_count FROM seo_domain_metrics
            WHERE org_id=$1
            ORDER BY cached_at DESC LIMIT 1`,
@@ -298,6 +311,8 @@ async function buildFlowpointContext(extra?: Record<string, unknown>, orgId?: st
         if (r["domain"]) clientDomain = String(r["domain"]);
       }
 
+      // Catalogue systeme (aucune donnee d'organisation) : lecture privilegiee volontaire, car
+      // information_schema ne liste que les tables dont le role courant a un privilege.
       const [gscCheck, ga4Check] = await Promise.allSettled([
         pool.query(
           `SELECT COUNT(*) AS cnt FROM information_schema.tables
@@ -309,29 +324,34 @@ async function buildFlowpointContext(extra?: Record<string, unknown>, orgId?: st
         ),
       ]);
       if (gscCheck.status === "fulfilled" && Number((gscCheck.value.rows[0] as Record<string,unknown>)["cnt"] ?? 0) > 0) {
-        const r = await pool.query(`SELECT id FROM gsc_sites WHERE org_id=$1 LIMIT 1`, [oid]).catch(() => ({ rows: [] }));
+        const r = await db.query(`SELECT id FROM gsc_sites WHERE org_id=$1 LIMIT 1`, [oid]).catch(() => ({ rows: [] }));
         gscConnected = r.rows.length > 0;
       }
       if (ga4Check.status === "fulfilled" && Number((ga4Check.value.rows[0] as Record<string,unknown>)["cnt"] ?? 0) > 0) {
-        const r = await pool.query(`SELECT id FROM ga4_properties WHERE org_id=$1 LIMIT 1`, [oid]).catch(() => ({ rows: [] }));
+        const r = await db.query(`SELECT id FROM ga4_properties WHERE org_id=$1 LIMIT 1`, [oid]).catch(() => ({ rows: [] }));
         ga4Connected = r.rows.length > 0;
       }
     }
 
-    const [audits, monitors] = await Promise.all([
-      db.select().from(auditsTable)
+    // Lecture sous RLS : un seul client lie a l'organisation (requetes sequencees par le client pg).
+    const [audits, monitors] = await withOrgDb(oid, async (c) => {
+      const d = drizzle(c);
+      const a = await d.select().from(auditsTable)
         .where(eq(auditsTable.orgId, oid))
         .orderBy(desc(auditsTable.createdAt))
-        .limit(auditLimit),
-      db.select().from(monitorsTable)
+        .limit(auditLimit);
+      const m = await d.select().from(monitorsTable)
         .where(eq(monitorsTable.orgId, oid))
-        .limit(monLimit),
-    ]);
+        .limit(monLimit);
+      return [a, m] as const;
+    });
 
     // Fetch real PSI critical issues for top audited URLs (scaled by contextFactor)
     if (audits.length > 0) {
       const urls = audits.slice(0, psiLimit).map(a => a.url);
-      // Join with audits to ensure only URLs belonging to this org are returned
+      // psi_cache = cache PSI partage, cle (url, strategy), ecrit sans contexte d'organisation par
+      // pagespeed-service : lecture privilegiee volontaire (voir docs/RLS-CHEMINS-PRIVILEGIES.md).
+      // La jointure avec audits (org_id = $2) borne les URL a celles de l'organisation.
       const psiRes = await pool.query(
         `SELECT DISTINCT ON (p.url) p.url, p.critical_issues
          FROM psi_cache p
@@ -373,7 +393,7 @@ async function buildFlowpointContext(extra?: Record<string, unknown>, orgId?: st
     // Real top missions from DB (by priority_score for agent context)
     let topMissions: Array<{ id: string; title: string; status: string; priority: string; category: string; dueDate: string | null }> = [];
     {
-      const mRes = await pool.query(
+      const mRes = await db.query(
         `SELECT id, title, status, priority, category, due_date
          FROM missions WHERE org_id=$1 AND status NOT IN ('done','dismissed')
          ORDER BY priority_score DESC NULLS LAST LIMIT 10`,
@@ -392,9 +412,9 @@ async function buildFlowpointContext(extra?: Record<string, unknown>, orgId?: st
     let nbCompetitors = 0;
     try {
       const [rptR, kwR, compR] = await Promise.all([
-        pool.query(`SELECT COUNT(*)::int AS n FROM reports WHERE org_id=$1`, [oid]).catch(() => ({ rows: [{ n: 0 }] })),
-        pool.query(`SELECT COUNT(*)::int AS n FROM tracked_keywords WHERE org_id=$1 AND active=true`, [oid]).catch(() => ({ rows: [{ n: 0 }] })),
-        pool.query(`SELECT COUNT(*)::int AS n FROM competitors WHERE org_id=$1`, [oid]).catch(() => ({ rows: [{ n: 0 }] })),
+        db.query(`SELECT COUNT(*)::int AS n FROM reports WHERE org_id=$1`, [oid]).catch(() => ({ rows: [{ n: 0 }] })),
+        db.query(`SELECT COUNT(*)::int AS n FROM tracked_keywords WHERE org_id=$1 AND active=true`, [oid]).catch(() => ({ rows: [{ n: 0 }] })),
+        db.query(`SELECT COUNT(*)::int AS n FROM competitors WHERE org_id=$1`, [oid]).catch(() => ({ rows: [{ n: 0 }] })),
       ]);
       nbReports     = (rptR.rows[0]?.["n"]  as number) ?? 0;
       nbKeywords    = (kwR.rows[0]?.["n"]   as number) ?? 0;
@@ -511,14 +531,14 @@ async function buildFlowpointContext(extra?: Record<string, unknown>, orgId?: st
       // Fetch org timezone — organizations table first, fallback to org_settings
       let orgTimezone = "UTC";
       try {
-        const tzOrg = await pool.query(
+        const tzOrg = await db.query(
           `SELECT timezone FROM organizations WHERE id = $1 AND timezone IS NOT NULL AND timezone != '' LIMIT 1`,
           [oid]
         ).catch(() => ({ rows: [] as Array<Record<string, unknown>> }));
         if (tzOrg.rows[0]?.["timezone"]) {
           orgTimezone = String(tzOrg.rows[0]["timezone"]);
         } else {
-          const tzSet = await pool.query(
+          const tzSet = await db.query(
             `SELECT timezone FROM org_settings WHERE org_id = $1 AND timezone IS NOT NULL AND timezone != '' LIMIT 1`,
             [oid]
           ).catch(() => ({ rows: [] as Array<Record<string, unknown>> }));
@@ -542,7 +562,7 @@ async function buildFlowpointContext(extra?: Record<string, unknown>, orgId?: st
       } catch { /* keep UTC */ }
 
       const calWeekEnd  = new Date(calNow.getTime() + 7 * 86_400_000).toISOString().slice(0, 10);
-      const calRes = await pool.query(
+      const calRes = await db.query(
         `SELECT id, title, date, start_time, duration, type, client_name, priority
          FROM calendar_events
          WHERE org_id = $1 AND date >= $2 AND date <= $3
@@ -621,7 +641,7 @@ async function buildFlowpointContext(extra?: Record<string, unknown>, orgId?: st
         })();
 
         // Recurring events this week
-        const recurringRes = await pool.query(
+        const recurringRes = await db.query(
           `SELECT COUNT(*) AS cnt FROM calendar_events
            WHERE org_id = $1 AND series_id IS NOT NULL
              AND date >= $2 AND date <= $3`,
@@ -630,7 +650,7 @@ async function buildFlowpointContext(extra?: Record<string, unknown>, orgId?: st
         const recurringThisWeek = Number((recurringRes.rows[0] as Record<string, unknown>)?.["cnt"] ?? 0);
 
         // Distinct series this week
-        const seriesRes = await pool.query(
+        const seriesRes = await db.query(
           `SELECT COUNT(DISTINCT series_id) AS cnt FROM calendar_events
            WHERE org_id = $1 AND series_id IS NOT NULL
              AND date >= $2 AND date <= $3`,
@@ -654,7 +674,7 @@ async function buildFlowpointContext(extra?: Record<string, unknown>, orgId?: st
         }
 
         // Linked missions count (calendar_events linked to missions)
-        const linkedRes = await pool.query(
+        const linkedRes = await db.query(
           `SELECT COUNT(*) AS cnt FROM calendar_events
            WHERE org_id = $1 AND linked_mission_id IS NOT NULL
              AND date >= $2 AND date <= $3`,
@@ -677,16 +697,16 @@ async function buildFlowpointContext(extra?: Record<string, unknown>, orgId?: st
     // === SEO INTELLIGENCE — Phase 5 : contexte compact recommandations & stratégie ===
     try {
       const [recActiveR, recDismissedR, recStratR] = await Promise.allSettled([
-        pool.query(
+        db.query(
           `SELECT id, title, priority, metadata FROM ai_recommendations
            WHERE org_id=$1 AND status='active' ORDER BY priority DESC LIMIT 5`,
           [oid]
         ),
-        pool.query(
+        db.query(
           `SELECT COUNT(*) AS cnt FROM ai_recommendations WHERE org_id=$1 AND status='dismissed'`,
           [oid]
         ),
-        pool.query(
+        db.query(
           `SELECT id, title, created_at FROM ai_recommendations
            WHERE org_id=$1 AND type='strategy' AND status='active' ORDER BY created_at DESC LIMIT 1`,
           [oid]
@@ -733,34 +753,34 @@ async function buildFlowpointContext(extra?: Record<string, unknown>, orgId?: st
     // === MONITOR HEALTH — Phase 6 : état de santé des monitors & incidents ===
     try {
       const [mhGlobal, mhCritical, mhActiveInc, mhUnreadAlerts, mhRecentDown, mhLastResolved] = await Promise.allSettled([
-        pool.query(
+        db.query(
           `SELECT COUNT(*) AS total, AVG(uptime) AS avg_uptime, AVG(latency) AS avg_latency,
                   SUM(CASE WHEN status='down' THEN 1 ELSE 0 END) AS down_count,
                   SUM(CASE WHEN enabled=false THEN 1 ELSE 0 END) AS paused_count
            FROM monitors WHERE org_id=$1`,
           [oid]
         ),
-        pool.query(
+        db.query(
           `SELECT id, name, url, status, uptime FROM monitors WHERE org_id=$1 AND is_critical=true AND status='down' LIMIT 5`,
           [oid]
         ),
-        pool.query(
+        db.query(
           `SELECT mi.id, mi.monitor_id, mi.started_at, mi.error, m.name AS monitor_name
            FROM monitor_incidents mi JOIN monitors m ON m.id=mi.monitor_id AND m.org_id=mi.org_id
            WHERE mi.org_id=$1 AND mi.resolved_at IS NULL ORDER BY mi.started_at ASC LIMIT 5`,
           [oid]
         ),
-        pool.query(
+        db.query(
           `SELECT COUNT(*) AS cnt FROM alert_events WHERE org_id=$1 AND read_at IS NULL`,
           [oid]
         ),
-        pool.query(
+        db.query(
           `SELECT mi.id, mi.started_at, mi.error, m.name AS monitor_name
            FROM monitor_incidents mi JOIN monitors m ON m.id=mi.monitor_id AND m.org_id=mi.org_id
            WHERE mi.org_id=$1 AND mi.resolved_at IS NULL ORDER BY mi.started_at ASC LIMIT 1`,
           [oid]
         ),
-        pool.query(
+        db.query(
           `SELECT mi.id, mi.started_at, mi.resolved_at, mi.duration_s, m.name AS monitor_name
            FROM monitor_incidents mi JOIN monitors m ON m.id=mi.monitor_id AND m.org_id=mi.org_id
            WHERE mi.org_id=$1 AND mi.resolved_at IS NOT NULL ORDER BY mi.resolved_at DESC LIMIT 1`,
@@ -1021,18 +1041,15 @@ async function persistChatMessage(opts: {
   model?: string;
   tokensUsed?: number;
   conversationId?: string;
+  /** Executeur lie a l'organisation (`reqDb(req)`) : ecriture sous RLS. Defaut `pool` = chemin sans requete. */
+  db?: Queryable;
 }): Promise<void> {
   try {
-    const client = await pool.connect();
-    try {
-      const id = `ach_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-      await client.query(`
-        INSERT INTO ai_chat_history (id, org_id, user_id, role, content, feature, model, tokens_used, conversation_id)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-      `, [id, opts.orgId, opts.userId, opts.role, opts.content, opts.feature, opts.model ?? "gpt-5-mini", opts.tokensUsed ?? 0, opts.conversationId ?? null]);
-    } finally {
-      client.release();
-    }
+    const id = `ach_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    await (opts.db ?? pool).query(`
+      INSERT INTO ai_chat_history (id, org_id, user_id, role, content, feature, model, tokens_used, conversation_id)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+    `, [id, opts.orgId, opts.userId, opts.role, opts.content, opts.feature, opts.model ?? "gpt-5-mini", opts.tokensUsed ?? 0, opts.conversationId ?? null]);
   } catch { /* silent */ }
 }
 
@@ -1041,19 +1058,14 @@ router.get("/ai/history", async (req, res) => {
   const orgId = req.orgId ?? "default";
   const limit = Math.min(Number(req.query["limit"] ?? 50), 100);
   try {
-    const client = await pool.connect();
-    try {
-      const { rows } = await client.query(`
-        SELECT id, role, content, feature, model, created_at
-        FROM ai_chat_history
-        WHERE org_id = $1
-        ORDER BY created_at DESC
-        LIMIT $2
-      `, [orgId, limit]);
-      res.json({ messages: rows.reverse() });
-    } finally {
-      client.release();
-    }
+    const { rows } = await req.orgDb(`
+      SELECT id, role, content, feature, model, created_at
+      FROM ai_chat_history
+      WHERE org_id = $1
+      ORDER BY created_at DESC
+      LIMIT $2
+    `, [orgId, limit]);
+    res.json({ messages: rows.reverse() });
   } catch {
     res.json({ messages: [] });
   }
@@ -1063,7 +1075,7 @@ router.get("/ai/history", async (req, res) => {
 router.get("/ai/config", async (req: Request, res: Response): Promise<void> => {
   const orgId = req.orgId ?? "default";
   try {
-    const prefs = await loadOrgAIPrefs(orgId);
+    const prefs = await loadOrgAIPrefs(orgId, reqDb(req));
     res.json({
       provider:  prefs.preferredProvider ?? "openai",
       intensity: prefs.aiIntensity       ?? "Équilibré",
@@ -1080,7 +1092,7 @@ router.patch("/ai/config", async (req: Request, res: Response): Promise<void> =>
   const { provider, intensity } = req.body as { provider?: string; intensity?: string };
   try {
     // Read current prefs
-    const { rows } = await pool.query(
+    const { rows } = await req.orgDb(
       `SELECT settings FROM user_prefs WHERE org_id=$1 LIMIT 1`,
       [orgId]
     );
@@ -1088,7 +1100,7 @@ router.patch("/ai/config", async (req: Request, res: Response): Promise<void> =>
     const updated: Record<string, unknown> = { ...current };
     if (provider)  updated["preferredProvider"] = provider;
     if (intensity) updated["aiIntensity"]        = intensity;
-    await pool.query(
+    await req.orgDb(
       `INSERT INTO user_prefs (org_id, settings, updated_at)
        VALUES ($1,$2,NOW())
        ON CONFLICT (org_id) DO UPDATE SET settings=$2, updated_at=NOW()`,
@@ -1998,7 +2010,7 @@ export async function chatHandler(req: Request, res: Response): Promise<void> {
     ? rawConvId
     : `conv_${requestId}`;
 
-  const aiPrefs = await loadOrgAIPrefs(orgId);
+  const aiPrefs = await loadOrgAIPrefs(orgId, reqDb(req));
   if (!checkModuleEnabled(aiPrefs, "dailyAI")) {
     res.status(403).json(moduleDisabledResponse("dailyAI"));
     return;
@@ -2053,7 +2065,7 @@ export async function chatHandler(req: Request, res: Response): Promise<void> {
     };
     const [rawUsage, orgThresholds] = await Promise.all([
       loadUsage(),
-      loadOrgEconomyThresholds(orgId),
+      loadOrgEconomyThresholds(orgId, reqDb(req)),
     ]);
 
     const totalAvailable = rawUsage.creditsLimit + rawUsage.creditsExtra;
@@ -2228,7 +2240,7 @@ export async function chatHandler(req: Request, res: Response): Promise<void> {
   const [fpContext, effectivePerms] = await Promise.all([
     skipHeavyContext
       ? Promise.resolve(`Platform: Flowpoint SaaS SEO Dashboard. Plan: ${orgPlan}.`)
-      : buildFlowpointContext({ ...context, plan: orgPlanRaw ?? "standard" }, orgId, contextFactor),
+      : buildFlowpointContext({ ...context, plan: orgPlanRaw ?? "standard" }, orgId, contextFactor, reqDb(req)),
     resolveEffectivePermissions(userId, orgId, req.orgContext?.role),
   ]);
 
@@ -2247,7 +2259,7 @@ export async function chatHandler(req: Request, res: Response): Promise<void> {
   // Server-side org language override: authoritative when frontend sends default
   if (_langCode === "fr") {
     try {
-      const _langRow = await pool.query(
+      const _langRow = await req.orgDb(
         `SELECT settings FROM user_prefs WHERE org_id=$1 LIMIT 1`,
         [orgId]
       );
@@ -2504,7 +2516,7 @@ DONNÉES MANQUANTES — règle stricte :
   });
 
   // Persist user message fire-and-forget — log failures but never block streaming
-  persistChatMessage({ orgId, userId, role: "user", content: message, feature: "chat", conversationId })
+  persistChatMessage({ orgId, userId, role: "user", content: message, feature: "chat", conversationId, db: reqDb(req) })
     .catch(err => logger.warn({ err }, "[AI] persistChatMessage (user) failed"));
 
   if (wantStream) {
@@ -2706,7 +2718,7 @@ DONNÉES MANQUANTES — règle stricte :
           orgId, userId, role: "assistant",
           content: sanitizeNavText(r0Reply).cleanText,
           feature: "chat", model: effectiveModel,
-          tokensUsed: r0EstOut, conversationId,
+          tokensUsed: r0EstOut, conversationId, db: reqDb(req),
         }).catch(err => logger.warn({ err }, "[AI] persistChatMessage (round0 assistant) failed"));
         recordCompletedUsageDeferred({
           feature: "chat", orgId, userId, model: effectiveModel as AIModel,
@@ -2791,7 +2803,7 @@ DONNÉES MANQUANTES — règle stricte :
 
       const t_total_ms = Date.now() - t0;
       logger.info({ orgId, model: finalModel, isLightRequest, t_context_ms: _t_context_ms, t_preProvider_ms: _t_preProvider - _t_context_start, t_providerTTFT_ms: _t_firstToken ? _t_firstToken - _t_preProvider : null, t_total_ms }, "[AI] stream done");
-      persistChatMessage({ orgId, userId, role: "assistant", content: sanitizeNavText(fullReply).cleanText, feature: "chat", model: finalModel, tokensUsed: estTokensOut, conversationId })
+      persistChatMessage({ orgId, userId, role: "assistant", content: sanitizeNavText(fullReply).cleanText, feature: "chat", model: finalModel, tokensUsed: estTokensOut, conversationId, db: reqDb(req) })
         .catch(err => logger.warn({ err }, "[AI] persistChatMessage (assistant) failed"));
       recordCompletedUsageDeferred({ feature: "chat", orgId, userId, model: finalModel as AIModel, provider: selectedProvider, tokensIn: estTokensIn, tokensOut: estTokensOut, latencyMs, success: true, requestId, metadata: usageMetadata });
     } catch (err) {
@@ -2840,7 +2852,7 @@ DONNÉES MANQUANTES — règle stricte :
         }
       }
 
-      persistChatMessage({ orgId, userId, role: "assistant", content: reply, feature: "chat", model: finalModel, tokensUsed: result.usage.completionTokens, conversationId })
+      persistChatMessage({ orgId, userId, role: "assistant", content: reply, feature: "chat", model: finalModel, tokensUsed: result.usage.completionTokens, conversationId, db: reqDb(req) })
         .catch(err => logger.warn({ err }, "[AI] persistChatMessage (assistant non-stream) failed"));
       const usage = await recordCompletedUsage({
         feature: "chat", orgId, userId, model: finalModel as AIModel,
@@ -2898,7 +2910,7 @@ router.post("/ai/conversations/:id/cancel", async (req: Request, res: Response):
 router.get("/ai/actions", async (req: Request, res: Response): Promise<void> => {
   const orgId = req.orgId ?? "default";
   try {
-    const { rows } = await pool.query(
+    const { rows } = await req.orgDb(
       `SELECT id, conversation_id, tool, args, confirmation_level, result, error,
               undo_snapshot IS NOT NULL AS can_undo, undone_at, created_at
        FROM ai_action_logs WHERE org_id=$1 ORDER BY created_at DESC LIMIT 100`,
@@ -2949,7 +2961,7 @@ router.post("/ai/conversations/:id/confirm", async (req: Request, res: Response)
   let requestedLanguage = typeof req.body?.language === "string" && req.body.language ? req.body.language : "";
   if (!requestedLanguage || requestedLanguage === "fr") {
     try {
-      const { rows: _lpRows } = await pool.query(
+      const { rows: _lpRows } = await req.orgDb(
         `SELECT settings FROM user_prefs WHERE org_id=$1 LIMIT 1`,
         [orgId]
       );
@@ -2973,7 +2985,7 @@ router.post("/ai/conversations/:id/confirm", async (req: Request, res: Response)
     // Atomically claim the pending proposal — prevents concurrent double-execution.
     // The UPDATE only matches rows in 'pending' state that have not expired.
     // If two requests race, exactly one will get a row back; the other gets 0 rows.
-    const { rows } = await pool.query(
+    const { rows } = await req.orgDb(
       `UPDATE ai_action_proposals
        SET status='claimed'
        WHERE id=$1 AND org_id=$2 AND conversation_id=$3
@@ -2986,7 +2998,7 @@ router.post("/ai/conversations/:id/confirm", async (req: Request, res: Response)
     const prop = rows[0] as Record<string, unknown> | undefined;
     if (!prop) {
       // Either not found, already claimed/confirmed/expired, or wrong org — disambiguate with a read-only check
-      const { rows: check } = await pool.query(
+      const { rows: check } = await req.orgDb(
         `SELECT status, expires_at FROM ai_action_proposals WHERE id=$1 AND org_id=$2`,
         [proposalId, orgId]
       );
@@ -3043,9 +3055,9 @@ router.post("/ai/conversations/:id/confirm", async (req: Request, res: Response)
     );
 
     // Mark proposal as confirmed
-    await pool.query(
-      `UPDATE ai_action_proposals SET status='confirmed' WHERE id=$1`,
-      [proposalId]
+    await req.orgDb(
+      `UPDATE ai_action_proposals SET status='confirmed' WHERE id=$1 AND org_id=$2`,
+      [proposalId, orgId]
     ).catch(() => {});
 
     // ── Post-confirm synthesis ────────────────────────────────────────────────
@@ -3058,13 +3070,13 @@ router.post("/ai/conversations/:id/confirm", async (req: Request, res: Response)
     if (execResult.ok) {
       try {
         // Load the last 8 history rows (≈4 turns) for conversation context
-        const { rows: histRows } = await pool.query<{ role: string; content: string }>(
+        const { rows: histRows } = await req.orgDb(
           `SELECT role, content FROM ai_chat_history
            WHERE org_id = $1 AND conversation_id = $2
            ORDER BY created_at DESC LIMIT 8`,
           [orgId, convId]
         );
-        const histMessages: MultimodalMessage[] = histRows.reverse().map(r => ({
+        const histMessages: MultimodalMessage[] = (histRows as Array<{ role: string; content: string }>).reverse().map(r => ({
           role: r.role as "user" | "assistant",
           content: r.content,
         }));
@@ -3118,7 +3130,7 @@ STYLE RULES (absolute):
           persistChatMessage({
             orgId, userId, role: "assistant",
             content: synthesisContent,
-            feature: "chat", model: toolCtx.model, conversationId: convId,
+            feature: "chat", model: toolCtx.model, conversationId: convId, db: reqDb(req),
           }).catch(() => {});
           logger.info({ traceId, proposalId, toolName }, "[agent/confirm] synthesis produced final answer");
         }
@@ -3210,17 +3222,17 @@ router.get("/ai/conversations/:id/timeline", async (req: Request, res: Response)
   }
   try {
     const [msgs, props, logs] = await Promise.all([
-      pool.query(
+      req.orgDb(
         `SELECT id, role, content, model, created_at FROM ai_chat_history
          WHERE org_id = $1 AND conversation_id = $2 ORDER BY created_at ASC LIMIT 200`,
         [orgId, convId]
       ),
-      pool.query(
+      req.orgDb(
         `SELECT id, kind, payload, status, provider, model, created_at, expires_at FROM ai_action_proposals
          WHERE org_id = $1 AND conversation_id = $2 ORDER BY created_at ASC LIMIT 100`,
         [orgId, convId]
       ),
-      pool.query(
+      req.orgDb(
         `SELECT id, proposal_id, tool, args, result, error, undone_at, created_at FROM ai_action_logs
          WHERE org_id = $1 AND conversation_id = $2 ORDER BY created_at ASC LIMIT 100`,
         [orgId, convId]
@@ -3249,7 +3261,7 @@ router.post("/ai/audit", aiRateLimit, async (req, res) => {
   const orgId     = req.orgId  ?? "default";
   const userId    = req.userId ?? "anonymous";
   const requestId = `req_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-  const aiPrefs = await loadOrgAIPrefs(orgId);
+  const aiPrefs = await loadOrgAIPrefs(orgId, reqDb(req));
   if (!checkModuleEnabled(aiPrefs, "dailyAI")) {
     res.status(403).json(moduleDisabledResponse("dailyAI"));
     return;
@@ -3265,7 +3277,9 @@ router.post("/ai/audit", aiRateLimit, async (req, res) => {
   let prevScore: number | null = null;
   try {
     const [auditRes, psiRes, prevRes] = await Promise.allSettled([
-      pool.query(`SELECT * FROM audits WHERE url=$1 AND org_id=$2 ORDER BY created_at DESC LIMIT 1`, [url, orgId]),
+      req.orgDb(`SELECT * FROM audits WHERE url=$1 AND org_id=$2 ORDER BY created_at DESC LIMIT 1`, [url, orgId]),
+      // psi_cache : cache partage sans org_id renseigne (ecrit par pagespeed-service) -> lecture privilegiee
+      // volontaire ; la jointure avec audits (org_id = $2) borne l'acces a l'organisation.
       pool.query(
         `SELECT p.critical_issues, p.opportunities
          FROM psi_cache p
@@ -3274,7 +3288,7 @@ router.post("/ai/audit", aiRateLimit, async (req, res) => {
          ORDER BY p.analyzed_at DESC LIMIT 1`,
         [url, orgId]
       ),
-      pool.query(
+      req.orgDb(
         `SELECT score FROM audits WHERE url=$1 AND org_id=$2 ORDER BY created_at DESC LIMIT 1 OFFSET 1`,
         [url, orgId]
       ),
@@ -3386,7 +3400,7 @@ router.post("/ai/seo", aiRateLimit, async (req, res) => {
   const orgId     = req.orgId  ?? "default";
   const userId    = req.userId ?? "anonymous";
   const requestId = `req_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-  const aiPrefs = await loadOrgAIPrefs(orgId);
+  const aiPrefs = await loadOrgAIPrefs(orgId, reqDb(req));
   if (!checkModuleEnabled(aiPrefs, "aiCRO")) {
     res.status(403).json(moduleDisabledResponse("aiCRO"));
     return;
@@ -3397,14 +3411,15 @@ router.post("/ai/seo", aiRateLimit, async (req, res) => {
   // AI call uses unified provider layer below
 
   // Read real data from DB
-  const fpCtx = await buildFlowpointContext(context, orgId);
+  const fpCtx = await buildFlowpointContext(context, orgId, 1.0, reqDb(req));
   let realScore = currentScore ?? 0;
   let realSpeed = 0;
   let realIssues: string[] = [];
   let dbKeywords: string[] = [];
   try {
     const [auditRes, psiRes, kwRes] = await Promise.allSettled([
-      pool.query(`SELECT score, speed, issues FROM audits WHERE url=$1 AND org_id=$2 ORDER BY created_at DESC LIMIT 1`, [url, orgId]),
+      req.orgDb(`SELECT score, speed, issues FROM audits WHERE url=$1 AND org_id=$2 ORDER BY created_at DESC LIMIT 1`, [url, orgId]),
+      // psi_cache : lecture privilegiee volontaire (cache partage), bornee par la jointure audits.org_id = $2.
       pool.query(
         `SELECT p.critical_issues FROM psi_cache p
          JOIN audits a ON a.url = p.url AND a.org_id = $2
@@ -3412,7 +3427,7 @@ router.post("/ai/seo", aiRateLimit, async (req, res) => {
          ORDER BY p.analyzed_at DESC LIMIT 1`,
         [url, orgId]
       ),
-      pool.query(`SELECT keyword, current_position, prev_position, position_change, search_volume FROM tracked_keywords WHERE org_id=$1 AND active=true ORDER BY search_volume DESC NULLS LAST LIMIT 10`, [orgId]),
+      req.orgDb(`SELECT keyword, current_position, prev_position, position_change, search_volume FROM tracked_keywords WHERE org_id=$1 AND active=true ORDER BY search_volume DESC NULLS LAST LIMIT 10`, [orgId]),
     ]);
     if (auditRes.status === "fulfilled" && auditRes.value.rows[0]) {
       const r = auditRes.value.rows[0] as Record<string,unknown>;
@@ -3594,7 +3609,7 @@ router.post("/ai/conversion", aiRateLimit, async (req, res) => {
   const orgId     = req.orgId  ?? "default";
   const userId    = req.userId ?? "anonymous";
   const requestId = `req_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-  const aiPrefs = await loadOrgAIPrefs(orgId);
+  const aiPrefs = await loadOrgAIPrefs(orgId, reqDb(req));
   if (!checkModuleEnabled(aiPrefs, "aiCRO")) {
     res.status(403).json(moduleDisabledResponse("aiCRO"));
     return;
@@ -3604,7 +3619,7 @@ router.post("/ai/conversion", aiRateLimit, async (req, res) => {
 
   // AI call uses unified provider layer below
 
-  const fpCtx = await buildFlowpointContext(undefined, orgId);
+  const fpCtx = await buildFlowpointContext(undefined, orgId, 1.0, reqDb(req));
   const prompt = `Analyse CRO (Conversion Rate Optimization) pour ${url ?? "le site"}.
 Métriques: ${JSON.stringify(metrics ?? {})}
 Funnel: ${JSON.stringify(funnel ?? [])}
@@ -3647,7 +3662,7 @@ router.post("/ai/local", aiRateLimit, async (req, res) => {
   const orgId     = req.orgId  ?? "default";
   const userId    = req.userId ?? "anonymous";
   const requestId = `req_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-  const aiPrefs = await loadOrgAIPrefs(orgId);
+  const aiPrefs = await loadOrgAIPrefs(orgId, reqDb(req));
   if (!checkModuleEnabled(aiPrefs, "aiMarket")) {
     res.status(403).json(moduleDisabledResponse("aiMarket"));
     return;
@@ -3699,7 +3714,7 @@ router.post("/ai/competitors", aiRateLimit, async (req, res) => {
   const orgId     = req.orgId  ?? "default";
   const userId    = req.userId ?? "anonymous";
   const requestId = `req_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-  const aiPrefs = await loadOrgAIPrefs(orgId);
+  const aiPrefs = await loadOrgAIPrefs(orgId, reqDb(req));
   if (!checkModuleEnabled(aiPrefs, "aiMarket")) {
     res.status(403).json(moduleDisabledResponse("aiMarket"));
     return;
@@ -3750,7 +3765,7 @@ router.post("/ai/reports", aiRateLimit, async (req, res) => {
   const orgId     = req.orgId  ?? "default";
   const userId    = req.userId ?? "anonymous";
   const requestId = `req_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-  const aiPrefs = await loadOrgAIPrefs(orgId);
+  const aiPrefs = await loadOrgAIPrefs(orgId, reqDb(req));
   if (!checkModuleEnabled(aiPrefs, "aiReporting")) {
     res.status(403).json(moduleDisabledResponse("aiReporting"));
     return;
@@ -3758,7 +3773,7 @@ router.post("/ai/reports", aiRateLimit, async (req, res) => {
   const quotaCheck = await checkAIQuota({ feature: "report_gen", orgId });
   if (!quotaCheck.allowed) { res.status(402).json(buildQuotaGuidance(quotaCheck, aiPrefs)); return; }
 
-  const fpCtx = await buildFlowpointContext(undefined, orgId);
+  const fpCtx = await buildFlowpointContext(undefined, orgId, 1.0, reqDb(req));
 
   // Dynamic period + score evolution
   const now = new Date();
@@ -3768,7 +3783,7 @@ router.post("/ai/reports", aiRateLimit, async (req, res) => {
   const prevPeriodStart = prevMonth.toISOString().slice(0, 10);
   let scoreEvolution = "";
   try {
-    const evoRes = await pool.query(
+    const evoRes = await req.orgDb(
       `SELECT
          (SELECT ROUND(AVG(score)) FROM audits
           WHERE org_id=$1
@@ -3846,7 +3861,7 @@ router.post("/ai/summary", aiRateLimit, async (req, res) => {
   const orgId     = req.orgId  ?? "default";
   const userId    = req.userId ?? "anonymous";
   const requestId = `req_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-  const aiPrefs = await loadOrgAIPrefs(orgId);
+  const aiPrefs = await loadOrgAIPrefs(orgId, reqDb(req));
   if (!checkModuleEnabled(aiPrefs, "aiStrategist")) {
     res.status(403).json(moduleDisabledResponse("aiStrategist"));
     return;
@@ -3854,7 +3869,7 @@ router.post("/ai/summary", aiRateLimit, async (req, res) => {
   const quotaCheck = await checkAIQuota({ feature: "strategist", orgId });
   if (!quotaCheck.allowed) { res.status(402).json(buildQuotaGuidance(quotaCheck, aiPrefs)); return; }
 
-  const fpCtx = await buildFlowpointContext(context, orgId);
+  const fpCtx = await buildFlowpointContext(context, orgId, 1.0, reqDb(req));
 
   const _sumLangNames: Record<string,string> = { fr:"French", en:"English", es:"Spanish", de:"German", it:"Italian", pt:"Portuguese", nl:"Dutch", pl:"Polish", sv:"Swedish", ro:"Romanian", cs:"Czech" };
   const _sumLc = (typeof _sumLang === "string" && /^[a-zA-Z]{2,5}/.test(_sumLang)) ? _sumLang.trim().toLowerCase().slice(0,2) : "fr";
@@ -3901,7 +3916,7 @@ router.post("/ai/missions", aiRateLimit, async (req, res) => {
   const orgId     = req.orgId  ?? "default";
   const userId    = req.userId ?? "anonymous";
   const requestId = `req_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-  const aiPrefs = await loadOrgAIPrefs(orgId);
+  const aiPrefs = await loadOrgAIPrefs(orgId, reqDb(req));
   if (!checkModuleEnabled(aiPrefs, "dailyAI")) {
     res.status(403).json(moduleDisabledResponse("dailyAI"));
     return;
@@ -3909,7 +3924,7 @@ router.post("/ai/missions", aiRateLimit, async (req, res) => {
   const quotaCheck = await checkAIQuota({ feature: "mission_auto", orgId });
   if (!quotaCheck.allowed) { res.status(402).json(buildQuotaGuidance(quotaCheck, aiPrefs)); return; }
 
-  const fpCtx = await buildFlowpointContext(context, orgId);
+  const fpCtx = await buildFlowpointContext(context, orgId, 1.0, reqDb(req));
 
   const _misLangNames: Record<string,string> = { fr:"French", en:"English", es:"Spanish", de:"German", it:"Italian", pt:"Portuguese", nl:"Dutch", pl:"Polish", sv:"Swedish", ro:"Romanian", cs:"Czech" };
   const _misLc = (typeof _misLang === "string" && /^[a-zA-Z]{2,5}/.test(_misLang)) ? _misLang.trim().toLowerCase().slice(0,2) : "fr";
@@ -3990,7 +4005,7 @@ router.post("/ai/pagespeed-insights", aiRateLimit, async (req, res) => {
   const orgId     = req.orgId  ?? "default";
   const userId    = req.userId ?? "anonymous";
   const requestId = `req_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-  const aiPrefs = await loadOrgAIPrefs(orgId);
+  const aiPrefs = await loadOrgAIPrefs(orgId, reqDb(req));
   if (!checkModuleEnabled(aiPrefs, "dailyAI")) {
     res.status(403).json(moduleDisabledResponse("dailyAI"));
     return;
@@ -4241,7 +4256,7 @@ export async function recommendationsHandler(req: Request, res: Response): Promi
         if (!isAiMigrationComplete()) {
           throw new Error("AI usage tracking schema is not ready");
         }
-        const aiPrefs = await loadOrgAIPrefs(orgId);
+        const aiPrefs = await loadOrgAIPrefs(orgId, reqDb(req));
         if (!checkModuleEnabled(aiPrefs, "aiStrategist")) {
           logger.warn({ orgId, requestedLanguage }, "[AI] recommendation translation blocked — module disabled");
           throw new Error("AI strategist module disabled");
@@ -4525,7 +4540,7 @@ router.post("/ai/generate", aiRateLimit, async (req: Request, res: Response) => 
   // Pre-flight quota check — /ai/generate calls a paid AI provider
   const quotaCheck = await checkAIQuota({ feature: "chat", orgId });
   if (!quotaCheck.allowed) {
-    const aiPrefs = await loadOrgAIPrefs(orgId);
+    const aiPrefs = await loadOrgAIPrefs(orgId, reqDb(req));
     return res.status(402).json(buildQuotaGuidance(quotaCheck, aiPrefs));
   }
 

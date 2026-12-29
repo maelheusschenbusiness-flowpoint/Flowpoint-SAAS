@@ -3,7 +3,8 @@ import { createHash } from "node:crypto";
 import { getOverviewMetrics } from "../services/overview-service.js";
 import { aiChat } from "../services/ai-provider.js";
 import { checkAIQuota, recordCompletedUsageDeferred } from "../services/ai-engine.js";
-import { pool } from "@workspace/db";
+import { withOrgDb } from "@workspace/db";
+import { orgExecutor, requestExecutor } from "../lib/rls-misc-db.js";
 
 const router = Router();
 
@@ -55,7 +56,7 @@ router.get("/overview", async (req: Request, res: Response) => {
       return;
     }
 
-    const metrics = await getOverviewMetrics(orgId, parsed.days, parsed.label);
+    const metrics = await getOverviewMetrics(orgId, parsed.days, parsed.label, requestExecutor(req));
     res.setHeader("Cache-Control", "private, max-age=60, stale-while-revalidate=30");
     res.json(metrics);
   } catch {
@@ -68,7 +69,7 @@ router.get("/overview/checklist", async (req: Request, res: Response) => {
   try {
     const orgId = (req as unknown as { orgContext?: { orgId?: string }; orgId?: string })
       .orgContext?.orgId ?? (req as unknown as { orgId?: string }).orgId ?? "default";
-    const result = await pool.query(
+    const result = await requestExecutor(req).query(
       `SELECT items, extra FROM org_checklist WHERE org_id = $1`,
       [orgId]
     );
@@ -126,7 +127,7 @@ router.put("/overview/checklist", async (req: Request, res: Response) => {
       });
     }
 
-    const result = await pool.query(
+    const result = await requestExecutor(req).query(
       `INSERT INTO org_checklist (org_id, items, extra, updated_at)
        VALUES (
          $1,
@@ -179,15 +180,8 @@ const _insightsHot = new Map<string, { text: string; hash: string; expiresAt: nu
 async function _acquireInsightsSlot(
   orgId: string
 ): Promise<{ ok: true } | { ok: false; retryAfterSeconds: number }> {
-  const client = await pool.connect();
-  // txActive tracks whether we hold an open transaction so the catch block
-  // only sends ROLLBACK when needed — prevents 25P01 "no transaction in progress"
-  // errors in Postgres logs when ROLLBACK/COMMIT already closed the transaction.
-  let txActive = false;
-  try {
-    await client.query("BEGIN");
-    txActive = true;
-
+  // Transaction sous RLS (organisation de la requete) : verrou de ligne + mise a jour du creneau.
+  return withOrgDb(orgId, async (client) => {
     // Ensure the row exists (idempotent)
     await client.query(
       `INSERT INTO overview_insights_rl (org_id) VALUES ($1) ON CONFLICT DO NOTHING`,
@@ -215,9 +209,7 @@ async function _acquireInsightsSlot(
       const retryAfterSeconds = Math.max(1,
         Math.ceil((genStarted + INSIGHTS_GEN_TIMEOUT_S * 1_000 - now) / 1_000)
       );
-      await client.query("ROLLBACK");
-      txActive = false;
-      return { ok: false, retryAfterSeconds };
+      return { ok: false as const, retryAfterSeconds };
     }
 
     // Rate-limit check (max generations per window)
@@ -226,9 +218,7 @@ async function _acquireInsightsSlot(
         ? now + INSIGHTS_WINDOW_S * 1_000
         : windowStart + INSIGHTS_WINDOW_S * 1_000;
       const retryAfterSeconds = Math.max(1, Math.ceil((windowEnd - now) / 1_000));
-      await client.query("ROLLBACK");
-      txActive = false;
-      return { ok: false, retryAfterSeconds };
+      return { ok: false as const, retryAfterSeconds };
     }
 
     // Acquire: mark generating=true, set window state
@@ -238,24 +228,14 @@ async function _acquireInsightsSlot(
        WHERE org_id=$1`,
       [orgId, effectiveWindowStart, effectiveCount]
     );
-    await client.query("COMMIT");
-    txActive = false;
-    return { ok: true };
-  } catch (err) {
-    // Only ROLLBACK if the transaction is still open — prevents 25P01
-    if (txActive) {
-      try { await client.query("ROLLBACK"); } catch { /* ignore */ }
-    }
-    throw err;
-  } finally {
-    client.release();
-  }
+    return { ok: true as const };
+  });
 }
 
 // ── Release slot after generation attempt ────────────────────────────────────
 async function _releaseInsightsSlot(orgId: string, succeeded: boolean): Promise<void> {
   try {
-    await pool.query(
+    await orgExecutor(orgId).query(
       `UPDATE overview_insights_rl
        SET generating = false,
            gen_count  = gen_count + $2,
@@ -273,34 +253,35 @@ router.get("/overview/insights", async (req: Request, res: Response) => {
       .orgContext?.orgId ?? (req as unknown as { orgId?: string }).orgId ?? "default";
 
     // ── 1. Build context from real DB data ──────────────────────────────────
+    const rdb = requestExecutor(req);
     const [auditQ, kwnQ, monQ, msnQ, compQ, leakQ] = await Promise.allSettled([
-      pool.query(
+      rdb.query(
         `SELECT ROUND(AVG(score))::int AS avg, COUNT(*) AS cnt,
                 MIN(score)::int AS low, MAX(score)::int AS high
          FROM audits WHERE org_id=$1 AND created_at > NOW() - INTERVAL '30 days'`,
         [orgId]
       ),
-      pool.query(
+      rdb.query(
         `SELECT COUNT(*) AS total,
                 SUM(CASE WHEN trend='up' THEN 1 ELSE 0 END) AS up,
                 SUM(CASE WHEN current_position<=10 THEN 1 ELSE 0 END) AS top10
          FROM tracked_keywords WHERE org_id=$1 AND active=true`,
         [orgId]
       ),
-      pool.query(
+      rdb.query(
         `SELECT SUM(CASE WHEN status='down' THEN 1 ELSE 0 END) AS down,
                 COUNT(*) AS total
          FROM monitors WHERE org_id=$1`,
         [orgId]
       ),
-      pool.query(
+      rdb.query(
         `SELECT COUNT(*) FILTER (WHERE status='done') AS done,
                 COUNT(*) AS total
          FROM missions WHERE org_id=$1`,
         [orgId]
       ),
-      pool.query(`SELECT COUNT(*) AS cnt FROM competitors WHERE org_id=$1`, [orgId]),
-      pool.query(
+      rdb.query(`SELECT COUNT(*) AS cnt FROM competitors WHERE org_id=$1`, [orgId]),
+      rdb.query(
         `SELECT COALESCE(SUM(estimated_monthly_loss),0) AS total
            FROM revenue_leaks
           WHERE org_id=$1 AND status='active'
@@ -357,7 +338,7 @@ router.get("/overview/insights", async (req: Request, res: Response) => {
 
     // ── 5. PostgreSQL persistent cache (cache hits never consume credits) ───
     try {
-      const pgRow = await pool.query(
+      const pgRow = await rdb.query(
         `SELECT content, context_hash, generated_at FROM overview_insights_cache
          WHERE org_id=$1 AND expires_at > NOW()`,
         [orgId]
@@ -439,7 +420,7 @@ router.get("/overview/insights", async (req: Request, res: Response) => {
     const generatedAt  = new Date().toISOString();
     const expiresInMin = 5;
 
-    pool.query(
+    orgExecutor(orgId).query(
       `INSERT INTO overview_insights_cache (org_id, content, context_hash, generated_at, expires_at)
        VALUES ($1, $2, $3, NOW(), NOW() + INTERVAL '${expiresInMin} minutes')
        ON CONFLICT (org_id) DO UPDATE

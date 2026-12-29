@@ -6,7 +6,9 @@ import { canAdmin, ownerOnly, canWrite } from "../middlewares/requireRole.js";
 import { PLAN_LIMITS, getIncludedAddonsForOrg, QTY_ADDON_GRANTS, effectiveRetentionDays } from "../lib/plans.js";
 import { loadOrgSettings, upsertOrgSettings } from "../services/org-settings.js";
 import { loadOrgData }                         from "../services/org-data.js";
-import { normalizeSubscriptionStatus } from "../lib/subscription-state.js";
+import { getReconcileToleranceMs } from "../lib/access-config.js";
+import { normalizeSubscriptionStatus, resolveAccessMode, statusGrantsAccess } from "../lib/subscription-state.js";
+import { getAccessConfig, getPaidAccessMode } from "../lib/access-config.js";
 import { logger } from "../lib/logger.js";
 import { keywordLimitFor } from "../lib/keyword-limit.js";
 import { displayablePublicKey, isApiKeyPrincipal, redactApiKeys, stripApiKeyFields } from "../lib/api-keys.js";
@@ -136,7 +138,8 @@ router.get("/me", async (req: Request, res: Response): Promise<void> => {
     // org_addons is loaded fail-closed too, so quantity-addon limits are never undercounted.
     const { billingData, dbData, addonRows: _entitlementAddonRows } = await loadMeEntitlement(orgId, {
       loadOrgData,
-      loadOrgSettings,
+      // Lecture de org_settings SOUS RLS (requete authentifiee de l'organisation courante).
+      loadOrgSettings: (id: string) => withOrgDb(id, (c) => loadOrgSettings(id, c)),
       loadAddons: async (id) => {
         // org_addons.org_id is UUID-typed in production.
         // A legacy (email-shaped) orgId would throw "invalid input syntax for type uuid"
@@ -183,14 +186,34 @@ router.get("/me", async (req: Request, res: Response): Promise<void> => {
         stripeCustomerId:     rawStripeCustomerId,
         trialEndsAt:          rawTrialEndsAt,
         trialConsumedAt:      rawTrialConsumedAt,
+        lastSubscriptionEventAt: billingData?.lastSubscriptionEventAt ?? null,
+        currentPeriodEnd:        billingData?.currentPeriodEnd ?? null,
+        reconcileToleranceMs:    getReconcileToleranceMs(),
       });
 
       // Internal QA bypass — mirrors billing-context.ts guard exactly.
       // Double-locked: orgId must match the fixed QA UUID AND is_internal_qa=true.
       // Prevents any other org from ever receiving 'trialing' via this path.
       const _QA_ORG_UUID = "10000000-0000-4000-8000-000000000002";
-      const _isQaOrg = orgId === _QA_ORG_UUID && billingData?.isInternalQa === true;
+      const _isQaOrg = billingData?.isInternalQa === true;
       const normStatus = _isQaOrg ? "trialing" as const : _normStatusBase;
+      // ── Mode d'acces payant (lot 2b) : decision UNIQUE resolveAccessMode, identique a billing-context.ts ──
+      // Les champs accessMode/accessReason/graceEndsAt/currentPeriodEnd/cancelAtPeriodEnd sont ADDITIFS. Tant que
+      // PAID_ACCESS_MODE != enforce, hasPremiumAccess / mustCompleteBilling gardent leur semantique historique
+      // (past_due = acces) et readOnly reste false : l'UI ne bascule pas avant l'application reelle de la regle.
+      const _paidMode = getPaidAccessMode();
+      const _paidEnforced = _paidMode === "enforce";
+      const _currentPeriodEnd = billingData?.currentPeriodEnd ?? null;
+      const _access = _isQaOrg
+        ? { mode: "full" as const, reason: "trialing" as const, graceEndsAt: null as string | null }
+        : resolveAccessMode({
+            status: normStatus,
+            currentPeriodEnd: _currentPeriodEnd,
+            cancelAtPeriodEnd: billingData?.cancelAtPeriodEnd === true,
+            pastDueSince: billingData?.pastDueSince ?? null,
+          }, new Date(), getAccessConfig());
+      const _hasPaidAccess = _access.mode === "full";
+      const _inPaidGrace   = _hasPaidAccess && !statusGrantsAccess(normStatus);
 
       // Read addons from org_addons table (single source of truth — Correction 8).
       // FAIL-CLOSED: these rows were loaded by loadMeEntitlement, which turns an
@@ -275,8 +298,19 @@ router.get("/me", async (req: Request, res: Response): Promise<void> => {
         trialEndsAt:         rawTrialEndsAt,
         stripeCustomerId:    rawStripeCustomerId,
         canStartTrial:       _canStartTrial,
-        hasPremiumAccess:    normStatus === "active" || normStatus === "trialing" || normStatus === "past_due",
-        mustCompleteBilling: normStatus !== "active" && normStatus !== "trialing" && normStatus !== "past_due",
+        hasPremiumAccess:    _paidEnforced ? _hasPaidAccess : (normStatus === "active" || normStatus === "trialing" || normStatus === "past_due"),
+        mustCompleteBilling: _paidEnforced ? !(_hasPaidAccess && statusGrantsAccess(normStatus)) : (normStatus !== "active" && normStatus !== "trialing" && normStatus !== "past_due"),
+        // Acces payant (lot 2b) — additif. readOnly n'est vrai qu'en mode enforce.
+        hasPaidAccess:       _paidEnforced ? _hasPaidAccess : (normStatus === "active" || normStatus === "trialing" || normStatus === "past_due"),
+        inPaidGracePeriod:   _inPaidGrace,
+        accessMode:          _access.mode,
+        accessReason:        _access.reason,
+        readOnly:            _paidEnforced && _access.mode === "read_only",
+        paidAccessMode:      _paidMode,
+        graceEndsAt:         _access.graceEndsAt ?? null,
+        currentPeriodEnd:    _currentPeriodEnd,
+        cancelAtPeriodEnd:   billingData?.cancelAtPeriodEnd === true,
+        cancelAt:            billingData?.cancelAt ?? null,
         onboardingCompletedAt: await (async () => {
           try {
             const _obr = await orgDb(req)(`SELECT settings->>'onboardingCompletedAt' AS cat FROM user_prefs WHERE org_id=$1`, [orgId]);
@@ -449,7 +483,7 @@ router.patch("/me", async (req: Request, res: Response): Promise<void> => {
   };
 
   // Load current org data from DB (isolated per org)
-  let current = await loadOrgSettings(orgId);
+  let current = await withOrgDb(orgId, (c) => loadOrgSettings(orgId, c));
 
   // If no row yet, seed with defaults so upsert has a base
   const toSave: Parameters<typeof upsertOrgSettings>[1] = {};
@@ -466,7 +500,7 @@ router.patch("/me", async (req: Request, res: Response): Promise<void> => {
   }
 
   try {
-    current = await upsertOrgSettings(orgId, toSave);
+    current = await withOrgDb(orgId, (c) => upsertOrgSettings(orgId, toSave, c));
   } catch (err) {
     logger.error({ err, orgId }, "[PATCH /api/me] upsertOrgSettings failed");
     res.status(500).json({ error: "Failed to save profile" });
@@ -564,12 +598,12 @@ router.put("/me/addons", ownerOnly, async (req: Request, res: Response): Promise
   if (typeof body.monitorsPack50  === "number" && body.monitorsPack50 >= 0) currentAddons.monitorsPack50 = Math.floor(body.monitorsPack50);
 
   try {
-    await upsertOrgSettings(orgId, { addons: currentAddons });
+    await withOrgDb(orgId, (c) => upsertOrgSettings(orgId, { addons: currentAddons }, c));
   } catch {
     res.status(500).json({ ok: false, error: "Failed to persist addons — try again" }); return;
   }
 
-  const current = await loadOrgSettings(orgId);
+  const current = await withOrgDb(orgId, (c) => loadOrgSettings(orgId, c));
   const limits = PLAN_LIMITS[(current?.plan ?? "standard").toLowerCase()] ?? PLAN_LIMITS["standard"];
   res.json({ ok: true, addons: currentAddons, limits });
 });
@@ -618,6 +652,24 @@ router.patch("/me/prefs", async (req: Request, res: Response): Promise<void> => 
     streak?: number; pinned?: Record<string, boolean>; checklist?: unknown; settings?: Record<string, unknown>;
     statusPageUrl?: string; // convenience top-level alias — merged into settings.statusPageUrl
   };
+  // C-04 : cette route est ouverte a tout role (la garde d'ecriture par defaut la
+  // laisse passer pour l'etat d'interface : serie, epingles, checklist). Les
+  // reglages d'ORGANISATION (`settings`, `statusPageUrl`) restent reserves aux
+  // roles qui ecrivent : un viewer (ou une cle publique fp_pub_) ne les modifie pas.
+  const _prefsRole = String(req.orgContext?.role ?? "");
+  const _prefsWritesOrgSettings =
+    (rawSettings && typeof rawSettings === "object" && Object.keys(rawSettings).length > 0) ||
+    typeof statusPageUrl === "string";
+  // Un role absent est deja refuse (401) par writeRoleGuard : ici seul « viewer » est a exclure.
+  if (_prefsWritesOrgSettings && _prefsRole === "viewer") {
+    res.status(403).json({
+      error: "Forbidden: write access requires owner, admin or member role",
+      code: "WRITE_ROLE_REQUIRED",
+      yourRole: _prefsRole || null,
+    });
+    return;
+  }
+
   // ── statusPageUrl validation helper ──────────────────────────────────────────
   // Returns the trimmed URL if it is a valid absolute http/https URL, "" if the
   // intent is to clear the field, or null if the value is invalid and must be
@@ -745,7 +797,7 @@ router.patch("/me/settings", canAdmin, async (req: Request, res: Response): Prom
 
 // ── DataForSEO credentials — server-only org-scoped storage ───────────────────────────────────
 
-import { pool } from "@workspace/db";
+import { withOrgDb } from "@workspace/db";
 import { isDataForSEOConfigured } from "../services/dataforseo-service.js";
 
 /** GET /api/me/dataforseo/status — return configured status (never exposes password) */
@@ -756,7 +808,7 @@ router.get("/me/dataforseo/status", async (req: Request, res: Response): Promise
     const configured = await isDataForSEOConfigured(orgId);
     let login = "";
     if (configured) {
-      const r = await pool.query(
+      const r = await orgDb(req)(
         `SELECT value FROM org_secrets WHERE org_id = $1 AND key = 'dataforseo_login'`, [orgId]
       );
       login = r.rows[0]?.value ?? "";
@@ -777,7 +829,7 @@ router.post("/me/dataforseo/credentials", canAdmin, async (req: Request, res: Re
     return;
   }
   try {
-    await pool.query(
+    await orgDb(req)(
       `INSERT INTO org_secrets (org_id, key, value, created_at)
        VALUES ($1, 'dataforseo_login',    $2, NOW()),
               ($1, 'dataforseo_password', $3, NOW())
@@ -795,7 +847,7 @@ router.delete("/me/dataforseo/credentials", canAdmin, async (req: Request, res: 
   const orgId = requireOrgId(req, res);
   if (!orgId) return;
   try {
-    await pool.query(
+    await orgDb(req)(
       `DELETE FROM org_secrets WHERE org_id = $1 AND key IN ('dataforseo_login','dataforseo_password')`,
       [orgId]
     );
@@ -805,28 +857,42 @@ router.delete("/me/dataforseo/credentials", canAdmin, async (req: Request, res: 
   }
 });
 
+/**
+ * Comptes par table de l'organisation, SOUS RLS, sur UNE connexion/transaction. Chaque comptage est protege par
+ * un SAVEPOINT : une table absente ou illisible vaut 0 (comportement historique `.catch(() => 0)`) sans faire
+ * echouer les comptages suivants. Les noms de table viennent d'une liste constante (jamais d'une entree client).
+ */
+async function countOrgTables(orgId: string, tables: readonly string[]): Promise<number[]> {
+  return withOrgDb(orgId, async (client) => {
+    const out: number[] = [];
+    for (const [i, table] of tables.entries()) {
+      const sp = `cnt_${i}`;
+      await client.query(`SAVEPOINT ${sp}`);
+      try {
+        const r = await client.query(`SELECT COUNT(*)::int AS n FROM ${table} WHERE org_id=$1`, [orgId]);
+        out.push(Number(r.rows[0]?.n ?? 0));
+        await client.query(`RELEASE SAVEPOINT ${sp}`);
+      } catch {
+        await client.query(`ROLLBACK TO SAVEPOINT ${sp}`);
+        out.push(0);
+      }
+    }
+    return out;
+  });
+}
+
 // ── GET /api/me/storage — real DB volume counts ─────────────────────────────
 router.get("/me/storage", async (req: Request, res: Response): Promise<void> => {
   const orgId = requireOrgId(req, res);
   if (!orgId) return;
   try {
-    const client = await (await import("@workspace/db")).pool.connect();
-    try {
-      // Count rows per table + estimate total size
-      const counts = await Promise.all([
-        client.query(`SELECT COUNT(*)::int AS n FROM audits WHERE org_id=$1`, [orgId]).catch(() => ({ rows: [{ n: 0 }] })),
-        client.query(`SELECT COUNT(*)::int AS n FROM reports WHERE org_id=$1`, [orgId]).catch(() => ({ rows: [{ n: 0 }] })),
-        client.query(`SELECT COUNT(*)::int AS n FROM monitors WHERE org_id=$1`, [orgId]).catch(() => ({ rows: [{ n: 0 }] })),
-        client.query(`SELECT COUNT(*)::int AS n FROM tracked_keywords WHERE org_id=$1`, [orgId]).catch(() => ({ rows: [{ n: 0 }] })),
-        client.query(`SELECT COUNT(*)::int AS n FROM team_files WHERE org_id=$1`, [orgId]).catch(() => ({ rows: [{ n: 0 }] })),
-        client.query(`SELECT COUNT(*)::int AS n FROM automation_integrations WHERE org_id=$1`, [orgId]).catch(() => ({ rows: [{ n: 0 }] })),
-        client.query(`SELECT COUNT(*)::int AS n FROM automation_logs WHERE org_id=$1`, [orgId]).catch(() => ({ rows: [{ n: 0 }] })),
-        client.query(`SELECT COUNT(*)::int AS n FROM psi_cache WHERE org_id=$1`, [orgId]).catch(() => ({ rows: [{ n: 0 }] })),
-      ]);
-
+    {
+      // Count rows per table + estimate total size (SOUS RLS, une connexion)
       const [
         audits, reports, monitors, keywords, uploads, integrations, logs, psiCache
-      ] = counts.map(r => (r.rows[0] as { n: number }).n);
+      ] = await countOrgTables(orgId, [
+        "audits", "reports", "monitors", "tracked_keywords", "team_files", "automation_integrations", "automation_logs", "psi_cache",
+      ]);
 
       const totalItems = audits + reports + monitors + keywords + uploads + integrations + logs + psiCache;
 
@@ -850,8 +916,6 @@ router.get("/me/storage", async (req: Request, res: Response): Promise<void> => 
           note: "Estimation par org basée sur le nombre de lignes",
         },
       });
-    } finally {
-      client.release();
     }
   } catch (err) {
     logger.error({ err }, "[me/storage] failed");

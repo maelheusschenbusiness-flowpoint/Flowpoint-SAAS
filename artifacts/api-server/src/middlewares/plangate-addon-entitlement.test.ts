@@ -6,24 +6,25 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const st = vi.hoisted(() => ({ plan: "standard" as string | null, addonRows: [] as Array<{ active: boolean }>, addonErr: false, calls: 0 }));
 vi.mock("../lib/logger.js", () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
-vi.mock("@workspace/db", () => ({
-  pool: {
-    connect: async () => ({
-      query: async (sql: string) => {
-        st.calls++;
-        if (/FROM organizations/.test(sql)) {
-          if (st.plan === null) throw new Error("db down");
-          return { rows: [{ plan: st.plan }] };
-        }
-        if (/FROM org_addons/.test(sql)) {
-          if (st.addonErr) throw new Error("addons down");
-          return { rows: st.addonRows };
-        }
-        return { rows: [] };
-      },
-      release: () => {},
-    }),
+// Depuis #636 la resolution lit sous RLS (withOrgDb) : meme faux client pour withOrgDb et pool.connect.
+const fakeClient = vi.hoisted(() => ({
+  query: async (sql: string) => {
+    st.calls++;
+    if (/FROM organizations/.test(sql)) {
+      if (st.plan === null) throw new Error("db down");
+      return { rows: [{ plan: st.plan }] };
+    }
+    if (/FROM org_addons/.test(sql)) {
+      if (st.addonErr) throw new Error("addons down");
+      return { rows: st.addonRows };
+    }
+    return { rows: [] };
   },
+  release: () => {},
+}));
+vi.mock("@workspace/db", () => ({
+  pool: { connect: async () => fakeClient },
+  withOrgDb: async (_orgId: string, fn: (c: typeof fakeClient) => unknown) => fn(fakeClient),
 }));
 
 import { resolveOrgAddonEntitlement, clearAddonEntitlementCache } from "./planGate.js";

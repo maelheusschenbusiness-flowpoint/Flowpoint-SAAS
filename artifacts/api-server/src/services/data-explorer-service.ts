@@ -1,4 +1,5 @@
-import { pool } from "@workspace/db";
+import type { Queryable } from "@workspace/db";
+import { orgExecutor } from "../lib/rls-misc-db.js";
 import { getGA4Sources, getGA4Pages, getGA4Overview, getGA4Conversions } from "./ga4-service.js";
 import { getTopKeywords, getTopPages as getGSCTopPages } from "./gsc-service.js";
 
@@ -217,13 +218,12 @@ async function queryGSCPages(orgId: string, opts: DEQueryOpts): Promise<DEResult
 }
 
 // ── Audits ───────────────────────────────────────────────────────────────────
-async function queryAudits(orgId: string, opts: DEQueryOpts): Promise<DEResult> {
+async function queryAudits(orgId: string, opts: DEQueryOpts, db: Queryable): Promise<DEResult> {
   const days = opts.days ?? 90;
   let rows: Record<string, unknown>[] = [];
-  const client = await pool.connect();
   try {
     const since = new Date(Date.now() - days * 86400000).toISOString();
-    const result = await client.query(
+    const result = await db.query(
       `SELECT id, url, score, created_at, status FROM audits WHERE org_id=$1 AND created_at>=$2 ORDER BY created_at DESC LIMIT 500`,
       [orgId, since]
     );
@@ -234,7 +234,6 @@ async function queryAudits(orgId: string, opts: DEQueryOpts): Promise<DEResult> 
       date: r.created_at ? new Date(r.created_at as string).toLocaleDateString("fr-FR") : "—",
     }));
   } catch { rows = []; }
-  finally { client.release(); }
   return applyOpts(rows, "audits", days, opts, [
     { key: "url", label: "URL", type: "string" },
     { key: "score", label: "Score SEO", type: "number" },
@@ -244,11 +243,10 @@ async function queryAudits(orgId: string, opts: DEQueryOpts): Promise<DEResult> 
 }
 
 // ── Monitors ─────────────────────────────────────────────────────────────────
-async function queryMonitors(orgId: string, opts: DEQueryOpts): Promise<DEResult> {
+async function queryMonitors(orgId: string, opts: DEQueryOpts, db: Queryable): Promise<DEResult> {
   let rows: Record<string, unknown>[] = [];
-  const client = await pool.connect();
   try {
-    const result = await client.query(
+    const result = await db.query(
       `SELECT id, name, url, status, uptime, response_time, created_at FROM monitors WHERE org_id=$1 ORDER BY name LIMIT 500`,
       [orgId]
     );
@@ -260,7 +258,6 @@ async function queryMonitors(orgId: string, opts: DEQueryOpts): Promise<DEResult
       response_time_ms: r.response_time != null ? Number(r.response_time) : null,
     }));
   } catch { rows = []; }
-  finally { client.release(); }
   return applyOpts(rows, "monitors", 0, opts, [
     { key: "name", label: "Monitor", type: "string" },
     { key: "url", label: "URL", type: "string" },
@@ -271,13 +268,12 @@ async function queryMonitors(orgId: string, opts: DEQueryOpts): Promise<DEResult
 }
 
 // ── Missions ─────────────────────────────────────────────────────────────────
-async function queryMissions(orgId: string, opts: DEQueryOpts): Promise<DEResult> {
+async function queryMissions(orgId: string, opts: DEQueryOpts, db: Queryable): Promise<DEResult> {
   const days = opts.days ?? 90;
   let rows: Record<string, unknown>[] = [];
-  const client = await pool.connect();
   try {
     const since = new Date(Date.now() - days * 86400000).toISOString();
-    const result = await client.query(
+    const result = await db.query(
       `SELECT id, title, status, priority, assigned_to, created_at, due_date FROM missions WHERE org_id=$1 AND created_at>=$2 ORDER BY created_at DESC LIMIT 500`,
       [orgId, since]
     );
@@ -290,7 +286,6 @@ async function queryMissions(orgId: string, opts: DEQueryOpts): Promise<DEResult
       created_at: r.created_at ? new Date(r.created_at as string).toLocaleDateString("fr-FR") : "—",
     }));
   } catch { rows = []; }
-  finally { client.release(); }
   return applyOpts(rows, "missions", days, opts, [
     { key: "title", label: "Mission", type: "string" },
     { key: "status", label: "Statut", type: "string" },
@@ -334,7 +329,11 @@ function applyOpts(
 }
 
 // ── Public query dispatcher ───────────────────────────────────────────────────
-export async function queryDataExplorer(orgId: string, source: DESource, opts: DEQueryOpts = {}): Promise<DEResult> {
+/**
+ * `db` : executeur des lectures internes (audits, monitors, missions). Par defaut lie a l'organisation (RLS) ;
+ * le service n'est appele que par des requetes authentifiees, jamais par un worker.
+ */
+export async function queryDataExplorer(orgId: string, source: DESource, opts: DEQueryOpts = {}, db: Queryable = orgExecutor(orgId)): Promise<DEResult> {
   switch (source) {
     case "ga4_traffic":     return queryGA4Traffic(orgId, opts);
     case "ga4_pages":       return queryGA4Pages(orgId, opts);
@@ -342,9 +341,9 @@ export async function queryDataExplorer(orgId: string, source: DESource, opts: D
     case "ga4_conversions": return queryGA4Conversions(orgId, opts);
     case "gsc_keywords":    return queryGSCKeywords(orgId, opts);
     case "gsc_pages":       return queryGSCPages(orgId, opts);
-    case "audits":          return queryAudits(orgId, opts);
-    case "monitors":        return queryMonitors(orgId, opts);
-    case "missions":        return queryMissions(orgId, opts);
+    case "audits":          return queryAudits(orgId, opts, db);
+    case "monitors":        return queryMonitors(orgId, opts, db);
+    case "missions":        return queryMissions(orgId, opts, db);
     default:                throw new Error(`Unknown source: ${source as string}`);
   }
 }

@@ -34,8 +34,10 @@ vi.mock("../services/betterstack-service.js", () => ({
   isBSConfigured: mocks.isBSConfigured,
   exigerAppartenance: mocks.exigerAppartenance,
 }));
+// planGate lit plan / add-ons SOUS RLS (withOrgDb) : meme double que pool.query.
 vi.mock("@workspace/db", () => ({
   pool: { query: mocks.poolQuery, connect: mocks.poolConnect },
+  withOrgDb: async (_orgId: string, cb: (c: { query: typeof mocks.poolQuery }) => unknown) => cb({ query: mocks.poolQuery }),
 }));
 vi.mock("../lib/logger.js", () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },

@@ -11,18 +11,21 @@ import express from "express";
 import request from "supertest";
 
 const st = vi.hoisted(() => ({ plan: "pro", addonActive: false }));
+// planGate lit plan / add-ons SOUS RLS (withOrgDb) : meme faux client que pool.connect.
+const gateClient = vi.hoisted(() => ({
+  query: async (sql: string) => {
+    if (/FROM organizations/.test(sql)) return { rows: [{ plan: st.plan, created_at: new Date().toISOString() }] };
+    if (/FROM org_addons/.test(sql)) return { rows: st.addonActive ? [{ active: true }] : [] };
+    return { rows: [] };
+  },
+  release: () => {},
+}));
 vi.mock("@workspace/db", () => ({
   pool: {
     query: vi.fn(async () => ({ rows: [] })),
-    connect: async () => ({
-      query: async (sql: string) => {
-        if (/FROM organizations/.test(sql)) return { rows: [{ plan: st.plan, created_at: new Date().toISOString() }] };
-        if (/FROM org_addons/.test(sql)) return { rows: st.addonActive ? [{ active: true }] : [] };
-        return { rows: [] };
-      },
-      release: () => {},
-    }),
+    connect: async () => gateClient,
   },
+  withOrgDb: async (_orgId: string, cb: (c: typeof gateClient) => unknown) => cb(gateClient),
 }));
 vi.mock("../services/gbp-posting-service.js", () => ({
   createPost: vi.fn(async () => ({ id: "p1" })),

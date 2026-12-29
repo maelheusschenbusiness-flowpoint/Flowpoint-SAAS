@@ -5,7 +5,7 @@
  * ai_action_proposals, liée à org/user/conversation, avec TTL 15 minutes.
  * Le client ne renvoie jamais le contenu d'une action — uniquement des IDs.
  */
-import { pool } from "@workspace/db";
+import { orgQueryable } from "./org-db.js";
 import { logger } from "../lib/logger.js";
 import type { ValidatedNavAction } from "./destination-registry.js";
 
@@ -60,7 +60,7 @@ export async function createNavigationProposal(opts: {
   }));
 
   try {
-    await pool.query(
+    await orgQueryable(orgId).query(
       `INSERT INTO ai_action_proposals
          (id, org_id, user_id, conversation_id, kind, payload, status, provider, model, created_at, expires_at)
        VALUES ($1,$2,$3,$4,'navigation',$5,'proposed',$6,$7,NOW(),$8)`,
@@ -114,7 +114,7 @@ export async function createPendingToolProposal(opts: {
   };
 
   try {
-    await pool.query(
+    await orgQueryable(opts.orgId).query(
       `INSERT INTO ai_action_proposals
          (id, org_id, user_id, conversation_id, kind, payload, status, provider, model, created_at, expires_at)
        VALUES ($1,$2,$3,$4,'pending_tool_call',$5,'pending',$6,$7,NOW(),$8)`,

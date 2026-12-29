@@ -218,15 +218,17 @@ Si l'entité a été modifiée entre-temps, le `WHERE` ne matche pas → undo re
 
 ### 7.3 Cases dans `undo.ts`
 
+> RLS : `db = orgQueryable(orgId)` (`agent/org-db.ts`) — jamais `pool` brut pour une table tenant ; transactions multi-instructions via `withOrgDb(orgId, client => ...)` (lever une erreur pour ROLLBACK). Voir `docs/RLS-CHEMINS-PRIVILEGIES.md`.
+
 ```typescript
 case "my_tool_create": {
   // Undo d'une création = suppression
-  await pool.query(`DELETE FROM my_table WHERE id=$1 AND org_id=$2`, [snap.id, log.org_id]);
+  await db.query(`DELETE FROM my_table WHERE id=$1 AND org_id=$2`, [snap.id, log.org_id]);
   return { ok: true, content: "Création annulée." };
 }
 case "my_tool_delete": {
   // Undo d'une suppression = restauration depuis snapshot
-  await pool.query(
+  await db.query(
     `INSERT INTO my_table(...) VALUES(...) ON CONFLICT(id) DO NOTHING`,
     [snap.id, snap.org_id, ...]
   );
@@ -234,7 +236,7 @@ case "my_tool_delete": {
 }
 case "my_tool_update": {
   // Undo d'une mise à jour = restauration atomique
-  const r = await pool.query(
+  const r = await db.query(
     `UPDATE my_table SET ... WHERE id=$1 AND org_id=$2
      AND date_trunc('milliseconds', updated_at) = date_trunc('milliseconds', $3::timestamptz)`,
     [snap.id, log.org_id, log.version_after]
@@ -277,7 +279,7 @@ Ajouter un bloc de contexte dans `buildFlowpointContext` (routes/ai.ts) :
 ```typescript
 // === MON MODULE — Phase X : contexte ===
 try {
-  const rows = await pool.query(
+  const rows = await db.query(
     `SELECT id, name, status FROM my_table WHERE org_id=$1 LIMIT 10`,
     [oid]
   ).catch(() => ({ rows: [] }));

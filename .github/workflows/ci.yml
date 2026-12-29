@@ -21,7 +21,8 @@ on:
   pull_request:
     branches: [Test-Replit, Flowpoint]
   push:
-    branches: [Test-Replit, Flowpoint]
+    # Branche de correction isolée #644 : validation du SHA exact, sans toucher Flowpoint.
+    branches: [Test-Replit, Flowpoint, "chatgpt/fix-beta2-render-test"]
   workflow_dispatch:
 
 # Une PR mise a jour annule la verification precedente : c'est le dernier
@@ -104,7 +105,9 @@ jobs:
         # C'est la migration DU DEPOT qui construit le schema : la CI verifie
         # donc aussi qu'elle installe une base valide depuis zero.
         working-directory: artifacts/api-server
-        run: pnpm run migrate
+        # Simule réellement la configuration PostgreSQL séparée de Render TEST.
+        # Seule cette commande perd DATABASE_URL ; les autres étapes gardent leur URL de CI.
+        run: env -u DATABASE_URL PGHOST=127.0.0.1 PGPORT=5432 PGUSER=flowpoint_ci PGPASSWORD=flowpoint_ci PGDATABASE=flowpoint_ci PGSSLMODE=disable pnpm run migrate
 
       - name: Ouvrir les droits aux roles applicatifs
         # Apres la migration : les tables existent, les roles peuvent recevoir

@@ -1,5 +1,6 @@
 import { Router, type Request, type Response, type NextFunction, type IRouter } from "express";
 import { requireAuth } from "../middlewares/requireAuth.js";
+import { writeRoleGuard } from "../middlewares/writeRoleGuard.js";
 import healthRouter from "./health.js";
 import eventsRouter from "./events.js";
 import shareRouter from "./share.js";
@@ -13,6 +14,7 @@ import reportsRouter from "./reports.js";
 import teamRouter, { publicTeamRouter } from "./team.js";
 import aiRouter from "./ai.js";
 import billingRouter from "./billing.js";
+import testAddonRecoveryRouter from "./test-addon-recovery.js";
 import alertRulesRouter from "./alert-rules.js";
 import activityRouter from "./activity.js";
 import calendarEventsRouter from "./calendar-events.js";
@@ -96,6 +98,7 @@ import clientModeRouter from "./client-mode.js";
 import progressionRouter from "./progression.js";
 import orgDataExportRouter from "./org-data-export.js";
 import onboardingRouter from "./onboarding.js";
+import { keysEqual } from "../lib/auth-token.js";
 
 const router: IRouter = Router();
 
@@ -172,7 +175,7 @@ router.use((req: Request, res: Response, next: NextFunction) => {
   if (req.userId === "service") {
     // Verify the credential arrived via X-Api-Key, not a forged Bearer DB session.
     const apiKeyHeader = req.headers["x-api-key"];
-    if (!serviceSecret || typeof apiKeyHeader !== "string" || apiKeyHeader !== serviceSecret) {
+    if (!serviceSecret || typeof apiKeyHeader !== "string" || !keysEqual(apiKeyHeader, serviceSecret)) {
       // userId="service" came from a Bearer session — reject as fraudulent.
       res.status(401).json({ error: "Unauthorized: invalid credentials" });
       return;
@@ -213,6 +216,12 @@ router.use((req: Request, res: Response, next: NextFunction) => {
   next();
 });
 
+// C-04 — garde d'ecriture PAR DEFAUT : toute route non-GET exige au moins le role
+// `member` (owner/admin/member), sauf exceptions explicites et commentees dans
+// middlewares/writeRoleGuard.ts (analyses IA, etat d'interface, webhooks a jeton).
+// Les gardes posees route par route restent actives : celle-ci n'est qu'un plancher.
+router.use(writeRoleGuard);
+
 router.use(meRouter);
 router.use(onboardingRouter);
 router.use(orgDataExportRouter);
@@ -223,6 +232,7 @@ router.use(reportsRouter);
 router.use(teamRouter);
 router.use(aiRouter);
 router.use(billingRouter);
+router.use(testAddonRecoveryRouter);
 router.use(alertRulesRouter);
 router.use(qaFixturesRouter);
 router.use(activityRouter);

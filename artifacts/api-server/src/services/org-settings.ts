@@ -11,6 +11,13 @@ interface DbClient {
   release(err?: boolean | Error): void;
 }
 type PoolClient = DbClient;
+/**
+ * Executeur accepte en surcharge : un client de transaction (`withOrgDb(orgId, c => ...)`, SOUS RLS) ou
+ * `pool` (privilegie). Seul `query` est requis : l'appelant garde la propriete de la connexion
+ * (aucun connect/release ici). Les appelants de REQUETE passent le client lie a l'organisation ; les
+ * workers, webhooks et cron laissent le defaut (`pool`, privilegie).
+ */
+export type OrgSettingsExecutor = Pick<DbClient, "query">;
 
 export interface OrgSettings {
   orgId: string;
@@ -65,10 +72,10 @@ export interface OrgSettings {
  */
 export async function loadOrgSettings(
   orgId = "default",
-  clientOverride?: PoolClient,
+  clientOverride?: OrgSettingsExecutor,
 ): Promise<OrgSettings | null> {
   const ownClient = !clientOverride;
-  const client: PoolClient = clientOverride ?? (await pool.connect() as unknown as PoolClient);
+  const client: OrgSettingsExecutor | PoolClient = clientOverride ?? (await pool.connect() as unknown as PoolClient);
   try {
     const res = await client.query(
       `SELECT * FROM org_settings WHERE org_id = $1 LIMIT 1`,
@@ -125,7 +132,7 @@ export async function loadOrgSettings(
     logger.debug({ err }, "[org-settings] loadOrgSettings failed");
     return null;
   } finally {
-    if (ownClient) client.release();
+    if (ownClient) (client as PoolClient).release();
   }
 }
 
@@ -144,10 +151,10 @@ export async function loadOrgSettings(
 export async function upsertOrgSettings(
   orgId: string,
   data: Partial<Omit<OrgSettings, "orgId" | "createdAt" | "updatedAt">>,
-  clientOverride?: PoolClient,
+  clientOverride?: OrgSettingsExecutor,
 ): Promise<OrgSettings> {
   const ownClient = !clientOverride;
-  const client: PoolClient = clientOverride ?? (await pool.connect() as unknown as PoolClient);
+  const client: OrgSettingsExecutor | PoolClient = clientOverride ?? (await pool.connect() as unknown as PoolClient);
   try {
     // ── Step 1: guarantee row exists ─────────────────────────────────────────
     await client.query(
@@ -269,6 +276,6 @@ export async function upsertOrgSettings(
     logger.error({ err }, "[org-settings] upsertOrgSettings failed");
     throw err;
   } finally {
-    if (ownClient) client.release();
+    if (ownClient) (client as PoolClient).release();
   }
 }

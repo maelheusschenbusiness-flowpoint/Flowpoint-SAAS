@@ -1,7 +1,6 @@
 import { Router, type Request } from "express";
 import { safeErrMsg } from "../lib/safe-error.js";
 import { canWrite } from "../middlewares/requireRole.js";
-import { pool } from "@workspace/db";
 import {
   analyzeReview, generateReply, getReputationDashboard, syncReviewsFromGBP,
 } from "../services/review-intel-service.js";
@@ -63,7 +62,7 @@ router.post("/review-intelligence/analyze", canWrite, async (req, res) => {
     });
     // Persist the analyzed review to DB so it survives F5/reconnection.
     // The `reviews` table already exists (used by syncReviewsFromGBP).
-    pool.query(
+    req.orgDb(
       `INSERT INTO reviews (id, org_id, author, rating, text, sentiment, platform, replied, created_at)
        VALUES ($1,$2,$3,$4,$5,$6,'manual',false,NOW())
        ON CONFLICT (id) DO UPDATE SET sentiment=$6, text=$5`,

@@ -134,8 +134,14 @@ publicBehavioralRouter.post("/behavioral/token", behavioralRateLimit("token"), a
   // remplir la table de nonces ; l'ordre (HMAC valide -> nonce) reste rejeu-sur.
   if (!(await acceptNonce(siteKey, nonce, tsNum, res, "Nonce already used — replay rejected"))) return;
   if (!(await ingestAllowed(resolvedOrgId, res))) return;
-  const { token, expiresAt } = issueSessionToken(siteKey, origin, resolvedOrgId);
-  res.json({ sessionToken: token, expiresAt });
+  let issued: { token: string; expiresAt: number };
+  try {
+    issued = issueSessionToken(siteKey, origin, resolvedOrgId);
+  } catch {
+    // Secret de signature absent : echec ferme (503), aucun jeton emis.
+    res.status(503).json({ error: "Session signing unavailable" }); return;
+  }
+  res.json({ sessionToken: issued.token, expiresAt: issued.expiresAt });
 });
 
 // ── Validation des evenements publics (borne la taille et le vocabulaire) ──────

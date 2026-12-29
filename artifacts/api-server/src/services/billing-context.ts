@@ -8,10 +8,11 @@
  * utiliser ce contexte — jamais store.me (singleton global contaminé).
  */
 
-import { pool } from "@workspace/db";
+import { pool, type Queryable } from "@workspace/db";
 import { getIncludedAddonsForOrg, QTY_ADDONS } from "../lib/plans.js";
 import { loadOrgData } from "./org-data.js";
-import { normalizeSubscriptionStatus, statusGrantsAccess } from "../lib/subscription-state.js";
+import { normalizeSubscriptionStatus, statusGrantsAccess, resolveAccessMode, type AccessMode, type AccessReason } from "../lib/subscription-state.js";
+import { getAccessConfig, getReconcileToleranceMs } from "../lib/access-config.js";
 import { logger } from "../lib/logger.js";
 
 export interface BillingContext {
@@ -32,6 +33,12 @@ export interface BillingContext {
    * NULL = aucun vrai trial Stripe n'a jamais été déclenché.
    */
   trialConsumedAt: string | null;
+  /** Fin de la periode de facturation deja payee (ISO) */
+  currentPeriodEnd: string | null;
+  /** true quand l'abonnement est programme pour s'arreter en fin de periode */
+  cancelAtPeriodEnd: boolean;
+  /** Date de l'arret programme (ISO) */
+  cancelAt: string | null;
   /** Email de contact depuis organizations.owner_email */
   email: string | null;
   /** Prénom depuis organizations.owner_first_name */
@@ -51,6 +58,24 @@ export interface BillingContext {
   /** true quand status est "active" ou "trialing" (vrai trial Stripe) */
   hasPremiumAccess: boolean;
   /**
+   * true quand les fonctionnalites payantes sont ouvertes : hasPremiumAccess,
+   * OU une periode deja payee qui court encore (abonnement annule/suspendu
+   * avant la fin de la periode facturee). Source unique : grantsPaidAccess().
+   */
+  hasPaidAccess: boolean;
+  /** true quand l'acces ne tient qu'a la periode deja payee ou a la grace past_due */
+  inPaidGracePeriod: boolean;
+  /** Decision UNIQUE (resolveAccessMode) : full | read_only | blocked */
+  accessMode: AccessMode;
+  /** Raison machine de la decision (ex. past_due_grace_expired) */
+  accessReason: AccessReason;
+  /** true en lecture seule (annulation echue / past_due hors grace) */
+  readOnly: boolean;
+  /** Debut de l'episode past_due (ISO) */
+  pastDueSince: string | null;
+  /** Fin de grace past_due (ISO) quand le compte est past_due */
+  graceEndsAt: string | null;
+  /**
    * true quand le compte n'a jamais consommé de trial ET n'a pas d'historique Stripe.
    * Calculé à partir de trialConsumedAt IS NULL AND stripeSubscriptionId IS NULL.
    */
@@ -59,6 +84,11 @@ export interface BillingContext {
    * true quand le compte doit compléter sa facturation avant d'accéder aux features premium.
    */
   mustCompleteBilling: boolean;
+  /**
+   * true quand un identifiant d'abonnement existe mais qu'AUCUNE preuve de paiement authentifiee n'a ete recue apres la
+   * fin de l'essai (webhook manquant) : etat explicite « a reconcilier avec Stripe » (jamais promu en `active`).
+   */
+  needsReconciliation: boolean;
 }
 
 /**
@@ -79,21 +109,18 @@ export class BillingContextUnavailableError extends Error {
  * Charge tous les champs de facturation pour l'org depuis `organizations` (source de vérité).
  * Toujours depuis la DB — jamais depuis le singleton store.me.
  * Sûr pour des requêtes concurrentes de différentes organisations.
+ *
+ * `db` : executeur de la lecture `org_addons`. `pool` (privilegie) par defaut : ce contexte est charge aussi par
+ * les webhooks Stripe, les cron et les workers (aucun contexte d'organisation). Un appelant de requete peut passer
+ * l'executeur lie a l'organisation (RLS). `loadOrgData` (resolution organisations/org_settings) reste privilegie.
  */
-export async function loadBillingContext(orgId: string): Promise<BillingContext> {
+export async function loadBillingContext(orgId: string, db: Queryable = pool): Promise<BillingContext> {
   const [orgData, addonsResult] = await Promise.all([
     loadOrgData(orgId),
-    (async () => {
-      const client = await pool.connect();
-      try {
-        return await client.query<{ addon_key: string; active: boolean; quantity: number | null }>(
-          `SELECT addon_key, active, quantity FROM org_addons WHERE org_id = $1`,
-          [orgId],
-        );
-      } finally {
-        client.release();
-      }
-    })(),
+    db.query<{ addon_key: string; active: boolean; quantity: number | null }>(
+      `SELECT addon_key, active, quantity FROM org_addons WHERE org_id = $1`,
+      [orgId],
+    ),
   ]);
   if (!orgData) {
     throw new BillingContextUnavailableError(
@@ -144,8 +171,7 @@ export async function loadBillingContext(orgId: string): Promise<BillingContext>
   //   1. The org UUID exactly matches the single fixed QA org UUID.
   //   2. The organizations.is_internal_qa flag is explicitly true.
   // This cannot be triggered for any real customer org.
-  const QA_ORG_UUID = "10000000-0000-4000-8000-000000000002";
-  const isQaOrg = orgId === QA_ORG_UUID && orgData.isInternalQa === true;
+  const isQaOrg = orgData.isInternalQa === true; // drapeau explicite is_internal_qa (jamais derive du plan ni du statut)
 
   // Normalisation — ne retourne jamais "active" sans stripeSubscriptionId
   const normalised = isQaOrg
@@ -156,6 +182,9 @@ export async function loadBillingContext(orgId: string): Promise<BillingContext>
         stripeCustomerId,
         trialEndsAt,
         trialConsumedAt,
+        lastSubscriptionEventAt: orgData.lastSubscriptionEventAt ?? null,
+        currentPeriodEnd:        orgData.currentPeriodEnd ?? null,
+        reconcileToleranceMs:    getReconcileToleranceMs(),
       });
 
   if (!isQaOrg && normalised !== rawSubscriptionStatus && rawSubscriptionStatus !== null) {
@@ -165,9 +194,31 @@ export async function loadBillingContext(orgId: string): Promise<BillingContext>
     );
   }
 
-  const hasPremiumAccess    = statusGrantsAccess(normalised);
+  const currentPeriodEnd    = orgData.currentPeriodEnd ?? null;
+  const cancelAtPeriodEnd   = orgData.cancelAtPeriodEnd === true;
+  const cancelAt            = orgData.cancelAt ?? null;
+  const pastDueSince        = orgData.pastDueSince ?? null;
+  // SOURCE UNIQUE de la decision d'acces : resolveAccessMode (lib/subscription-state.ts).
+  const decision = isQaOrg
+    ? { mode: "full" as AccessMode, reason: "trialing" as AccessReason, graceEndsAt: null as string | null }
+    : resolveAccessMode(
+        { status: normalised, currentPeriodEnd, cancelAtPeriodEnd, pastDueSince },
+        new Date(),
+        getAccessConfig(),
+      );
+  const hasPaidAccess       = decision.mode === "full";
+  const hasPremiumAccess    = hasPaidAccess && statusGrantsAccess(normalised);
+  const inPaidGracePeriod   = hasPaidAccess && !hasPremiumAccess;
   const canStartTrial       = !isQaOrg && !trialConsumedAt && !stripeSubscriptionId;
+  // Le client doit regulariser des que l'acces ne vient plus d'un abonnement
+  // vivant — y compris pendant la periode payee restante, qui expire bientot.
   const mustCompleteBilling = !hasPremiumAccess;
+  const needsReconciliation = !isQaOrg && normalised === "incomplete" && !!stripeSubscriptionId
+    && (rawSubscriptionStatus === "trialing" || rawSubscriptionStatus === "pending_billing");
+  if (needsReconciliation) {
+    logger.warn({ orgId, rawSubscriptionStatus, stripeSubscriptionId, trialEndsAt },
+      "[BillingContext] abonnement sans preuve de paiement apres l'essai — etat a reconcilier avec Stripe (aucune promotion en active)");
+  }
 
   return {
     subscriptionStatus:    normalised,
@@ -177,6 +228,9 @@ export async function loadBillingContext(orgId: string): Promise<BillingContext>
     stripeSubscriptionId,
     trialEndsAt,
     trialConsumedAt,
+    currentPeriodEnd,
+    cancelAtPeriodEnd,
+    cancelAt,
     email:                 orgData?.email ?? null,
     firstName:             orgData?.firstName ?? null,
     orgName:               orgData?.orgName ?? null,
@@ -185,8 +239,16 @@ export async function loadBillingContext(orgId: string): Promise<BillingContext>
     pendingPlanDate:       orgData?.pendingPlanDate ?? null,
     createdAt:             orgData?.createdAt ?? null,
     hasPremiumAccess,
+    hasPaidAccess,
+    inPaidGracePeriod,
+    accessMode:            decision.mode,
+    accessReason:          decision.reason,
+    readOnly:              decision.mode === "read_only",
+    pastDueSince,
+    graceEndsAt:           decision.graceEndsAt ?? null,
     canStartTrial,
     mustCompleteBilling,
+    needsReconciliation,
   };
 }
 
@@ -197,6 +259,7 @@ export async function resolveBillingAccess(orgId: string): Promise<{
   status: string;
   hasDashboardAccess: boolean;
   hasPremiumAccess: boolean;
+  hasPaidAccess: boolean;
   mustCompleteBilling: boolean;
   canStartTrial: boolean;
   currentPlan: string;
@@ -208,10 +271,11 @@ export async function resolveBillingAccess(orgId: string): Promise<{
     status:              ctx.subscriptionStatus ?? "pending_billing",
     hasDashboardAccess:  true,
     hasPremiumAccess:    ctx.hasPremiumAccess,
+    hasPaidAccess:       ctx.hasPaidAccess,
     mustCompleteBilling: ctx.mustCompleteBilling,
     canStartTrial:       ctx.canStartTrial,
     currentPlan:         ctx.plan,
     trialEndsAt:         ctx.trialEndsAt,
-    currentPeriodEnd:    null,
+    currentPeriodEnd:    ctx.currentPeriodEnd,
   };
 }

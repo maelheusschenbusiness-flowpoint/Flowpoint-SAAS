@@ -15,11 +15,35 @@
  *  - version_after IS NULL (log antérieur au déploiement) → UNDO_VERSION_UNAVAILABLE.
  *    Mieux vaut refuser que risquer d'écraser des modifications concurrentes invisibles.
  */
-import { pool } from "@workspace/db";
+import { withOrgDb } from "@workspace/db";
+import { orgQueryable } from "./org-db.js";
 import { logger } from "../lib/logger.js";
 import { store } from "../services/store.js";
 
 export const UNDO_TTL_MINUTES = 30;
+
+/** Signal interne : une version a change depuis l'action → annuler toute la transaction d'undo. */
+class UndoStaleError extends Error {
+  constructor() { super("UNDO_STALE"); }
+}
+
+/**
+ * Execute `fn` dans une transaction `withOrgDb` (RLS). Si `fn` leve UndoStaleError,
+ * la transaction est annulee (ROLLBACK : aucune restauration partielle) et `{ stale: true }`
+ * est retourne ; toute autre erreur est propagee.
+ */
+async function withStaleRollback(
+  orgId: string,
+  fn: (client: import("pg").PoolClient) => Promise<void>,
+): Promise<{ stale: true } | undefined> {
+  try {
+    await withOrgDb(orgId, fn);
+    return undefined;
+  } catch (err) {
+    if (err instanceof UndoStaleError) return { stale: true };
+    throw err;
+  }
+}
 
 export interface UndoResult {
   ok: boolean;
@@ -34,10 +58,13 @@ export async function undoAction(
   orgId: string,
   userId: string
 ): Promise<UndoResult> {
+  // Executeur lie a l'organisation : toute la lecture/restauration passe sous RLS (app_user + GUC).
+  const db = orgQueryable(orgId);
+
   // 1. Charger l'entrée de log
   let row: Record<string, unknown> | undefined;
   try {
-    const r = await pool.query(
+    const r = await db.query(
       `SELECT id, org_id, tool, undo_snapshot, undone_at, result, created_at, version_after
        FROM ai_action_logs WHERE id = $1 AND org_id = $2`,
       [actionLogId, orgId]
@@ -112,9 +139,9 @@ export async function undoAction(
   }
 
   // 4. Marquer comme annulé
-  await pool.query(
-    `UPDATE ai_action_logs SET undone_at = NOW() WHERE id = $1`,
-    [actionLogId]
+  await db.query(
+    `UPDATE ai_action_logs SET undone_at = NOW() WHERE id = $1 AND org_id = $2`,
+    [actionLogId, orgId]
   ).catch(err => logger.warn({ err }, "[undo] mark undone_at failed"));
 
   // 5. Log activité
@@ -164,6 +191,7 @@ async function applySnapshot(
   orgId: string,
   versionAfter: string | null,
 ): Promise<SnapshotResult | void> {
+  const db = orgQueryable(orgId);
 
   // ── Phase 3 avancé — opérations batch (MUST be first — no top-level id) ──
   // reschedule_week / optimize_schedule / create_recurring_event
@@ -177,22 +205,14 @@ async function applySnapshot(
 
     if (batchType === "create_recurring_event") {
       // Annuler = supprimer toutes les occurrences créées dans une transaction atomique
-      const delClient = await pool.connect();
-      try {
-        await delClient.query("BEGIN");
+      await withOrgDb(orgId, async (delClient) => {
         for (const e of batchEvents) {
           await delClient.query(
             `DELETE FROM calendar_events WHERE id = $1 AND org_id = $2`,
             [e["id"], orgId]
           );
         }
-        await delClient.query("COMMIT");
-      } catch (err) {
-        await delClient.query("ROLLBACK").catch(() => {});
-        throw err;
-      } finally {
-        delClient.release();
-      }
+      });
       return;
     }
 
@@ -202,9 +222,7 @@ async function applySnapshot(
       // for logs written before this fix because those logs pre-date the postWriteVersions field).
       const postWriteVersions = snap["postWriteVersions"] as Record<string, string> | undefined;
 
-      const batchClient = await pool.connect();
-      try {
-        await batchClient.query("BEGIN");
+      const batchStale = await withStaleRollback(orgId, async (batchClient) => {
 
         for (const e of batchEvents) {
           const evId = e["id"] as string;
@@ -235,9 +253,8 @@ async function applySnapshot(
             }
             if (pwv && rows === 0) {
               // Event was modified after the batch write — abort entire undo
-              await batchClient.query("ROLLBACK");
-              // liberation assuree par le finally ci-dessous
-              return { stale: true };
+              // Annule la transaction (withOrgDb fait ROLLBACK) : aucune restauration partielle.
+              throw new UndoStaleError();
             }
           } else {
             // optimize_schedule — restore original start_time with version check
@@ -263,28 +280,19 @@ async function applySnapshot(
               rows = res.rowCount ?? 0;
             }
             if (pwv && rows === 0) {
-              await batchClient.query("ROLLBACK");
-              // liberation assuree par le finally ci-dessous
-              return { stale: true };
+              // Annule la transaction (withOrgDb fait ROLLBACK) : aucune restauration partielle.
+              throw new UndoStaleError();
             }
           }
         }
 
-        await batchClient.query("COMMIT");
-      } catch (err) {
-        await batchClient.query("ROLLBACK").catch(() => {});
-        throw err;
-      } finally {
-        batchClient.release();
-      }
-      return;
+      });
+      return batchStale;
     }
 
     // ── delete_recurring_series — réinsérer les occurrences supprimées ────────
     if (batchType === "delete_recurring_series") {
-      const reinsertClient = await pool.connect();
-      try {
-        await reinsertClient.query("BEGIN");
+      await withOrgDb(orgId, async (reinsertClient) => {
         for (const e of batchEvents) {
           await reinsertClient.query(
             `INSERT INTO calendar_events
@@ -313,22 +321,14 @@ async function applySnapshot(
             ]
           );
         }
-        await reinsertClient.query("COMMIT");
-      } catch (err) {
-        await reinsertClient.query("ROLLBACK").catch(() => {});
-        throw err;
-      } finally {
-        reinsertClient.release();
-      }
+      });
       return;
     }
 
     // ── update_recurring_event — restaurer les champs avant modification ──────
     if (batchType === "update_recurring_event") {
       const postWriteVersions = snap["postWriteVersions"] as Record<string, string> | undefined;
-      const updUndoClient = await pool.connect();
-      try {
-        await updUndoClient.query("BEGIN");
+      const updStale = await withStaleRollback(orgId, async (updUndoClient) => {
         for (const e of batchEvents) {
           const evId = e["id"] as string;
           const pwv  = postWriteVersions?.[evId];
@@ -375,19 +375,12 @@ async function applySnapshot(
             rowsAffected = res.rowCount ?? 0;
           }
           if (pwv && rowsAffected === 0) {
-            await updUndoClient.query("ROLLBACK");
-            // liberation assuree par le finally ci-dessous
-            return { stale: true };
+            // Annule la transaction (withOrgDb fait ROLLBACK) : aucune restauration partielle.
+            throw new UndoStaleError();
           }
         }
-        await updUndoClient.query("COMMIT");
-      } catch (err) {
-        await updUndoClient.query("ROLLBACK").catch(() => {});
-        throw err;
-      } finally {
-        updUndoClient.release();
-      }
-      return;
+      });
+      return updStale;
     }
 
     throw new Error(`Batch undo non implémenté pour le type : ${batchType}`);
@@ -397,41 +390,25 @@ async function applySnapshot(
   // snap.missions is the list of missions created from a strategy; undo = DELETE all of them.
   if (snap["batchType"] === "create_missions_from_strategy" && Array.isArray(snap["missions"])) {
     const stratMissions = snap["missions"] as Record<string, unknown>[];
-    const stratDelClient = await pool.connect();
-    try {
-      await stratDelClient.query("BEGIN");
+    await withOrgDb(orgId, async (stratDelClient) => {
       for (const m of stratMissions) {
         await stratDelClient.query(
           `DELETE FROM missions WHERE id = $1 AND org_id = $2`,
           [m["id"], orgId]
         );
       }
-      await stratDelClient.query("COMMIT");
-    } catch (err) {
-      await stratDelClient.query("ROLLBACK").catch(() => {});
-      throw err;
-    } finally {
-      stratDelClient.release();
-    }
+    });
     return;
   }
 
   // ── Phase 6 — create_missions_from_incident batch undo ───────────────────
   if (snap["batchType"] === "create_missions_from_incident" && Array.isArray(snap["missions"])) {
     const incMissions = snap["missions"] as Record<string, unknown>[];
-    const incDelClient = await pool.connect();
-    try {
-      await incDelClient.query("BEGIN");
+    await withOrgDb(orgId, async (incDelClient) => {
       for (const m of incMissions) {
         await incDelClient.query(`DELETE FROM missions WHERE id=$1 AND org_id=$2`, [m["id"], orgId]);
       }
-      await incDelClient.query("COMMIT");
-    } catch (err) {
-      await incDelClient.query("ROLLBACK").catch(() => {});
-      throw err;
-    } finally {
-      incDelClient.release();
-    }
+    });
     return;
   }
 
@@ -439,22 +416,14 @@ async function applySnapshot(
   // snap.missions is the list of missions created; undo = DELETE all of them.
   if (snap["batchType"] === "create_missions_from_audit" && Array.isArray(snap["missions"])) {
     const missions = snap["missions"] as Record<string, unknown>[];
-    const delClient = await pool.connect();
-    try {
-      await delClient.query("BEGIN");
+    await withOrgDb(orgId, async (delClient) => {
       for (const m of missions) {
         await delClient.query(
           `DELETE FROM missions WHERE id = $1 AND org_id = $2`,
           [m["id"], orgId]
         );
       }
-      await delClient.query("COMMIT");
-    } catch (err) {
-      await delClient.query("ROLLBACK").catch(() => {});
-      throw err;
-    } finally {
-      delClient.release();
-    }
+    });
     return;
   }
 
@@ -464,7 +433,7 @@ async function applySnapshot(
   if (toolName === "create_mission") {
     // Annuler une création = supprimer la mission.
     // Pas de version lock : l'action est la nôtre, la suppression est toujours valide.
-    await pool.query(`DELETE FROM missions WHERE id = $1 AND org_id = $2`, [id, orgId]);
+    await db.query(`DELETE FROM missions WHERE id = $1 AND org_id = $2`, [id, orgId]);
     return;
   }
 
@@ -474,7 +443,7 @@ async function applySnapshot(
     const priorityScore = snap["priority_score"] ?? snap["priorityScore"] ??
       ({ critical: 90, high: 75, medium: 50, low: 25 } as Record<string, number>)[(snap["priority"] as string) ?? "medium"] ?? 50;
     const sourceType = snap["source_type"] ?? snap["sourceType"] ?? "manual";
-    await pool.query(`
+    await db.query(`
       INSERT INTO missions (
         id, org_id, title, description, category, status, priority, due_date,
         assigned_to, steps, completed_at, dismissed_at, updated_at, created_at,
@@ -512,7 +481,7 @@ async function applySnapshot(
     // Raison : tool-executor capture updated_at via JS Date.toISOString() (ms),
     // mais PostgreSQL peut stocker avec une précision microseconde.
     // Troncature à la ms garantit la correspondance sans risquer une tolérance large.
-    const updateRes = await pool.query<{ id: string }>(`
+    const updateRes = await db.query<{ id: string }>(`
       UPDATE missions SET
         title        = $1,
         description  = $2,
@@ -535,7 +504,7 @@ async function applySnapshot(
 
     if ((updateRes.rowCount ?? 0) === 0) {
       // Disambiguate : mission supprimée vs modifiée concurremment
-      const existsRow = await pool.query(
+      const existsRow = await db.query(
         `SELECT id FROM missions WHERE id = $1 AND org_id = $2`,
         [id, orgId]
       );
@@ -554,13 +523,13 @@ async function applySnapshot(
 
   if (toolName === "create_calendar_event") {
     // Annuler une création = supprimer l'événement (idempotent)
-    await pool.query(`DELETE FROM calendar_events WHERE id = $1 AND org_id = $2`, [id, orgId]);
+    await db.query(`DELETE FROM calendar_events WHERE id = $1 AND org_id = $2`, [id, orgId]);
     return;
   }
 
   if (toolName === "delete_calendar_event") {
     // Annuler une suppression = réinsérer fidèlement depuis le snapshot
-    await pool.query(`
+    await db.query(`
       INSERT INTO calendar_events (
         id, org_id, title, site, type, date, start_time, duration, notes, client_name,
         priority, color, reminder, linked_mission_id, updated_at, created_at
@@ -585,7 +554,7 @@ async function applySnapshot(
     }
 
     // Restauration atomique avec comparaison de version (troncature ms obligatoire)
-    const calUpdateRes = await pool.query<{ id: string }>(`
+    const calUpdateRes = await db.query<{ id: string }>(`
       UPDATE calendar_events SET
         title             = $1,
         site              = $2,
@@ -614,7 +583,7 @@ async function applySnapshot(
     ]);
 
     if ((calUpdateRes.rowCount ?? 0) === 0) {
-      const existsRow = await pool.query(
+      const existsRow = await db.query(
         `SELECT id FROM calendar_events WHERE id = $1 AND org_id = $2`, [id, orgId]
       );
       if (!existsRow.rows[0]) {
@@ -629,7 +598,7 @@ async function applySnapshot(
   if (toolName === "resolve_incident") {
     const riId = snap["id"] as string;
     if (!riId) throw new Error("Snapshot resolve_incident sans ID.");
-    await pool.query(
+    await db.query(
       `UPDATE monitor_incidents SET resolved_at=NULL, duration_s=NULL WHERE id=$1 AND org_id=$2`,
       [riId, orgId]
     );
@@ -640,7 +609,7 @@ async function applySnapshot(
   if (toolName === "suspend_monitor") {
     const susId = snap["id"] as string;
     if (!susId) throw new Error("Snapshot suspend_monitor sans ID.");
-    await pool.query(
+    await db.query(
       `UPDATE monitors SET enabled=true, updated_at=NOW() WHERE id=$1 AND org_id=$2`,
       [susId, orgId]
     );
@@ -651,7 +620,7 @@ async function applySnapshot(
   if (toolName === "delete_monitor") {
     const dm = snap as Record<string, unknown>;
     if (!dm["id"]) throw new Error("Snapshot delete_monitor sans ID.");
-    await pool.query(
+    await db.query(
       `INSERT INTO monitors (id, org_id, name, url, status, uptime, latency, last_check,
                              alert_email, alert_phone, is_critical, frequency, enabled, created_at, updated_at)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,NOW())
@@ -670,12 +639,12 @@ async function applySnapshot(
     if (cm["action"] === "create") {
       // Undo create = delete the newly created monitor
       const newMonId = cm["id"] as string;
-      if (newMonId) await pool.query(`DELETE FROM monitors WHERE id=$1 AND org_id=$2`, [newMonId, orgId]);
+      if (newMonId) await db.query(`DELETE FROM monitors WHERE id=$1 AND org_id=$2`, [newMonId, orgId]);
       return;
     }
     if (!cm["id"]) throw new Error("Snapshot configure_monitor sans ID.");
     // Undo update = restore previous field values
-    await pool.query(
+    await db.query(
       `UPDATE monitors SET name=$1, url=$2, frequency=$3, alert_email=$4, alert_phone=$5,
                            is_critical=$6, enabled=$7, updated_at=NOW()
          WHERE id=$8 AND org_id=$9`,
@@ -690,7 +659,7 @@ async function applySnapshot(
   // Undo dismiss = restore status to the previous value (snap.status, typically "active").
   if (toolName === "dismiss_recommendation") {
     const prevStatus = (snap["status"] as string) ?? "active";
-    await pool.query(
+    await db.query(
       `UPDATE ai_recommendations SET status=$1, updated_at=NOW() WHERE id=$2 AND org_id=$3`,
       [prevStatus, id, orgId]
     );
@@ -700,7 +669,7 @@ async function applySnapshot(
   // ── Phase 5 — restore_recommendation undo ────────────────────────────────
   // Undo restore = revert status to "dismissed".
   if (toolName === "restore_recommendation") {
-    await pool.query(
+    await db.query(
       `UPDATE ai_recommendations SET status='dismissed', updated_at=NOW() WHERE id=$1 AND org_id=$2`,
       [id, orgId]
     );
@@ -710,7 +679,7 @@ async function applySnapshot(
   // ── Phase 5 — generate_recommendations / generate_seo_strategy undo ──────
   // Undo = mark the generated row as archived/dismissed (soft-delete pattern).
   if (toolName === "generate_recommendations" || toolName === "generate_seo_strategy") {
-    await pool.query(
+    await db.query(
       `UPDATE ai_recommendations SET status='dismissed', updated_at=NOW() WHERE id=$1 AND org_id=$2`,
       [id, orgId]
     );

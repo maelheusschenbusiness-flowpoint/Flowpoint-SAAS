@@ -1,3 +1,10 @@
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// USAGE RESERVE AUX ENVIRONNEMENTS ISOLES (CI, machine locale, base jetable).
+// Cet outil obtient une session via POST /api/admin/test-session, route DESACTIVEE DEFINITIVEMENT en production,
+// sur Render / tout hebergement et en mode Stripe LIVE (404 inconditionnel, aucune variable ne la reactive).
+// En local : lancer l'API avec NODE_ENV!=production, STRIPE_TEST_MODE=true, ADMIN_TEST_SESSION_ENABLED=true et ADMIN_KEY.
+// Ne jamais le diriger vers flowpoint-main-fra, app.flowpoint.pro ou api.flowpoint.pro.
+// ─────────────────────────────────────────────────────────────────────────────────────────────
 /**
  * V3c — Monitoring détail + Incidents + Alertes
  * Fix: attendre STATE.monitors.length > 0 AVANT navigate (Phase 3 = async)

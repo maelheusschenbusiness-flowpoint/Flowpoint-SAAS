@@ -13,6 +13,8 @@ const loadOrgDataMock = vi.hoisted(() => vi.fn());
 
 vi.mock("@workspace/db", () => ({
   pool: {
+    // loadBillingContext lit org_addons via `db.query` (pool par defaut, privilegie) ; connect conserve par compatibilite.
+    query: async () => ({ rows: [] }),
     connect: async () => ({ query: async () => ({ rows: [] }), release: () => undefined }),
   },
 }));

@@ -47,6 +47,30 @@ function stripeStatusToFP(stripeStatus: string): string | null {
  * @param orgId  - UUID of the authenticated organization (canonical, from session)
  * @param caller - Short string identifying the auth path ('magic-link' | 'google-oauth')
  */
+/**
+ * Pose le statut FlowPoint et remet l'episode past_due a zero quand l'abonnement redevient vivant.
+ * Degradation controlee : si organizations.past_due_since est absente (migration de reconciliation pas
+ * encore appliquee), le statut est quand meme ecrit, sans la remise a zero.
+ */
+async function setStatusClearingPastDue(status: string, orgId: string, literal = false): Promise<void> {
+  // `literal` : statut ecrit en dur dans le SQL (active / trialing), seul l'identifiant est parametre.
+  const withReset = literal
+    ? { sql: `UPDATE organizations SET subscription_status = '${status === "trialing" ? "trialing" : "active"}', past_due_since = NULL WHERE id = $1`, params: [orgId] }
+    : { sql: `UPDATE organizations SET subscription_status = $1,
+              past_due_since = CASE WHEN $1 IN ('active','trialing') THEN NULL ELSE past_due_since END
+        WHERE id = $2`, params: [status, orgId] };
+  const without = literal
+    ? { sql: `UPDATE organizations SET subscription_status = '${status === "trialing" ? "trialing" : "active"}' WHERE id = $1`, params: [orgId] }
+    : { sql: `UPDATE organizations SET subscription_status = $1 WHERE id = $2`, params: [status, orgId] };
+  try {
+    await pool.query(withReset.sql, withReset.params);
+  } catch (err) {
+    if ((err as { code?: string })?.code !== "42703") throw err;
+    logger.error({ orgId }, "[Reactivate] organizations.past_due_since ABSENTE — statut ecrit sans remise a zero de la grace");
+    await pool.query(without.sql, without.params);
+  }
+}
+
 export async function reactivateSubscriptionAfterLogin(
   orgId: string,
   caller: string
@@ -103,19 +127,13 @@ export async function reactivateSubscriptionAfterLogin(
     ]);
 
     if (activeSubs.data.length > 0) {
-      await pool.query(
-        `UPDATE organizations SET subscription_status = 'active' WHERE id = $1`,
-        [orgId]
-      );
+      await setStatusClearingPastDue("active", orgId, true);
       logger.info({ orgId, caller, subId: activeSubs.data[0].id },
         "[Reactivate] Active sub found in Stripe — synced DB to active");
       return;
     }
     if (trialSubs.data.length > 0) {
-      await pool.query(
-        `UPDATE organizations SET subscription_status = 'trialing' WHERE id = $1`,
-        [orgId]
-      );
+      await setStatusClearingPastDue("trialing", orgId, true);
       logger.info({ orgId, caller, subId: trialSubs.data[0].id },
         "[Reactivate] Trialing sub found in Stripe — synced DB to trialing");
       return;
@@ -138,10 +156,7 @@ export async function reactivateSubscriptionAfterLogin(
         cancel_at_period_end: false,
       });
       const fpStatus = cancelPendingSub.status === "trialing" ? "trialing" : "active";
-      await pool.query(
-        `UPDATE organizations SET subscription_status = $1 WHERE id = $2`,
-        [fpStatus, orgId]
-      );
+      await setStatusClearingPastDue(fpStatus, orgId);
       logger.info(
         { orgId, caller, subId: cancelPendingSub.id, fpStatus },
         "[Reactivate] Reversed cancel_at_period_end — synced DB"
@@ -206,10 +221,7 @@ export async function reactivateSubscriptionAfterLogin(
     // ── 6. DB sync — only on success; never promote on incomplete/past_due ───
     const fpStatus = stripeStatusToFP(newSub.status);
     if (fpStatus) {
-      await pool.query(
-        `UPDATE organizations SET subscription_status = $1 WHERE id = $2`,
-        [fpStatus, orgId]
-      );
+      await setStatusClearingPastDue(fpStatus, orgId);
       logger.info(
         { orgId, caller, subId: newSub.id, stripeStatus: newSub.status, fpStatus },
         "[Reactivate] New subscription created — DB synced"

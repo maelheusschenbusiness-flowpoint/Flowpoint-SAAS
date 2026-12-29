@@ -11,7 +11,7 @@
  */
 import { Router, type Request, type Response } from "express";
 import { randomUUID } from "node:crypto";
-import { pool, withOrgDb } from "@workspace/db";
+import { withOrgDb } from "@workspace/db";
 import { getStoredProperty } from "../services/ga4-service.js";
 import {
   runConfiguredFunnel,
@@ -137,14 +137,14 @@ function validateLookbackDays(raw: unknown): number | string {
   return n;
 }
 
-// ── Site ownership guard (uses pool with explicit WHERE — ownership check only)
+// ── Site ownership guard (sous RLS via withOrgDb + filtre org_id explicite — controle d'appartenance uniquement)
 
 async function assertSiteOwnership(orgId: string, siteUrl: string): Promise<boolean> {
   try {
-    const r = await pool.query(
+    const r = await withOrgDb(orgId, (client) => client.query(
       `SELECT 1 FROM behavior_site_tokens WHERE org_id = $1 AND site_url = $2 LIMIT 1`,
       [orgId, siteUrl]
-    );
+    ));
     return r.rows.length > 0;
   } catch {
     return false;

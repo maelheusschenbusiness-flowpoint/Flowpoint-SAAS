@@ -6,7 +6,8 @@ import {
   createHeatmap, getHeatmaps, getHeatmapDetail,
   getMapsDashboard, generateAiLocalRecommendations, startHeatmapScan, resolveDefaultBusinessName,
 } from "../services/local-maps-service.js";
-import { pool } from "@workspace/db";
+import { withOrgDb } from "@workspace/db";
+import { orgScopedDb } from "../lib/org-scoped-queryable.js";
 import { isDataForSEOConfigured, checkAndIncrementQuota, getGoogleMapsResults } from "../services/dataforseo-service.js";
 import { requireAddon, requireQuota } from "../middlewares/planGate.js";
 
@@ -15,24 +16,26 @@ const router = Router();
 // localDominationMaps is a purchasable add-on (any plan).
 router.use("/local-maps", requireAddon("localDominationMaps", "Local Domination Maps"));
 const org = (req: import("express").Request) => ((req as unknown as { orgId?: string }).orgId ?? "default");
+// Executeur sous RLS lie a l'organisation de la requete (aucune connexion retenue : sur pour les scans en arriere-plan).
+const orgDb = (req: import("express").Request) => orgScopedDb(org(req));
 
 router.get("/local-maps", async (req, res) => {
   try {
-    const data = await getMapsDashboard(org(req));
+    const data = await getMapsDashboard(org(req), orgDb(req));
     res.json(data);
   } catch (err) { res.status(500).json({ error: safeErrMsg(err) }); }
 });
 
 router.get("/local-maps/heatmaps", async (req, res) => {
   try {
-    const heatmaps = await getHeatmaps(org(req));
+    const heatmaps = await getHeatmaps(org(req), orgDb(req));
     res.json({ heatmaps, count: heatmaps.length });
   } catch (err) { res.status(500).json({ error: safeErrMsg(err) }); }
 });
 
 router.get("/local-maps/heatmaps/:id", async (req, res) => {
   try {
-    const data = await getHeatmapDetail(org(req), req.params.id);
+    const data = await getHeatmapDetail(org(req), req.params.id, orgDb(req));
     res.json(data);
   } catch (err) { res.status(500).json({ error: safeErrMsg(err) }); }
 });
@@ -40,14 +43,14 @@ router.get("/local-maps/heatmaps/:id", async (req, res) => {
 // Plafond de heatmaps du plan (2 / 10 / 50) : compte les heatmaps de l'organisation.
 // Les heatmaps existantes restent consultables et re-scannables ; seule la CREATION est limitee.
 router.post("/local-maps/heatmaps", canWrite, requireQuota("heatmaps", async (orgId) => {
-  const r = await pool.query(`SELECT COUNT(*)::int AS n FROM local_heatmaps WHERE org_id=$1`, [orgId]);
+  const r = await orgScopedDb(orgId).query(`SELECT COUNT(*)::int AS n FROM local_heatmaps WHERE org_id=$1`, [orgId]);
   return Number(r.rows[0]?.n ?? 0);
 }), async (req, res) => {
   const { locationId, name, keyword, businessName, centerLat, centerLng, radiusKm, gridSize } = req.body as {
     locationId?: string; name?: string; keyword?: string; businessName?: string;
     centerLat?: number; centerLng?: number; radiusKm?: number; gridSize?: number;
   };
-  const resolvedBusinessName = businessName?.trim() || await resolveDefaultBusinessName(org(req)) || "";
+  const resolvedBusinessName = businessName?.trim() || await resolveDefaultBusinessName(org(req), orgDb(req)) || "";
   const radius = radiusKm ?? 5;
   const grid = gridSize ?? 7;
   if (!name?.trim() || name.length > 120 || !keyword?.trim() || keyword.length > 180 ||
@@ -65,8 +68,8 @@ router.post("/local-maps/heatmaps", canWrite, requireQuota("heatmaps", async (or
     const heatmap = await createHeatmap(orgId, {
       locationId, name: name.trim(), keyword: keyword.trim(), businessName: resolvedBusinessName,
       centerLat: centerLat!, centerLng: centerLng!, radiusKm: radius, gridSize: grid,
-    });
-    const scanStarted = await startHeatmapScan(orgId, heatmap.id);
+    }, orgDb(req));
+    const scanStarted = await startHeatmapScan(orgId, heatmap.id, orgDb(req));
     res.status(202).json({ ok: true, scanStarted, status: scanStarted ? "running" : "pending", heatmap });
   } catch (err) { res.status(500).json({ error: safeErrMsg(err) }); }
 });
@@ -75,12 +78,12 @@ router.post("/local-maps/heatmaps/:id/scan", canWrite, async (req, res) => {
   const orgId = org(req);
   try {
     const heatmapId = String(req.params.id);
-    const heatmap = await getHeatmapDetail(orgId, heatmapId);
+    const heatmap = await getHeatmapDetail(orgId, heatmapId, orgDb(req));
     if (!heatmap) { res.status(404).json({ error: "Heatmap introuvable." }); return; }
     if (!await isDataForSEOConfigured(orgId)) {
       res.status(503).json({ error: "Le fournisseur de mesures locales (DataForSEO) n’est pas configuré : aucune position ne peut être mesurée.", code: "PROVIDER_NOT_CONFIGURED" }); return;
     }
-    const started = await startHeatmapScan(orgId, heatmapId);
+    const started = await startHeatmapScan(orgId, heatmapId, orgDb(req));
     if (!started) {
       res.status(409).json({ error: "Cette heatmap est déjà en cours d’analyse ou ne peut pas être relancée." });
       return;
@@ -90,17 +93,13 @@ router.post("/local-maps/heatmaps/:id/scan", canWrite, async (req, res) => {
 });
 
 router.delete("/local-maps/heatmaps/:id", canWrite, async (req, res) => {
-  const client = await pool.connect();
-  try {
-    await client.query(`DELETE FROM local_heatmaps WHERE id=$1 AND org_id=$2`, [req.params.id, org(req)]);
-    res.json({ ok: true });
-  } finally { client.release(); }
+  await orgDb(req).query(`DELETE FROM local_heatmaps WHERE id=$1 AND org_id=$2`, [req.params.id, org(req)]);
+  res.json({ ok: true });
 });
 
 router.get("/local-maps/competitors", async (req, res) => {
   const { min_authority, in_pack, limit: lim = "20" } = req.query as Record<string, string>;
-  const client = await pool.connect();
-  try {
+  {
     const orgId = org(req);
     let q = `SELECT * FROM competitor_map_results WHERE org_id=$1`;
     const params: unknown[] = [orgId];
@@ -108,9 +107,9 @@ router.get("/local-maps/competitors", async (req, res) => {
     if (in_pack === 'true') { q += ` AND is_local_pack=true`; }
     q += ` ORDER BY authority_score DESC LIMIT $${params.length + 1}`;
     params.push(parseInt(lim, 10));
-    const r = await client.query(q, params);
+    const r = await orgDb(req).query(q, params);
     res.json({ competitors: r.rows, count: r.rows.length });
-  } finally { client.release(); }
+  }
 });
 
 router.post("/local-maps/competitors/discover", canWrite, async (req, res) => {
@@ -134,8 +133,8 @@ router.post("/local-maps/competitors/discover", canWrite, async (req, res) => {
       return;
     }
     const results = lookup.results;
-    const client = await pool.connect();
-    try {
+    // Une seule transaction sous RLS pour toutes les lignes (moins d'allers-retours).
+    await withOrgDb(orgId, async (client) => {
       for (const [idx, item] of results.entries()) {
         const placeId = item.placeId || `result_${idx}_${Buffer.from(`${item.name}|${item.address}|${item.rank}`).toString("base64url")}`;
         const id = stableId("map", orgId, normalizedKeyword, normalizedLocation, placeId);
@@ -147,8 +146,8 @@ router.post("/local-maps/competitors/discover", canWrite, async (req, res) => {
           [id, orgId, normalizedKeyword, normalizedLocation, placeId, item.name, item.address, item.category, item.rating, item.reviews, item.rank || idx + 1, item.photoUrl, authority],
         );
       }
-    } finally { client.release(); }
-    const persisted = await pool.query(
+    });
+    const persisted = await orgScopedDb(orgId).query(
       `SELECT * FROM competitor_map_results WHERE org_id=$1 AND keyword=$2 AND location=$3 ORDER BY rank ASC NULLS LAST, review_count DESC`,
       [orgId, normalizedKeyword, normalizedLocation],
     );
@@ -160,8 +159,8 @@ router.post("/local-maps/competitors/discover", canWrite, async (req, res) => {
 
 router.post("/local-maps/competitors/:id/add", canWrite, async (req, res) => {
   const orgId = org(req);
-  const client = await pool.connect();
-  try {
+  const client = orgDb(req);
+  {
     const found = await client.query(`SELECT * FROM competitor_map_results WHERE id=$1 AND org_id=$2 LIMIT 1`, [req.params.id, orgId]);
     const item = found.rows[0];
     if (!item) { res.status(404).json({ error: "Concurrent local introuvable." }); return; }
@@ -174,29 +173,23 @@ router.post("/local-maps/competitors/:id/add", canWrite, async (req, res) => {
       [id, item.name, String(item.address || item.name), Math.min(100, Number(item.authority_score) || 0), orgId],
     );
     res.status(201).json({ ok: true, competitor: created.rows[0] });
-  } finally { client.release(); }
+  }
 });
 
 router.get("/local-maps/opportunities", async (req, res) => {
-  const client = await pool.connect();
-  try {
-    const orgId = org(req);
-    const r = await client.query(`SELECT * FROM local_opportunities WHERE org_id=$1 ORDER BY score DESC LIMIT 20`, [orgId]);
-    res.json({ opportunities: r.rows, count: r.rows.length });
-  } finally { client.release(); }
+  const orgId = org(req);
+  const r = await orgDb(req).query(`SELECT * FROM local_opportunities WHERE org_id=$1 ORDER BY score DESC LIMIT 20`, [orgId]);
+  res.json({ opportunities: r.rows, count: r.rows.length });
 });
 
 router.get("/local-maps/visibility-scores", async (req, res) => {
-  const client = await pool.connect();
-  try {
-    const r = await client.query(`SELECT * FROM local_visibility_scores WHERE org_id=$1 ORDER BY created_at DESC LIMIT 20`, [org(req)]);
-    res.json({ scores: r.rows, count: r.rows.length });
-  } finally { client.release(); }
+  const r = await orgDb(req).query(`SELECT * FROM local_visibility_scores WHERE org_id=$1 ORDER BY created_at DESC LIMIT 20`, [org(req)]);
+  res.json({ scores: r.rows, count: r.rows.length });
 });
 
 router.post("/local-maps/ai-recommendations", canWrite, async (req, res) => {
   try {
-    const result = await generateAiLocalRecommendations(org(req));
+    const result = await generateAiLocalRecommendations(org(req), orgDb(req));
     res.json({ ok: true, status: result.status, message: result.message, summary: result.recommendations.map(r => `${r.title} — ${r.description}`).join("\n") || result.message || "", recommendations: result.recommendations });
   } catch (err) { res.status(500).json({ error: safeErrMsg(err) }); }
 });

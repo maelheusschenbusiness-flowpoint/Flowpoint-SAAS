@@ -21,10 +21,9 @@ export async function activateAddon(addonKey: string, orgId = "default", quantit
   }
   const qty = Math.max(1, Math.floor(Number(quantity) || 1));
 
-  /* Acquire one connection for both INSERT and UPDATE to avoid two round-trips
-     and stay in the same transaction context.                                   */
-  const { pool: _adPool } = await import("@workspace/db");
-  const _adClient = await _adPool.connect();
+  /* Une seule transaction, liee a l'organisation (RLS : `SET LOCAL ROLE app_user`) pour INSERT + SELECT + UPDATE.
+     L'organisation est connue et explicite chez tous les appelants (webhook Stripe signe, session, cle admin) :
+     l'ecriture ne peut donc toucher que les lignes de CETTE organisation.                                   */
   try {
     /* Generate a deterministic UUID-format id from (orgId + addonKey) so the row
        is stable across replays and matches what activate-addon-direct produces.
@@ -34,35 +33,38 @@ export async function activateAddon(addonKey: string, orgId = "default", quantit
     const _raw = _adHash("sha1").update(`${orgId}:${addonKey}`).digest("hex");
     const id = `${_raw.slice(0,8)}-${_raw.slice(8,12)}-5${_raw.slice(13,16)}-${_raw.slice(16,20)}-${_raw.slice(20,32)}`;
 
-    /* Raw SQL INSERT — bypasses the Drizzle type-OID mismatch; id and org_id are
-       both UUID type in production.  ON CONFLICT (id) DO NOTHING = idempotent.    */
-    await _adClient.query(
-      `INSERT INTO org_addons
-         (id, org_id, addon_key, active, quantity, activated_at, metadata, updated_at, created_at)
-       VALUES ($1::uuid, $2::uuid, $3, true, $4, NOW(), '{}'::jsonb, NOW(), NOW())
-       ON CONFLICT (id) DO NOTHING`,
-      [id, orgId, addonKey, qty]
-    );
+    const { withOrgDb } = await import("@workspace/db");
+    const _wasAlreadyActive = await withOrgDb(orgId, async (_adClient) => {
+      /* Raw SQL INSERT — bypasses the Drizzle type-OID mismatch; id and org_id are
+         both UUID type in production.  ON CONFLICT (id) DO NOTHING = idempotent.    */
+      await _adClient.query(
+        `INSERT INTO org_addons
+           (id, org_id, addon_key, active, quantity, activated_at, metadata, updated_at, created_at)
+         VALUES ($1::uuid, $2::uuid, $3, true, $4, NOW(), '{}'::jsonb, NOW(), NOW())
+         ON CONFLICT (id) DO NOTHING`,
+        [id, orgId, addonKey, qty]
+      );
 
-    /* Check previous active state BEFORE updating so we only broadcast SSE and
-       write an activity log entry on genuine inactive→active transitions.
-       Webhook reconciliation and provisionPlanAddons call activateAddon() on
-       already-active addons (idempotent re-confirmation), which must NOT produce
-       "Add-on activé" toasts or activity feed entries for the user.            */
-    const _prevRow = await _adClient.query<{ active: boolean }>(
-      `SELECT active FROM org_addons WHERE org_id = $1 AND addon_key = $2`,
-      [orgId, addonKey]
-    );
-    const _wasAlreadyActive = _prevRow.rows[0]?.active === true;
+      /* Check previous active state BEFORE updating so we only broadcast SSE and
+         write an activity log entry on genuine inactive→active transitions.
+         Webhook reconciliation and provisionPlanAddons call activateAddon() on
+         already-active addons (idempotent re-confirmation), which must NOT produce
+         "Add-on activé" toasts or activity feed entries for the user.            */
+      const _prevRow = await _adClient.query<{ active: boolean }>(
+        `SELECT active FROM org_addons WHERE org_id = $1 AND addon_key = $2`,
+        [orgId, addonKey]
+      );
 
-    /* UPDATE ensures the row is active even if the INSERT was a no-op (row
-       already existed from a previous activation or webhook).                   */
-    await _adClient.query(
-      `UPDATE org_addons
-          SET active = true, quantity = $3, activated_at = NOW(), updated_at = NOW()
-        WHERE org_id = $1 AND addon_key = $2`,
-      [orgId, addonKey, qty]
-    );
+      /* UPDATE ensures the row is active even if the INSERT was a no-op (row
+         already existed from a previous activation or webhook).                   */
+      await _adClient.query(
+        `UPDATE org_addons
+            SET active = true, quantity = $3, activated_at = NOW(), updated_at = NOW()
+          WHERE org_id = $1 AND addon_key = $2`,
+        [orgId, addonKey, qty]
+      );
+      return _prevRow.rows[0]?.active === true;
+    });
 
     applyAddonToStore(addonKey, true);
 
@@ -100,8 +102,6 @@ export async function activateAddon(addonKey: string, orgId = "default", quantit
       pgMsg:        pgErr?.message?.slice(0, 300),
     }, "[Addons] activateAddon: DB write failed — rethrowing for caller");
     throw err;
-  } finally {
-    _adClient.release();
   }
 }
 
@@ -113,11 +113,11 @@ const MONITORING_ADDON_KEYS = ["globalMonitoring", "slaMonitoring"];
  */
 export async function pauseMonitoringOnCancellation(orgId: string): Promise<number> {
   try {
-    const { pool } = await import("@workspace/db");
-    const r = await pool.query(
+    const { withOrgDb } = await import("@workspace/db");
+    const r = await withOrgDb(orgId, (client) => client.query(
       `SELECT 1 FROM org_addons WHERE org_id = $1 AND addon_key = ANY($2::text[]) AND active = true LIMIT 1`,
       [orgId, MONITORING_ADDON_KEYS]
-    );
+    ));
     if ((r.rowCount ?? 0) > 0) return 0; // l'autre add-on de monitoring reste actif
     const { pauseOrgMonitorsOnDeactivation } = await import("./betterstack-service.js");
     return await pauseOrgMonitorsOnDeactivation(orgId);
@@ -133,17 +133,12 @@ export async function deactivateAddon(addonKey: string, orgId = "default"): Prom
     return false;
   }
   try {
-    const client = await (await import("@workspace/db")).pool.connect();
-    let rowCount = 0;
-    try {
-      const result = await client.query(
-        `UPDATE org_addons SET active = false, updated_at = NOW() WHERE org_id = $1 AND addon_key = $2`,
-        [orgId, addonKey]
-      );
-      rowCount = result.rowCount ?? 0;
-    } finally {
-      client.release();
-    }
+    const { withOrgDb } = await import("@workspace/db");
+    const result = await withOrgDb(orgId, (client) => client.query(
+      `UPDATE org_addons SET active = false, updated_at = NOW() WHERE org_id = $1 AND addon_key = $2`,
+      [orgId, addonKey]
+    ));
+    const rowCount = result.rowCount ?? 0;
     if (rowCount === 0) {
       // No row existed — addon was never activated; treat as a no-op success so
       // the caller doesn't attempt Stripe compensation for something that was never billed.

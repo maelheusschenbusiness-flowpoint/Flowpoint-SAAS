@@ -15,6 +15,7 @@
  *  - resume_monitor         (monitors.write,   preview, write)
  *  - delete_monitor         (monitors.delete,  full,    write + undo)
  */
+import type { Queryable } from "@workspace/db";
 import { z } from "zod";
 import type { ToolDef as BaseToolDef } from "./mission-tools.js";
 
@@ -344,7 +345,7 @@ export const MONITOR_ARG_SCHEMAS = {
 export async function snapMonitor(
   monitorId: string,
   orgId: string,
-  pool: import("pg").Pool
+  pool: Queryable
 ): Promise<Record<string, unknown> | null> {
   try {
     const r = await pool.query(
@@ -360,7 +361,7 @@ export async function snapMonitor(
 export async function snapIncident(
   incidentId: string,
   orgId: string,
-  pool: import("pg").Pool
+  pool: Queryable
 ): Promise<Record<string, unknown> | null> {
   try {
     const r = await pool.query(

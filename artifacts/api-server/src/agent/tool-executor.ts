@@ -12,7 +12,8 @@
  * Toute erreur de validation → résultat d'erreur structuré retourné au modèle,
  * jamais un crash 500.
  */
-import { pool } from "@workspace/db";
+import { pool, withOrgDb, type Queryable } from "@workspace/db";
+import { orgQueryable } from "./org-db.js";
 import { logger } from "../lib/logger.js";
 import { store } from "../services/store.js";
 import { TOOL_BY_NAME as _MISSION_TOOL_BY_NAME, TOOL_ARG_SCHEMAS as _MISSION_ARG_SCHEMAS, type AIToolCall, type AIToolCallResult } from "./mission-tools.js";
@@ -47,9 +48,9 @@ const TOOL_ARG_SCHEMAS: Record<string, SafeParseSchema> = {
 
 // ── Snapshot helpers ─────────────────────────────────────────────────────────
 
-async function snapMission(missionId: string, orgId: string): Promise<Record<string, unknown> | null> {
+async function snapMission(missionId: string, orgId: string, db: Queryable = orgQueryable(orgId)): Promise<Record<string, unknown> | null> {
   try {
-    const r = await pool.query(
+    const r = await db.query(
       `SELECT id, title, description, status, priority, category, due_date, assigned_to, steps,
               completed_at, dismissed_at, updated_at, created_at, last_refreshed_at,
               source_type, priority_score
@@ -96,6 +97,11 @@ export interface ExecuteContext {
   sseWrite?: (data: string) => void;
   /** Returns true when the client disconnected or explicitly cancelled. */
   isCancelled?: () => boolean;
+  /**
+   * Executeur SQL lie a l'organisation (RLS). Par defaut `orgQueryable(orgId)` :
+   * chaque requete s'execute sous `withOrgDb` (role app_user + GUC). Injectable pour les tests.
+   */
+  db?: Queryable;
 }
 
 function uid(prefix = "al"): string {
@@ -120,7 +126,7 @@ async function logActionLog(opts: {
   durationMs?: number;
 }): Promise<void> {
   try {
-    await pool.query(
+    await orgQueryable(opts.orgId).query(
       `INSERT INTO ai_action_logs
          (id, org_id, user_id, conversation_id, provider, model, tool, args,
           confirmation_level, result, error, undo_snapshot, version_after, created_at)
@@ -216,6 +222,8 @@ async function dispatchTool(
 ): Promise<ToolExecutionResult> {
   const { orgId, userId, conversationId, provider, model } = ctx;
   const toolDef = TOOL_BY_NAME.get(name)!;
+  // Executeur lie a l'organisation : toutes les requetes d'outil passent sous RLS.
+  const db: Queryable = ctx.db ?? orgQueryable(orgId);
 
   // ── list_missions ─────────────────────────────────────────────────────────
   if (name === "list_missions") {
@@ -234,7 +242,7 @@ async function dispatchTool(
     sql += ` ORDER BY priority_score DESC, updated_at DESC LIMIT $${p}`;
     params.push(limit);
 
-    const r = await pool.query(sql, params);
+    const r = await db.query(sql, params);
     const missions = r.rows;
 
     await logActionLog({ id: logId, orgId, userId, conversationId, provider, model,
@@ -288,7 +296,7 @@ async function dispatchTool(
     sql += ` ORDER BY priority_score DESC, updated_at DESC LIMIT $${p}`;
     params.push(limit);
 
-    const r = await pool.query(sql, params);
+    const r = await db.query(sql, params);
     const missions = r.rows;
 
     await logActionLog({ id: logId, orgId, userId, conversationId, provider, model,
@@ -317,7 +325,7 @@ async function dispatchTool(
     const title = args["title"] as string;
 
     // Idempotence : vérifier si une mission identique existe déjà
-    const dup = await pool.query(
+    const dup = await db.query(
       `SELECT id FROM missions WHERE org_id = $1 AND LOWER(title) = LOWER($2) AND status != 'done' LIMIT 1`,
       [orgId, title]
     );
@@ -333,7 +341,7 @@ async function dispatchTool(
     const stepsRaw = args["steps"] as string[] | undefined;
     const stepsArr = stepsRaw?.map((text, i) => ({ id: `s${Date.now()}${i}`, text, done: false })) ?? [];
 
-    await pool.query(`
+    await db.query(`
       INSERT INTO missions (id, org_id, title, description, category, priority, priority_score,
         status, steps, due_date, assigned_to, source_type, created_by, created_at, updated_at, last_refreshed_at)
       VALUES ($1,$2,$3,$4,$5,$6,$7,'todo',$8,$9,$10,'ai',$11,NOW(),NOW(),NOW())
@@ -344,7 +352,7 @@ async function dispatchTool(
 
     // Verify that the mission was actually inserted into THIS org — cross-org read would
     // produce a false positive if the wrong orgId was used in the INSERT.
-    const row = await pool.query(
+    const row = await db.query(
       `SELECT * FROM missions WHERE id = $1 AND org_id = $2`,
       [id, orgId]
     );
@@ -393,7 +401,7 @@ async function dispatchTool(
   // ── update_mission ────────────────────────────────────────────────────────
   if (name === "update_mission") {
     const id = args["id"] as string;
-    const snapshot = await snapMission(id, orgId);
+    const snapshot = await snapMission(id, orgId, db);
     if (!snapshot) {
       return { toolCallId: logId, toolName: name, ok: false,
         content: `Mission ID "${id}" introuvable dans votre organisation. Demandez-moi de rechercher la mission pour retrouver le bon identifiant.`,
@@ -404,7 +412,7 @@ async function dispatchTool(
     const isNowDone = newStatus === "done" && snapshot["status"] !== "done";
     const isNowDismissed = newStatus === "dismissed" && snapshot["status"] !== "dismissed";
 
-    await pool.query(`
+    await db.query(`
       UPDATE missions SET
         title       = COALESCE($1, title),
         description = COALESCE($2, description),
@@ -424,7 +432,7 @@ async function dispatchTool(
     ]);
 
     // Capture updated_at immediately after the write — exact Undo version anchor
-    const updateVersionRow = await pool.query<{ updated_at: Date | null }>(
+    const updateVersionRow = await db.query<{ updated_at: Date | null }>(
       `SELECT updated_at FROM missions WHERE id = $1 AND org_id = $2`, [id, orgId]);
     const updateVersionAfter = updateVersionRow.rows[0]?.updated_at
       ? new Date(updateVersionRow.rows[0].updated_at).toISOString()
@@ -449,7 +457,7 @@ async function dispatchTool(
   // ── complete_mission ──────────────────────────────────────────────────────
   if (name === "complete_mission") {
     const id = args["id"] as string;
-    const snapshot = await snapMission(id, orgId);
+    const snapshot = await snapMission(id, orgId, db);
     if (!snapshot) {
       return { toolCallId: logId, toolName: name, ok: false,
         content: `Mission ID "${id}" introuvable dans votre organisation.`,
@@ -461,13 +469,13 @@ async function dispatchTool(
         actionLogId: logId };
     }
 
-    await pool.query(
+    await db.query(
       `UPDATE missions SET status = 'done', completed_at = NOW(), updated_at = NOW()
        WHERE id = $1 AND org_id = $2`,
       [id, orgId]
     );
 
-    const completeVersionRow = await pool.query<{ updated_at: Date | null }>(
+    const completeVersionRow = await db.query<{ updated_at: Date | null }>(
       `SELECT updated_at FROM missions WHERE id = $1 AND org_id = $2`, [id, orgId]);
     const completeVersionAfter = completeVersionRow.rows[0]?.updated_at
       ? new Date(completeVersionRow.rows[0].updated_at).toISOString()
@@ -493,19 +501,19 @@ async function dispatchTool(
   if (name === "assign_mission") {
     const id = args["id"] as string;
     const assignedTo = args["assignedTo"] as string;
-    const snapshot = await snapMission(id, orgId);
+    const snapshot = await snapMission(id, orgId, db);
     if (!snapshot) {
       return { toolCallId: logId, toolName: name, ok: false,
         content: `Mission ID "${id}" introuvable dans votre organisation.`,
         actionLogId: logId };
     }
 
-    await pool.query(
+    await db.query(
       `UPDATE missions SET assigned_to = $1, updated_at = NOW() WHERE id = $2 AND org_id = $3`,
       [assignedTo, id, orgId]
     );
 
-    const assignVersionRow = await pool.query<{ updated_at: Date | null }>(
+    const assignVersionRow = await db.query<{ updated_at: Date | null }>(
       `SELECT updated_at FROM missions WHERE id = $1 AND org_id = $2`, [id, orgId]);
     const assignVersionAfter = assignVersionRow.rows[0]?.updated_at
       ? new Date(assignVersionRow.rows[0].updated_at).toISOString()
@@ -530,15 +538,15 @@ async function dispatchTool(
   // ── delete_mission ────────────────────────────────────────────────────────
   if (name === "delete_mission") {
     const id = args["id"] as string;
-    const snapshot = await snapMission(id, orgId);
+    const snapshot = await snapMission(id, orgId, db);
     if (!snapshot) {
       return { toolCallId: logId, toolName: name, ok: false,
         content: `Mission ID "${id}" introuvable dans votre organisation.`,
         actionLogId: logId };
     }
 
-    await pool.query(`DELETE FROM missions WHERE id = $1 AND org_id = $2`, [id, orgId]);
-    await pool.query(`DELETE FROM mission_history WHERE mission_id = $1`, [id]);
+    await db.query(`DELETE FROM missions WHERE id = $1 AND org_id = $2`, [id, orgId]);
+    await db.query(`DELETE FROM mission_history WHERE mission_id = $1 AND org_id = $2`, [id, orgId]);
 
     await store.logActivity({
       type: "report", label: `[IA] Mission supprimée : ${snapshot["title"]}`,
@@ -616,7 +624,7 @@ async function dispatchTool(
     if (typeArg) { sql += ` AND type ILIKE $${p++}`; params.push(`%${typeArg}%`); }
     sql += ` ORDER BY date ASC, start_time ASC LIMIT $${p}`; params.push(limit);
 
-    const r = await pool.query(sql, params);
+    const r = await db.query(sql, params);
     const events = r.rows;
 
     await logActionLog({ id: logId, orgId, userId, conversationId, provider, model,
@@ -652,7 +660,7 @@ async function dispatchTool(
 
     // Vérifier les conflits de créneau
     if (startTime) {
-      const conflicts = await detectCalendarConflicts({ orgId, date, startTime, duration, pool });
+      const conflicts = await detectCalendarConflicts({ orgId, date, startTime, duration, pool: db });
       if (conflicts.length > 0) {
         const msg = conflicts.map(c => `"${c.title}" à ${c.start_time} (${c.duration} min)`).join(", ");
         return { toolCallId: logId, toolName: name, ok: false,
@@ -662,7 +670,7 @@ async function dispatchTool(
     }
 
     const id = `ce_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    await pool.query(`
+    await db.query(`
       INSERT INTO calendar_events
         (id, org_id, title, site, type, date, start_time, duration, notes, client_name,
          priority, color, reminder, linked_mission_id, created_at, updated_at)
@@ -680,7 +688,7 @@ async function dispatchTool(
       (args["linkedMissionId"] as string) ?? null,
     ]);
 
-    const row = await pool.query(`SELECT * FROM calendar_events WHERE id = $1`, [id]);
+    const row = await db.query(`SELECT * FROM calendar_events WHERE id = $1 AND org_id = $2`, [id, orgId]);
     const event = row.rows[0];
 
     // RÈGLE ABSOLUE : ne jamais confirmer un succès sans preuve DB positive.
@@ -727,7 +735,7 @@ async function dispatchTool(
   // ── update_calendar_event ─────────────────────────────────────────────────
   if (name === "update_calendar_event") {
     const id   = args["id"] as string;
-    const snap = await snapCalendarEvent(id, orgId, pool);
+    const snap = await snapCalendarEvent(id, orgId, db);
     if (!snap) {
       return { toolCallId: logId, toolName: name, ok: false,
         content: `Événement ID "${id}" introuvable. Demandez-moi de rechercher l'événement dans le calendrier pour retrouver le bon identifiant.`,
@@ -741,7 +749,7 @@ async function dispatchTool(
     if ((args["date"] || args["startTime"]) && newStartTime) {
       const conflicts = await detectCalendarConflicts({
         orgId, date: newDate, startTime: newStartTime,
-        duration: newDuration, excludeId: id, pool,
+        duration: newDuration, excludeId: id, pool: db,
       });
       if (conflicts.length > 0) {
         const msg = conflicts.map(c => `"${c.title}" à ${c.start_time}`).join(", ");
@@ -751,7 +759,7 @@ async function dispatchTool(
       }
     }
 
-    await pool.query(`
+    await db.query(`
       UPDATE calendar_events SET
         title             = COALESCE($1, title),
         site              = COALESCE($2, site),
@@ -778,7 +786,7 @@ async function dispatchTool(
       id, orgId,
     ]);
 
-    const updRow = await pool.query<{ updated_at: Date | null }>(
+    const updRow = await db.query<{ updated_at: Date | null }>(
       `SELECT updated_at FROM calendar_events WHERE id = $1 AND org_id = $2`, [id, orgId]);
     const updateVersionAfter = updRow.rows[0]?.updated_at
       ? new Date(updRow.rows[0].updated_at).toISOString()
@@ -811,7 +819,7 @@ async function dispatchTool(
   // ── move_calendar_event ───────────────────────────────────────────────────
   if (name === "move_calendar_event") {
     const id   = args["id"] as string;
-    const snap = await snapCalendarEvent(id, orgId, pool);
+    const snap = await snapCalendarEvent(id, orgId, db);
     if (!snap) {
       return { toolCallId: logId, toolName: name, ok: false,
         content: `Événement ID "${id}" introuvable. Demandez-moi de rechercher l'événement dans le calendrier pour retrouver le bon identifiant.`,
@@ -825,7 +833,7 @@ async function dispatchTool(
     if (newStartTime) {
       const conflicts = await detectCalendarConflicts({
         orgId, date: newDate, startTime: newStartTime,
-        duration: newDuration, excludeId: id, pool,
+        duration: newDuration, excludeId: id, pool: db,
       });
       if (conflicts.length > 0) {
         const msg = conflicts.map(c => `"${c.title}" à ${c.start_time}`).join(", ");
@@ -835,7 +843,7 @@ async function dispatchTool(
       }
     }
 
-    await pool.query(`
+    await db.query(`
       UPDATE calendar_events SET
         date       = $1,
         start_time = $2,
@@ -844,7 +852,7 @@ async function dispatchTool(
       WHERE id = $4 AND org_id = $5
     `, [newDate, newStartTime, newDuration, id, orgId]);
 
-    const moveRow = await pool.query<{ updated_at: Date | null }>(
+    const moveRow = await db.query<{ updated_at: Date | null }>(
       `SELECT updated_at FROM calendar_events WHERE id = $1 AND org_id = $2`, [id, orgId]);
     const moveVersionAfter = moveRow.rows[0]?.updated_at
       ? new Date(moveRow.rows[0].updated_at).toISOString()
@@ -880,14 +888,14 @@ async function dispatchTool(
   // ── delete_calendar_event ─────────────────────────────────────────────────
   if (name === "delete_calendar_event") {
     const id   = args["id"] as string;
-    const snap = await snapCalendarEvent(id, orgId, pool);
+    const snap = await snapCalendarEvent(id, orgId, db);
     if (!snap) {
       return { toolCallId: logId, toolName: name, ok: false,
         content: `Événement ID "${id}" introuvable. Demandez-moi de rechercher l'événement dans le calendrier pour retrouver le bon identifiant.`,
         actionLogId: logId };
     }
 
-    await pool.query(`DELETE FROM calendar_events WHERE id = $1 AND org_id = $2`, [id, orgId]);
+    await db.query(`DELETE FROM calendar_events WHERE id = $1 AND org_id = $2`, [id, orgId]);
 
     await store.logActivity({
       type: "report", label: `[IA] Événement supprimé : "${snap["title"]}" (${snap["date"]})`,
@@ -926,7 +934,7 @@ async function dispatchTool(
     // Falls back to UTC if no timezone is stored.
     let orgTzFfs = "UTC";
     try {
-      const tzRow = await pool.query(
+      const tzRow = await db.query(
         `SELECT COALESCE(
            (SELECT timezone FROM organizations WHERE id = $1 AND timezone IS NOT NULL AND timezone != '' LIMIT 1),
            (SELECT timezone FROM org_settings  WHERE org_id = $1 AND timezone IS NOT NULL AND timezone != '' LIMIT 1),
@@ -970,7 +978,7 @@ async function dispatchTool(
     for (const d of datesToScan) {
       if (freeSlots.length >= limit) break;
 
-      const r = await pool.query(
+      const r = await db.query(
         `SELECT start_time, duration FROM calendar_events
          WHERE org_id = $1 AND date = $2 AND start_time != ''
          ORDER BY start_time ASC`,
@@ -1046,7 +1054,7 @@ async function dispatchTool(
     if (eventIds && eventIds.length > 0) { sql += ` AND id = ANY($4)`; params.push(eventIds); }
     sql += ` ORDER BY date ASC, start_time ASC`;
 
-    const eventsRes = await pool.query(sql, params);
+    const eventsRes = await db.query(sql, params);
     const events = eventsRes.rows as Array<Record<string, unknown>>;
 
     if (events.length === 0) {
@@ -1063,9 +1071,7 @@ async function dispatchTool(
 
     // Atomic transaction — capture post-write updated_at for version locking on undo
     const postWriteVersions: Record<string, string> = {};
-    const client = await pool.connect();
-    try {
-      await client.query("BEGIN");
+    await withOrgDb(orgId, async (client) => {
       for (const ev of events) {
         const oldDate  = new Date((ev["date"] as string) + "T00:00:00Z");
         const newDate  = new Date(oldDate.getTime() + offsetDays * 86_400_000).toISOString().slice(0, 10);
@@ -1080,13 +1086,7 @@ async function dispatchTool(
           postWriteVersions[String(ev["id"])] = ts instanceof Date ? ts.toISOString() : String(ts);
         }
       }
-      await client.query("COMMIT");
-    } catch (err) {
-      await client.query("ROLLBACK").catch(() => {});
-      throw err;
-    } finally {
-      client.release();
-    }
+    });
 
     await store.logActivity({
       type: "report",
@@ -1134,7 +1134,7 @@ async function dispatchTool(
     const startHour    = (args["startHour"]    as number) ?? 9;
     const breakMinutes = (args["breakMinutes"] as number) ?? 15;
 
-    const evRes = await pool.query(
+    const evRes = await db.query(
       `SELECT id, title, date, start_time, duration, site, type, notes, client_name,
               priority, color, reminder, linked_mission_id, updated_at
        FROM calendar_events
@@ -1187,9 +1187,7 @@ async function dispatchTool(
 
     // Atomic transaction — capture post-write updated_at for version locking on undo
     const optPostWriteVersions: Record<string, string> = {};
-    const optClient = await pool.connect();
-    try {
-      await optClient.query("BEGIN");
+    await withOrgDb(orgId, async (optClient) => {
       for (const u of updates) {
         const optRes = await optClient.query<{ id: string; updated_at: Date }>(
           `UPDATE calendar_events SET start_time = $1, updated_at = NOW()
@@ -1202,13 +1200,7 @@ async function dispatchTool(
           optPostWriteVersions[u.id] = ts instanceof Date ? ts.toISOString() : String(ts);
         }
       }
-      await optClient.query("COMMIT");
-    } catch (err) {
-      await optClient.query("ROLLBACK").catch(() => {});
-      throw err;
-    } finally {
-      optClient.release();
-    }
+    });
 
     await store.logActivity({
       type: "report",
@@ -1273,9 +1265,7 @@ async function dispatchTool(
     const seriesId = `ser_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
     // All-or-nothing transaction: a failure mid-series leaves no partial orphans
-    const recClient = await pool.connect();
-    try {
-      await recClient.query("BEGIN");
+    await withOrgDb(orgId, async (recClient) => {
       for (let i = 0; i < dates.length; i++) {
         const id = `ce_${Date.now()}_${Math.random().toString(36).slice(2, 6)}_r${i}`;
         const d  = dates[i]!;
@@ -1302,13 +1292,7 @@ async function dispatchTool(
         createdSnaps.push({ id, org_id: orgId, title, date: d, start_time: startTime,
           duration, type: eventType, rrule, series_id: seriesId });
       }
-      await recClient.query("COMMIT");
-    } catch (err) {
-      await recClient.query("ROLLBACK").catch(() => {});
-      throw err;
-    } finally {
-      recClient.release();
-    }
+    });
 
     await store.logActivity({
       type: "report",
@@ -1363,7 +1347,7 @@ async function dispatchTool(
         content: "Aucun champ à modifier fourni.", actionLogId: logId };
     }
 
-    const targetR = await pool.query(
+    const targetR = await db.query(
       `SELECT id, org_id, title, site, type, date, start_time, duration, notes,
               client_name, priority, color, reminder, linked_mission_id, rrule,
               series_id, updated_at, created_at
@@ -1388,7 +1372,7 @@ async function dispatchTool(
     }];
 
     if (scope === "all" && seriesId) {
-      const allOccs = await pool.query(
+      const allOccs = await db.query(
         `SELECT id, org_id, title, site, type, date, start_time, duration, notes,
                 client_name, priority, color, reminder, linked_mission_id, rrule,
                 series_id, updated_at, created_at
@@ -1409,9 +1393,7 @@ async function dispatchTool(
     const setVals = Object.values(updates);
     const postWriteVersions: Record<string, string> = {};
 
-    const updClient = await pool.connect();
-    try {
-      await updClient.query("BEGIN");
+    await withOrgDb(orgId, async (updClient) => {
       for (const eid of eventIds) {
         const res = await updClient.query(
           `UPDATE calendar_events SET ${setCols}, updated_at = NOW()
@@ -1424,13 +1406,7 @@ async function dispatchTool(
           postWriteVersions[eid] = ts instanceof Date ? ts.toISOString() : String(ts);
         }
       }
-      await updClient.query("COMMIT");
-    } catch (err) {
-      await updClient.query("ROLLBACK").catch(() => {});
-      throw err;
-    } finally {
-      updClient.release();
-    }
+    });
 
     await store.logActivity({
       type: "report",
@@ -1470,7 +1446,7 @@ async function dispatchTool(
     const eventId = args["eventId"] as string;
     const scope   = (args["scope"] as "single" | "all") ?? "single";
 
-    const targetR2 = await pool.query(
+    const targetR2 = await db.query(
       `SELECT id, org_id, title, site, type, date, start_time, duration, notes,
               client_name, priority, color, reminder, linked_mission_id, rrule,
               series_id, updated_at, created_at
@@ -1493,7 +1469,7 @@ async function dispatchTool(
     }];
 
     if (scope === "all" && seriesId2) {
-      const allOccs2 = await pool.query(
+      const allOccs2 = await db.query(
         `SELECT id, org_id, title, site, type, date, start_time, duration, notes,
                 client_name, priority, color, reminder, linked_mission_id, rrule,
                 series_id, updated_at, created_at
@@ -1508,22 +1484,14 @@ async function dispatchTool(
       }));
     }
 
-    const delRClient = await pool.connect();
-    try {
-      await delRClient.query("BEGIN");
+    await withOrgDb(orgId, async (delRClient) => {
       for (const e of eventsToDelete) {
         await delRClient.query(
           `DELETE FROM calendar_events WHERE id = $1 AND org_id = $2`,
           [e["id"], orgId]
         );
       }
-      await delRClient.query("COMMIT");
-    } catch (err) {
-      await delRClient.query("ROLLBACK").catch(() => {});
-      throw err;
-    } finally {
-      delRClient.release();
-    }
+    });
 
     await store.logActivity({
       type: "report",
@@ -1576,7 +1544,7 @@ async function dispatchTool(
     sql += ` ORDER BY created_at DESC LIMIT $${pi}`;
     params.push(limit);
 
-    const r = await pool.query(sql, params);
+    const r = await db.query(sql, params);
 
     await logActionLog({ id: logId, orgId, userId, conversationId, provider, model,
       tool: name, args, confirmationLevel: "none", result: "ok", durationMs: Date.now() - t0 });
@@ -1640,7 +1608,7 @@ async function dispatchTool(
 
     // Check for a recent duplicate — return existing data so the LLM can use it immediately
     if (!forceRerun) {
-      const dupCheck = await pool.query(
+      const dupCheck = await db.query(
         `SELECT id, score, status FROM audits WHERE org_id=$1 AND url=$2 AND created_at > NOW() - INTERVAL '24 hours' ORDER BY created_at DESC LIMIT 1`,
         [orgId, url]
       );
@@ -1662,7 +1630,7 @@ async function dispatchTool(
 
     const today    = new Date().toISOString().slice(0, 10);
     const auditId  = `a${Date.now()}`;
-    await pool.query(
+    await db.query(
       `INSERT INTO audits (id, org_id, url, name, score, status, speed, date, issues, origin, created_at)
        VALUES ($1,$2,$3,$4,0,'processing',0,$5,0,$6,NOW())`,
       [auditId, orgId, url, url, today, origin]
@@ -1678,7 +1646,7 @@ async function dispatchTool(
         const mob  = mobRes.status  === "fulfilled" ? mobRes.value  : null;
         const desk = deskRes.status === "fulfilled" ? deskRes.value : null;
         if (!mob && !desk) {
-          await pool.query(`UPDATE audits SET status='error', score=0 WHERE id=$1 AND org_id=$2`, [auditId, orgId]);
+          await db.query(`UPDATE audits SET status='error', score=0 WHERE id=$1 AND org_id=$2`, [auditId, orgId]);
           return;
         }
         const s = (src: typeof mob) => src ? {
@@ -1705,7 +1673,7 @@ async function dispatchTool(
         const finalStatus = finalScore >= 70 ? "ok" : finalScore >= 50 ? "warn" : "error";
         const speed  = desk ? desk.scores.performance : (mob?.scores.performance ?? 0);
         const issues = (mob?.criticalIssues.length ?? 0) + (desk?.criticalIssues.length ?? 0);
-        await pool.query(
+        await db.query(
           `UPDATE audits SET score=$1, status=$2, speed=$3, issues=$4 WHERE id=$5 AND org_id=$6`,
           [finalScore, finalStatus, speed, issues, auditId, orgId]
         );
@@ -1716,7 +1684,7 @@ async function dispatchTool(
         }).catch(() => {});
       } catch (err) {
         logger.warn({ err, auditId, url }, "[audit-tool] PSI failed");
-        await pool.query(`UPDATE audits SET status='error', score=0 WHERE id=$1 AND org_id=$2`, [auditId, orgId]).catch(() => {});
+        await db.query(`UPDATE audits SET status='error', score=0 WHERE id=$1 AND org_id=$2`, [auditId, orgId]).catch(() => {});
       }
     })();
 
@@ -1747,7 +1715,7 @@ async function dispatchTool(
     }
 
     // Re-read the final state from DB (psiPromise updated it)
-    const fin = await pool.query(`SELECT score, status FROM audits WHERE id=$1 AND org_id=$2`, [auditId, orgId]);
+    const fin = await db.query(`SELECT score, status FROM audits WHERE id=$1 AND org_id=$2`, [auditId, orgId]);
     const finRow = fin.rows[0] as Record<string, unknown> | undefined;
     const finScore  = Number(finRow?.["score"] ?? 0);
     const finStatus = String(finRow?.["status"] ?? "error");
@@ -1771,7 +1739,7 @@ async function dispatchTool(
     try {
       while (Date.now() < deadline) {
         await new Promise(r => setTimeout(r, 3_000));
-        const r = await pool.query(`SELECT score, status FROM audits WHERE id=$1 AND org_id=$2`, [auditId, orgId]);
+        const r = await db.query(`SELECT score, status FROM audits WHERE id=$1 AND org_id=$2`, [auditId, orgId]);
         row = r.rows[0] as Record<string, unknown> | undefined;
         if (row && String(row["status"]) !== "processing") break;
       }
@@ -1793,7 +1761,7 @@ async function dispatchTool(
   // ── rerun_audit ───────────────────────────────────────────────────────────
   if (name === "rerun_audit") {
     const auditId = args["auditId"] as string;
-    const existing = await snapAudit(auditId, orgId, pool);
+    const existing = await snapAudit(auditId, orgId, db);
     if (!existing) {
       return { toolCallId: logId, toolName: name, ok: false,
         content: `Audit ${auditId} introuvable ou n'appartient pas à cette organisation.`,
@@ -1802,7 +1770,7 @@ async function dispatchTool(
     const url    = existing["url"] as string;
     const today  = new Date().toISOString().slice(0, 10);
     const newId  = `a${Date.now()}`;
-    await pool.query(
+    await db.query(
       `INSERT INTO audits (id, org_id, url, name, score, status, speed, date, issues, origin, created_at)
        VALUES ($1,$2,$3,$4,0,'processing',0,$5,0,'agent',NOW())`,
       [newId, orgId, url, url, today]
@@ -1817,7 +1785,7 @@ async function dispatchTool(
         const mob  = mobRes.status  === "fulfilled" ? mobRes.value  : null;
         const desk = deskRes.status === "fulfilled" ? deskRes.value : null;
         if (!mob && !desk) {
-          await pool.query(`UPDATE audits SET status='error', score=0 WHERE id=$1 AND org_id=$2`, [newId, orgId]);
+          await db.query(`UPDATE audits SET status='error', score=0 WHERE id=$1 AND org_id=$2`, [newId, orgId]);
           return;
         }
         // Same null-safe blend as run_audit: never fabricate a 0 for a
@@ -1839,13 +1807,13 @@ async function dispatchTool(
         const st    = score >= 70 ? "ok" : score >= 50 ? "warn" : "error";
         const speed = desk?.scores.performance ?? mob?.scores.performance ?? 0;
         const issues = (mob?.criticalIssues.length ?? 0) + (desk?.criticalIssues.length ?? 0);
-        await pool.query(
+        await db.query(
           `UPDATE audits SET score=$1, status=$2, speed=$3, issues=$4 WHERE id=$5 AND org_id=$6`,
           [score, st, speed, issues, newId, orgId]
         );
       } catch (err) {
         logger.warn({ err, newId }, "[audit-tool] rerun PSI failed");
-        await pool.query(`UPDATE audits SET status='error' WHERE id=$1 AND org_id=$2`, [newId, orgId]).catch(() => {});
+        await db.query(`UPDATE audits SET status='error' WHERE id=$1 AND org_id=$2`, [newId, orgId]).catch(() => {});
       }
     })();
 
@@ -1871,7 +1839,7 @@ async function dispatchTool(
         content: `Nouvel audit lancé pour ${url} (ID : ${newId}). L'analyse prend plus de temps que prévu — le résultat sera disponible dans la page Audits SEO.`,
         data: { auditId: newId, url, status: "processing" }, actionLogId: logId };
     }
-    const rerunFin = await pool.query(`SELECT score, status FROM audits WHERE id=$1 AND org_id=$2`, [newId, orgId]);
+    const rerunFin = await db.query(`SELECT score, status FROM audits WHERE id=$1 AND org_id=$2`, [newId, orgId]);
     const rerunRow = rerunFin.rows[0] as Record<string, unknown> | undefined;
     const rerunScore  = Number(rerunRow?.["score"] ?? 0);
     const rerunStatus = String(rerunRow?.["status"] ?? "error");
@@ -1885,8 +1853,8 @@ async function dispatchTool(
     const idA = args["auditIdA"] as string;
     const idB = args["auditIdB"] as string;
     const [a, b] = await Promise.all([
-      snapAudit(idA, orgId, pool),
-      snapAudit(idB, orgId, pool),
+      snapAudit(idA, orgId, db),
+      snapAudit(idB, orgId, db),
     ]);
     if (!a) return { toolCallId: logId, toolName: name, ok: false, content: `Audit A (${idA}) introuvable.`, actionLogId: logId };
     if (!b) return { toolCallId: logId, toolName: name, ok: false, content: `Audit B (${idB}) introuvable.`, actionLogId: logId };
@@ -1917,7 +1885,7 @@ async function dispatchTool(
   // ── summarize_audit ───────────────────────────────────────────────────────
   if (name === "summarize_audit") {
     const auditId = args["auditId"] as string;
-    const audit = await snapAudit(auditId, orgId, pool);
+    const audit = await snapAudit(auditId, orgId, db);
     if (!audit) return { toolCallId: logId, toolName: name, ok: false,
       content: `Audit ${auditId} introuvable.`, actionLogId: logId };
 
@@ -1967,7 +1935,7 @@ async function dispatchTool(
   if (name === "explain_audit_issue") {
     const auditId = args["auditId"] as string;
     const issueId = args["issueId"] as string;
-    const audit = await snapAudit(auditId, orgId, pool);
+    const audit = await snapAudit(auditId, orgId, db);
     if (!audit) return { toolCallId: logId, toolName: name, ok: false,
       content: `Audit ${auditId} introuvable.`, actionLogId: logId };
 
@@ -2013,7 +1981,7 @@ async function dispatchTool(
     const maxMiss    = Math.min((args["maxMissions"] as number) ?? 5, 10);
     const priority   = (args["priority"] as string) ?? "high";
 
-    const audit = await snapAudit(auditId, orgId, pool);
+    const audit = await snapAudit(auditId, orgId, db);
     if (!audit) return { toolCallId: logId, toolName: name, ok: false,
       content: `Audit ${auditId} introuvable.`, actionLogId: logId };
     if (audit["status"] === "processing") return { toolCallId: logId, toolName: name, ok: false,
@@ -2038,9 +2006,7 @@ async function dispatchTool(
 
     const now = new Date().toISOString().slice(0, 10);
     const createdMissions: Record<string, unknown>[] = [];
-    const mClient = await pool.connect();
-    try {
-      await mClient.query("BEGIN");
+    await withOrgDb(orgId, async (mClient) => {
       for (const issue of candidates) {
         const mId = `m_audit_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
         const title = `[SEO] Corriger : ${issue["title"] ?? issue["id"]}`;
@@ -2055,13 +2021,7 @@ async function dispatchTool(
         );
         if (row.rows[0]) createdMissions.push(row.rows[0] as Record<string, unknown>);
       }
-      await mClient.query("COMMIT");
-    } catch (err) {
-      await mClient.query("ROLLBACK").catch(() => {});
-      throw err;
-    } finally {
-      mClient.release();
-    }
+    });
 
     const batchSnap = { batchType: "create_missions_from_audit", auditId, missions: createdMissions };
     await logActionLog({ id: logId, orgId, userId, conversationId, provider, model,
@@ -2097,11 +2057,11 @@ async function dispatchTool(
   // ── delete_audit ──────────────────────────────────────────────────────────
   if (name === "delete_audit") {
     const auditId = args["auditId"] as string;
-    const snap = await snapAudit(auditId, orgId, pool);
+    const snap = await snapAudit(auditId, orgId, db);
     if (!snap) return { toolCallId: logId, toolName: name, ok: false,
       content: `Audit ${auditId} introuvable.`, actionLogId: logId };
 
-    await pool.query(`DELETE FROM audits WHERE id=$1 AND org_id=$2`, [auditId, orgId]);
+    await db.query(`DELETE FROM audits WHERE id=$1 AND org_id=$2`, [auditId, orgId]);
 
     await logActionLog({ id: logId, orgId, userId, conversationId, provider, model,
       tool: name, args, confirmationLevel: toolDef.confirmationLevel, result: "ok",
@@ -2130,7 +2090,7 @@ async function dispatchTool(
   // ── export_audit ──────────────────────────────────────────────────────────
   if (name === "export_audit") {
     const auditId = args["auditId"] as string;
-    const audit = await snapAudit(auditId, orgId, pool);
+    const audit = await snapAudit(auditId, orgId, db);
     if (!audit) return { toolCallId: logId, toolName: name, ok: false,
       content: `Audit ${auditId} introuvable.`, actionLogId: logId };
 
@@ -2216,7 +2176,7 @@ async function dispatchTool(
     sql += ` ORDER BY priority DESC, created_at DESC LIMIT $${pi}`;
     params.push(limitF);
 
-    const recRows = await pool.query(sql, params);
+    const recRows = await db.query(sql, params);
     await logActionLog({ id: logId, orgId, userId, conversationId, provider, model,
       tool: name2, args, confirmationLevel: "none", result: "ok", durationMs: Date.now() - t0 });
 
@@ -2254,10 +2214,10 @@ async function dispatchTool(
     };
 
     const [genAudits, genKw, genComp, genMon] = await Promise.allSettled([
-      pool.query(`SELECT id, url, score, status, speed, issues FROM audits WHERE org_id=$1 ORDER BY created_at DESC LIMIT 5`, [orgId]),
-      pool.query(`SELECT keyword, current_position, search_volume FROM tracked_keywords WHERE org_id=$1 AND active=true ORDER BY search_volume DESC LIMIT 10`, [orgId]),
-      pool.query(`SELECT name, domain_rating FROM competitors WHERE org_id=$1 ORDER BY domain_rating DESC LIMIT 3`, [orgId]),
-      pool.query(`SELECT url, status FROM monitors WHERE org_id=$1 LIMIT 5`, [orgId]),
+      db.query(`SELECT id, url, score, status, speed, issues FROM audits WHERE org_id=$1 ORDER BY created_at DESC LIMIT 5`, [orgId]),
+      db.query(`SELECT keyword, current_position, search_volume FROM tracked_keywords WHERE org_id=$1 AND active=true ORDER BY search_volume DESC LIMIT 10`, [orgId]),
+      db.query(`SELECT name, domain_rating FROM competitors WHERE org_id=$1 ORDER BY domain_rating DESC LIMIT 3`, [orgId]),
+      db.query(`SELECT url, status FROM monitors WHERE org_id=$1 LIMIT 5`, [orgId]),
     ]);
     const genAuditRows = genAudits.status === "fulfilled" ? (genAudits.value.rows as Record<string, unknown>[]) : [];
     const genKwRows    = genKw.status     === "fulfilled" ? (genKw.value.rows    as Record<string, unknown>[]) : [];
@@ -2379,7 +2339,7 @@ async function dispatchTool(
     for (const rec of scored) {
       // Dedup: never create a second active recommendation with the same title
       // for this org — repeated generations were stacking identical entries.
-      const dupCheck = await pool.query(
+      const dupCheck = await db.query(
         `SELECT id FROM ai_recommendations
          WHERE org_id = $1 AND title = $2 AND status = 'active'
            AND (expires_at IS NULL OR expires_at > NOW())
@@ -2388,7 +2348,7 @@ async function dispatchTool(
       );
       if (dupCheck.rows.length > 0) continue;
       const rId = `r${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-      await pool.query(
+      await db.query(
         `INSERT INTO ai_recommendations (id, org_id, type, title, description, priority, status, source, metadata, created_at, updated_at)
          VALUES ($1,$2,'recommendation',$3,$4,$5,'active',$6,$7::jsonb,NOW(),NOW())
          ON CONFLICT (id) DO NOTHING`,
@@ -2435,7 +2395,7 @@ async function dispatchTool(
   // ── prioritize_recommendations ────────────────────────────────────────────
   if (name2 === "prioritize_recommendations") {
     const prioScope = (args["scope"] as string) ?? "all";
-    const prioR = await pool.query(
+    const prioR = await db.query(
       `SELECT id, title, priority, status, metadata FROM ai_recommendations
        WHERE org_id=$1 AND status='active' ORDER BY priority DESC LIMIT 25`,
       [orgId]
@@ -2476,7 +2436,7 @@ async function dispatchTool(
   // ── explain_recommendation ────────────────────────────────────────────────
   if (name2 === "explain_recommendation") {
     const expRecId = args["recommendationId"] as string;
-    const expSnap  = await snapRecommendation(expRecId, orgId, pool);
+    const expSnap  = await snapRecommendation(expRecId, orgId, db);
     if (!expSnap) return { toolCallId: logId, toolName: name2, ok: false,
       content: `Recommandation ${expRecId} introuvable. Demandez-moi de rechercher les recommandations pour retrouver le bon identifiant.`, actionLogId: logId };
 
@@ -2511,7 +2471,7 @@ async function dispatchTool(
     const planWeeks = Math.min((args["weeks"] as number) ?? 4, 12);
     const planFocus = (args["focus"] as string | undefined)?.toLowerCase();
 
-    const planR = await pool.query(
+    const planR = await db.query(
       `SELECT id, title, priority, metadata FROM ai_recommendations
        WHERE org_id=$1 AND status='active' ORDER BY priority DESC LIMIT 20`,
       [orgId]
@@ -2551,9 +2511,9 @@ async function dispatchTool(
     const stratFocus   = (args["focus"]   as string) ?? "technique, contenu, local, backlinks, conversion";
 
     const [sAudits, sKw, sComp] = await Promise.allSettled([
-      pool.query(`SELECT url, score, status FROM audits WHERE org_id=$1 ORDER BY created_at DESC LIMIT 3`, [orgId]),
-      pool.query(`SELECT keyword, current_position FROM tracked_keywords WHERE org_id=$1 AND active=true ORDER BY search_volume DESC LIMIT 5`, [orgId]),
-      pool.query(`SELECT name, domain_rating FROM competitors WHERE org_id=$1 ORDER BY domain_rating DESC LIMIT 3`, [orgId]),
+      db.query(`SELECT url, score, status FROM audits WHERE org_id=$1 ORDER BY created_at DESC LIMIT 3`, [orgId]),
+      db.query(`SELECT keyword, current_position FROM tracked_keywords WHERE org_id=$1 AND active=true ORDER BY search_volume DESC LIMIT 5`, [orgId]),
+      db.query(`SELECT name, domain_rating FROM competitors WHERE org_id=$1 ORDER BY domain_rating DESC LIMIT 3`, [orgId]),
     ]);
     const sAuditRows = sAudits.status === "fulfilled" ? (sAudits.value.rows as Record<string, unknown>[]) : [];
     const sKwRows    = sKw.status     === "fulfilled" ? (sKw.value.rows    as Record<string, unknown>[]) : [];
@@ -2566,7 +2526,7 @@ async function dispatchTool(
     const stratDesc    = `Stratégie basée sur ${sAuditRows.length} audit(s), ${sKwRows.length} mot(s)-clé, ${sCompRows.length} concurrent(s). Score moyen : ${sAvgScore}/100. Axes : ${stratFocus}. ${sKwTop10} mot(s)-clé en Top 10.`;
     const stratId      = `s${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
 
-    await pool.query(
+    await db.query(
       `INSERT INTO ai_recommendations (id, org_id, type, title, description, priority, status, source, metadata, created_at, updated_at)
        VALUES ($1,$2,'strategy',$3,$4,85,'active','agent',$5::jsonb,NOW(),NOW())
        ON CONFLICT (id) DO NOTHING`,
@@ -2608,7 +2568,7 @@ async function dispatchTool(
   if (name2 === "compare_strategy") {
     const cmpA = args["strategyA"] as string;
     const cmpB = args["strategyB"] as string;
-    const cmpKwR = await pool.query(
+    const cmpKwR = await db.query(
       `SELECT keyword, current_position FROM tracked_keywords WHERE org_id=$1 AND active=true LIMIT 10`,
       [orgId]
     ).catch(() => ({ rows: [] as Record<string, unknown>[] }));
@@ -2644,12 +2604,12 @@ async function dispatchTool(
 
     let msSourceRecs: Record<string, unknown>[] = [];
     if (msStratId) {
-      const msStratCheck = await pool.query(
+      const msStratCheck = await db.query(
         `SELECT id FROM ai_recommendations WHERE id=$1 AND org_id=$2 LIMIT 1`,
         [msStratId, orgId]
       );
       if (msStratCheck.rows.length > 0) {
-        const msRecR = await pool.query(
+        const msRecR = await db.query(
           `SELECT id, title, description, metadata FROM ai_recommendations
            WHERE org_id=$1 AND status='active' AND type='recommendation' ORDER BY priority DESC LIMIT $2`,
           [orgId, msMaxMiss]
@@ -2658,7 +2618,7 @@ async function dispatchTool(
       }
     }
     if (!msSourceRecs.length) {
-      const msRecR = await pool.query(
+      const msRecR = await db.query(
         `SELECT id, title, description, metadata FROM ai_recommendations
          WHERE org_id=$1 AND status='active' AND type='recommendation' ORDER BY priority DESC LIMIT $2`,
         [orgId, msMaxMiss]
@@ -2669,8 +2629,8 @@ async function dispatchTool(
     // directement depuis les données d'audit et les mots-clés de l'org.
     if (!msSourceRecs.length) {
       const [fbAudits, fbKw] = await Promise.allSettled([
-        pool.query(`SELECT url, score, issues FROM audits WHERE org_id=$1 ORDER BY created_at DESC LIMIT 3`, [orgId]),
-        pool.query(`SELECT keyword, current_position FROM tracked_keywords WHERE org_id=$1 AND active=true ORDER BY search_volume DESC LIMIT 5`, [orgId]),
+        db.query(`SELECT url, score, issues FROM audits WHERE org_id=$1 ORDER BY created_at DESC LIMIT 3`, [orgId]),
+        db.query(`SELECT keyword, current_position FROM tracked_keywords WHERE org_id=$1 AND active=true ORDER BY search_volume DESC LIMIT 5`, [orgId]),
       ]);
       const fbAuditRows = fbAudits.status === "fulfilled" ? fbAudits.value.rows as Record<string, unknown>[] : [];
       const fbKwRows    = fbKw.status    === "fulfilled" ? fbKw.value.rows    as Record<string, unknown>[] : [];
@@ -2694,9 +2654,7 @@ async function dispatchTool(
 
     const msToday = new Date().toISOString().slice(0, 10);
     const msMissions: Record<string, unknown>[] = [];
-    const msClient = await pool.connect();
-    try {
-      await msClient.query("BEGIN");
+    await withOrgDb(orgId, async (msClient) => {
       for (const rec of msSourceRecs.slice(0, msMaxMiss)) {
         const mId  = `m_strat_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
         const meta = (rec["metadata"] as Record<string, unknown>) ?? {};
@@ -2709,13 +2667,7 @@ async function dispatchTool(
         );
         if (row.rows[0]) msMissions.push(row.rows[0] as Record<string, unknown>);
       }
-      await msClient.query("COMMIT");
-    } catch (err) {
-      await msClient.query("ROLLBACK").catch(() => {});
-      throw err;
-    } finally {
-      msClient.release();
-    }
+    });
 
     const msBatchSnap = { batchType: "create_missions_from_strategy", strategyId: msStratId ?? null, missions: msMissions };
     await logActionLog({ id: logId, orgId, userId, conversationId, provider, model,
@@ -2749,7 +2701,7 @@ async function dispatchTool(
   if (name2 === "dismiss_recommendation") {
     const dimRecId = args["recommendationId"] as string;
     const dimReason = (args["reason"] as string | undefined) ?? null;
-    const dimSnap  = await snapRecommendation(dimRecId, orgId, pool);
+    const dimSnap  = await snapRecommendation(dimRecId, orgId, db);
     if (!dimSnap) return { toolCallId: logId, toolName: name2, ok: false,
       content: `Recommandation ${dimRecId} introuvable.`, actionLogId: logId };
     if (dimSnap["status"] === "dismissed") return { toolCallId: logId, toolName: name2, ok: false,
@@ -2757,7 +2709,7 @@ async function dispatchTool(
 
     const dimMetaOld = (dimSnap["metadata"] as Record<string, unknown>) ?? {};
     const dimMetaNew = { ...dimMetaOld, dismiss_reason: dimReason, dismissed_at: new Date().toISOString() };
-    await pool.query(
+    await db.query(
       `UPDATE ai_recommendations SET status='dismissed', metadata=$1::jsonb, updated_at=NOW() WHERE id=$2 AND org_id=$3`,
       [JSON.stringify(dimMetaNew), dimRecId, orgId]
     );
@@ -2772,13 +2724,13 @@ async function dispatchTool(
   // ── restore_recommendation ────────────────────────────────────────────────
   if (name2 === "restore_recommendation") {
     const restRecId = args["recommendationId"] as string;
-    const restSnap  = await snapRecommendation(restRecId, orgId, pool);
+    const restSnap  = await snapRecommendation(restRecId, orgId, db);
     if (!restSnap) return { toolCallId: logId, toolName: name2, ok: false,
       content: `Recommandation ${restRecId} introuvable.`, actionLogId: logId };
     if (restSnap["status"] === "active") return { toolCallId: logId, toolName: name2, ok: false,
       content: `La recommandation [${restRecId}] est déjà active.`, actionLogId: logId };
 
-    await pool.query(
+    await db.query(
       `UPDATE ai_recommendations SET status='active', updated_at=NOW() WHERE id=$1 AND org_id=$2`,
       [restRecId, orgId]
     );
@@ -2821,7 +2773,7 @@ async function dispatchTool(
     smSql += ` ORDER BY is_critical DESC, status DESC, name ASC LIMIT $${smP}`;
     smParams.push(smLimit);
 
-    const smRows = (await pool.query(smSql, smParams)).rows as Record<string, unknown>[];
+    const smRows = (await db.query(smSql, smParams)).rows as Record<string, unknown>[];
     if (!smRows.length) return { toolCallId: logId, toolName: name2, ok: true,
       content: "Aucun monitor ne correspond aux critères de recherche.", actionLogId: logId };
 
@@ -2855,7 +2807,7 @@ async function dispatchTool(
     siSql += ` ORDER BY mi.started_at DESC LIMIT $${siP}`;
     siParams.push(siLimit);
 
-    const siRows = (await pool.query(siSql, siParams)).rows as Record<string, unknown>[];
+    const siRows = (await db.query(siSql, siParams)).rows as Record<string, unknown>[];
     if (!siRows.length) return { toolCallId: logId, toolName: name2, ok: true,
       content: `Aucun incident trouvé sur les ${siDays} derniers jours.`, actionLogId: logId };
 
@@ -2873,16 +2825,16 @@ async function dispatchTool(
   // ── explain_incident ──────────────────────────────────────────────────────
   if (name2 === "explain_incident") {
     const eiId = args["incident_id"] as string;
-    const eiSnap = await snapIncident(eiId, orgId, pool);
+    const eiSnap = await snapIncident(eiId, orgId, db);
     if (!eiSnap) return { toolCallId: logId, toolName: name2, ok: false,
       content: `Incident ${eiId} introuvable.`, actionLogId: logId };
 
     const [eiMon, eiChecks, eiAlerts] = await Promise.allSettled([
-      pool.query(`SELECT id, name, url, status, uptime, latency, is_critical, frequency FROM monitors WHERE id=$1 AND org_id=$2`,
+      db.query(`SELECT id, name, url, status, uptime, latency, is_critical, frequency FROM monitors WHERE id=$1 AND org_id=$2`,
         [eiSnap["monitor_id"], orgId]),
-      pool.query(`SELECT checked_at, ok, latency, status_code, error FROM monitor_checks WHERE monitor_id=$1 AND org_id=$2 AND checked_at BETWEEN $3 AND $4 ORDER BY checked_at ASC LIMIT 20`,
+      db.query(`SELECT checked_at, ok, latency, status_code, error FROM monitor_checks WHERE monitor_id=$1 AND org_id=$2 AND checked_at BETWEEN $3 AND $4 ORDER BY checked_at ASC LIMIT 20`,
         [eiSnap["monitor_id"], orgId, eiSnap["started_at"], eiSnap["resolved_at"] ?? new Date().toISOString()]),
-      pool.query(`SELECT type, severity, message, triggered_at, read_at FROM alert_events WHERE monitor_id=$1 AND org_id=$2 AND triggered_at >= $3 ORDER BY triggered_at ASC LIMIT 10`,
+      db.query(`SELECT type, severity, message, triggered_at, read_at FROM alert_events WHERE monitor_id=$1 AND org_id=$2 AND triggered_at >= $3 ORDER BY triggered_at ASC LIMIT 10`,
         [eiSnap["monitor_id"], orgId, eiSnap["started_at"]]),
     ]);
     const eiMonRow = eiMon.status === "fulfilled" ? (eiMon.value.rows[0] as Record<string, unknown> | undefined) : undefined;
@@ -2929,7 +2881,7 @@ async function dispatchTool(
     const ciMetrics = (args["metrics"] as string[] | undefined) ?? ["duration", "frequency", "type", "causes", "impact"];
 
     const ciRows = await Promise.allSettled(
-      ciIds.map(id => pool.query(
+      ciIds.map(id => db.query(
         `SELECT mi.id, mi.monitor_id, mi.started_at, mi.resolved_at, mi.duration_s, mi.error,
                 m.name AS monitor_name, m.url, m.is_critical, m.uptime
            FROM monitor_incidents mi JOIN monitors m ON m.id=mi.monitor_id AND m.org_id=mi.org_id
@@ -2974,12 +2926,12 @@ async function dispatchTool(
   if (name2 === "acknowledge_incident") {
     const aiId   = args["incident_id"] as string;
     const aiNote = (args["note"] as string | undefined) ?? null;
-    const aiSnap = await snapIncident(aiId, orgId, pool);
+    const aiSnap = await snapIncident(aiId, orgId, db);
     if (!aiSnap) return { toolCallId: logId, toolName: name2, ok: false,
       content: `Incident ${aiId} introuvable.`, actionLogId: logId };
 
     // Mark associated alert_events as read
-    const aiAckR = await pool.query(
+    const aiAckR = await db.query(
       `UPDATE alert_events SET read_at=NOW() WHERE org_id=$1 AND monitor_id=$2 AND triggered_at >= $3 AND read_at IS NULL`,
       [orgId, aiSnap["monitor_id"], aiSnap["started_at"]]
     );
@@ -3000,14 +2952,14 @@ async function dispatchTool(
   if (name2 === "resolve_incident") {
     const riId   = args["incident_id"]     as string;
     const riNote = (args["resolution_note"] as string | undefined) ?? null;
-    const riSnap = await snapIncident(riId, orgId, pool);
+    const riSnap = await snapIncident(riId, orgId, db);
     if (!riSnap) return { toolCallId: logId, toolName: name2, ok: false,
       content: `Incident ${riId} introuvable.`, actionLogId: logId };
     if (riSnap["resolved_at"]) return { toolCallId: logId, toolName: name2, ok: false,
       content: `L'incident [${riId}] est déjà résolu (${String(riSnap["resolved_at"]).slice(0, 16)}).`, actionLogId: logId };
 
     const riDurationS = Math.round((Date.now() - new Date(riSnap["started_at"] as string).getTime()) / 1000);
-    await pool.query(
+    await db.query(
       `UPDATE monitor_incidents SET resolved_at=NOW(), duration_s=$1 WHERE id=$2 AND org_id=$3`,
       [riDurationS, riId, orgId]
     );
@@ -3029,12 +2981,12 @@ async function dispatchTool(
     const cmiId    = args["incident_id"]   as string;
     const cmiTypes = (args["mission_types"] as string[] | undefined) ?? ["investigation", "correction", "verification", "suivi"];
     const cmiAssignee = (args["assignee_id"] as string | undefined) ?? null;
-    const cmiSnap  = await snapIncident(cmiId, orgId, pool);
+    const cmiSnap  = await snapIncident(cmiId, orgId, db);
     if (!cmiSnap) return { toolCallId: logId, toolName: name2, ok: false,
       content: `Incident ${cmiId} introuvable.`, actionLogId: logId };
 
     // Fetch monitor name for mission titles
-    const cmiMonR = await pool.query(`SELECT name, url FROM monitors WHERE id=$1 AND org_id=$2`, [cmiSnap["monitor_id"], orgId]);
+    const cmiMonR = await db.query(`SELECT name, url FROM monitors WHERE id=$1 AND org_id=$2`, [cmiSnap["monitor_id"], orgId]);
     const cmiMon  = (cmiMonR.rows[0] as Record<string, unknown> | undefined) ?? {};
     const cmiSite = (cmiMon["name"] as string) || (cmiMon["url"] as string) || "site";
 
@@ -3058,7 +3010,7 @@ async function dispatchTool(
       const def = cmiMissionDefs[mType];
       if (!def) continue;
       const mId = `m_inc${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-      await pool.query(
+      await db.query(
         `INSERT INTO missions (id, org_id, title, description, status, priority, assigned_to, created_by, created_at, updated_at)
          VALUES ($1,$2,$3,$4,'pending',$5,$6,$7,NOW(),NOW()) ON CONFLICT (id) DO NOTHING`,
         [mId, orgId, def.title, def.description, def.priority, cmiAssignee, userId]
@@ -3090,8 +3042,8 @@ async function dispatchTool(
     const omFocus = (args["focus"] as string | undefined) ?? "all";
 
     const [omMonitors, omIncidents] = await Promise.allSettled([
-      pool.query(`SELECT id, name, url, status, uptime, latency, frequency, enabled, is_critical, last_check FROM monitors WHERE org_id=$1 ORDER BY frequency ASC`, [orgId]),
-      pool.query(`SELECT monitor_id, COUNT(*) AS incident_count, AVG(duration_s) AS avg_duration
+      db.query(`SELECT id, name, url, status, uptime, latency, frequency, enabled, is_critical, last_check FROM monitors WHERE org_id=$1 ORDER BY frequency ASC`, [orgId]),
+      db.query(`SELECT monitor_id, COUNT(*) AS incident_count, AVG(duration_s) AS avg_duration
                     FROM monitor_incidents WHERE org_id=$1 AND started_at >= NOW() - '30 days'::interval
                    GROUP BY monitor_id`, [orgId]),
     ]);
@@ -3169,7 +3121,7 @@ async function dispatchTool(
 
     let cfSnap: Record<string, unknown> | null = null;
     if (cfMonId) {
-      cfSnap = await snapMonitor(cfMonId, orgId, pool);
+      cfSnap = await snapMonitor(cfMonId, orgId, db);
       if (!cfSnap) return { toolCallId: logId, toolName: name2, ok: false,
         content: `Monitor ${cfMonId} introuvable.`, actionLogId: logId };
     } else {
@@ -3195,13 +3147,13 @@ async function dispatchTool(
       if (!cfSets.length) return { toolCallId: logId, toolName: name2, ok: false,
         content: "Aucun champ à mettre à jour.", actionLogId: logId };
       cfSets.push("updated_at=NOW()");
-      await pool.query(`UPDATE monitors SET ${cfSets.join(", ")} WHERE org_id=$1 AND id=$2`, cfVals);
+      await db.query(`UPDATE monitors SET ${cfSets.join(", ")} WHERE org_id=$1 AND id=$2`, cfVals);
       cfResultId = cfMonId;
       cfAction   = "mis à jour";
     } else {
       // INSERT new monitor
       cfResultId = `mon${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-      const cfInsertResult = await pool.query(
+      const cfInsertResult = await db.query(
         `INSERT INTO monitors (id, org_id, name, url, status, uptime, latency, frequency, enabled, is_critical, alert_email, alert_phone, created_at, updated_at)
          VALUES ($1,$2,$3,$4,'unknown',100,0,$5,true,$6,$7,$8,NOW(),NOW())
          RETURNING id`,
@@ -3234,13 +3186,13 @@ async function dispatchTool(
   if (name2 === "suspend_monitor") {
     const susId     = args["monitor_id"] as string;
     const susReason = (args["reason"] as string | undefined) ?? null;
-    const susSnap   = await snapMonitor(susId, orgId, pool);
+    const susSnap   = await snapMonitor(susId, orgId, db);
     if (!susSnap) return { toolCallId: logId, toolName: name2, ok: false,
       content: `Monitor ${susId} introuvable.`, actionLogId: logId };
     if (susSnap["enabled"] === false) return { toolCallId: logId, toolName: name2, ok: false,
       content: `Le monitor [${susId}] "${susSnap["name"]}" est déjà suspendu.`, actionLogId: logId };
 
-    await pool.query(`UPDATE monitors SET enabled=false, updated_at=NOW() WHERE id=$1 AND org_id=$2`, [susId, orgId]);
+    await db.query(`UPDATE monitors SET enabled=false, updated_at=NOW() WHERE id=$1 AND org_id=$2`, [susId, orgId]);
     await logActionLog({ id: logId, orgId, userId, conversationId, provider, model,
       tool: name2, args, confirmationLevel: "preview", result: "ok",
       snapshot: susSnap, versionAfter: new Date().toISOString(), durationMs: Date.now() - t0 });
@@ -3255,13 +3207,13 @@ async function dispatchTool(
   // ── resume_monitor ────────────────────────────────────────────────────────
   if (name2 === "resume_monitor") {
     const resId   = args["monitor_id"] as string;
-    const resSnap = await snapMonitor(resId, orgId, pool);
+    const resSnap = await snapMonitor(resId, orgId, db);
     if (!resSnap) return { toolCallId: logId, toolName: name2, ok: false,
       content: `Monitor ${resId} introuvable.`, actionLogId: logId };
     if (resSnap["enabled"] !== false) return { toolCallId: logId, toolName: name2, ok: false,
       content: `Le monitor [${resId}] "${resSnap["name"]}" est déjà actif.`, actionLogId: logId };
 
-    await pool.query(`UPDATE monitors SET enabled=true, updated_at=NOW() WHERE id=$1 AND org_id=$2`, [resId, orgId]);
+    await db.query(`UPDATE monitors SET enabled=true, updated_at=NOW() WHERE id=$1 AND org_id=$2`, [resId, orgId]);
     await logActionLog({ id: logId, orgId, userId, conversationId, provider, model,
       tool: name2, args, confirmationLevel: "preview", result: "ok",
       snapshot: resSnap, versionAfter: new Date().toISOString(), durationMs: Date.now() - t0 });
@@ -3277,16 +3229,16 @@ async function dispatchTool(
   if (name2 === "delete_monitor") {
     const delId    = args["monitor_id"] as string;
     const delForce = (args["force"]     as boolean | undefined) ?? false;
-    const delSnap  = await snapMonitor(delId, orgId, pool);
+    const delSnap  = await snapMonitor(delId, orgId, db);
     if (!delSnap) return { toolCallId: logId, toolName: name2, ok: false,
       content: `Monitor ${delId} introuvable.`, actionLogId: logId };
 
     // Protection checks
     if (!delForce) {
       const [delMissions, delAlerts, delActiveIncs] = await Promise.allSettled([
-        pool.query(`SELECT COUNT(*) AS cnt FROM missions WHERE org_id=$1 AND title ILIKE $2`, [orgId, `%${delId}%`]),
-        pool.query(`SELECT COUNT(*) AS cnt FROM alert_events WHERE org_id=$1 AND monitor_id=$2 AND read_at IS NULL AND resolved_at IS NULL`, [orgId, delId]),
-        pool.query(`SELECT COUNT(*) AS cnt FROM monitor_incidents WHERE org_id=$1 AND monitor_id=$2 AND resolved_at IS NULL`, [orgId, delId]),
+        db.query(`SELECT COUNT(*) AS cnt FROM missions WHERE org_id=$1 AND title ILIKE $2`, [orgId, `%${delId}%`]),
+        db.query(`SELECT COUNT(*) AS cnt FROM alert_events WHERE org_id=$1 AND monitor_id=$2 AND read_at IS NULL AND resolved_at IS NULL`, [orgId, delId]),
+        db.query(`SELECT COUNT(*) AS cnt FROM monitor_incidents WHERE org_id=$1 AND monitor_id=$2 AND resolved_at IS NULL`, [orgId, delId]),
       ]);
       const mCount = Number((delMissions.status === "fulfilled" ? delMissions.value.rows[0] : { cnt: 0 })?.["cnt"] ?? 0);
       const aCount = Number((delAlerts.status   === "fulfilled" ? delAlerts.value.rows[0]   : { cnt: 0 })?.["cnt"] ?? 0);
@@ -3300,7 +3252,7 @@ async function dispatchTool(
         actionLogId: logId };
     }
 
-    await pool.query(`DELETE FROM monitors WHERE id=$1 AND org_id=$2`, [delId, orgId]);
+    await db.query(`DELETE FROM monitors WHERE id=$1 AND org_id=$2`, [delId, orgId]);
     await logActionLog({ id: logId, orgId, userId, conversationId, provider, model,
       tool: name2, args, confirmationLevel: "full", result: "ok",
       snapshot: delSnap, versionAfter: null, durationMs: Date.now() - t0 });
@@ -3473,7 +3425,7 @@ async function dispatchTool(
   // ── list_competitors ─────────────────────────────────────────────────────
   if (name === "list_competitors") {
     const limit = Math.min((args["limit"] as number) ?? 10, 30);
-    const r = await pool.query(
+    const r = await db.query(
       `SELECT id, name, url, domain_rating, keywords, threat_level, created_at
        FROM competitors WHERE org_id = $1 ORDER BY domain_rating DESC NULLS LAST LIMIT $2`,
       [orgId, limit]
@@ -3501,13 +3453,13 @@ async function dispatchTool(
     const url = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`;
     const { randomUUID } = await import("node:crypto");
     const id = `comp_${randomUUID()}`;
-    await pool.query(
+    await db.query(
       `INSERT INTO competitors (id, name, url, domain_rating, keywords, traffic, threat_level, delta, org_id, data_status, data_provider, created_at)
        VALUES ($1,$2,$3,0,0,0,$4,0,$5,'pending','AI',NOW())`,
       [id, rawName, url, threat, orgId]
     );
     // Fail-closed verify
-    const verify = await pool.query(`SELECT id, name, url FROM competitors WHERE id = $1 AND org_id = $2`, [id, orgId]);
+    const verify = await db.query(`SELECT id, name, url FROM competitors WHERE id = $1 AND org_id = $2`, [id, orgId]);
     if (!verify.rows[0]) {
       await logActionLog({ id: logId, orgId, userId, conversationId, provider, model,
         tool: name, args, confirmationLevel: toolDef.confirmationLevel, result: "error",
@@ -3528,13 +3480,13 @@ async function dispatchTool(
   // ── delete_competitor ─────────────────────────────────────────────────────
   if (name === "delete_competitor") {
     const compId = (args["id"] as string).trim();
-    const snap = await pool.query(`SELECT id, name FROM competitors WHERE id = $1 AND org_id = $2`, [compId, orgId]);
+    const snap = await db.query(`SELECT id, name FROM competitors WHERE id = $1 AND org_id = $2`, [compId, orgId]);
     if (!snap.rows[0]) {
       return { toolCallId: logId, toolName: name, ok: false,
         content: `Concurrent ID "${compId}" introuvable dans votre organisation.`, actionLogId: logId };
     }
     const compName = String(snap.rows[0]["name"] ?? compId);
-    await pool.query(`DELETE FROM competitors WHERE id = $1 AND org_id = $2`, [compId, orgId]);
+    await db.query(`DELETE FROM competitors WHERE id = $1 AND org_id = $2`, [compId, orgId]);
     store.logActivity({ type: "alert", label: `[IA] Concurrent supprimé : ${compName}`, targetId: compId, targetType: "competitor", orgId }).catch(() => {});
     await logActionLog({ id: logId, orgId, userId, conversationId, provider, model,
       tool: name, args, confirmationLevel: toolDef.confirmationLevel, result: "ok",
@@ -3556,7 +3508,7 @@ async function dispatchTool(
     if (maxPos !== undefined) { sql += ` AND current_position <= $${p++}`; params.push(maxPos); }
     sql += ` ORDER BY search_volume DESC NULLS LAST, current_position ASC NULLS LAST LIMIT $${p}`;
     params.push(limit);
-    const r = await pool.query(sql, params);
+    const r = await db.query(sql, params);
     await logActionLog({ id: logId, orgId, userId, conversationId, provider, model,
       tool: name, args, confirmationLevel: toolDef.confirmationLevel, result: "ok", durationMs: Date.now() - t0 });
     if (r.rows.length === 0) {
@@ -3575,7 +3527,7 @@ async function dispatchTool(
     const keyword = (args["keyword"] as string).trim();
     const tag   = (args["tag"] as string | undefined) ?? null;
     const kwId  = "kw" + Date.now();
-    const r = await pool.query(
+    const r = await db.query(
       `INSERT INTO tracked_keywords
          (id, org_id, keyword, current_position, prev_position, search_volume, difficulty,
           tag, active, device, location, language, created_at, updated_at)
@@ -3587,7 +3539,7 @@ async function dispatchTool(
     // Fail-closed: if ON CONFLICT DO NOTHING fired, find existing row
     let createdId = r.rows[0]?.["id"];
     if (!createdId) {
-      const existing = await pool.query(
+      const existing = await db.query(
         `SELECT id, keyword FROM tracked_keywords WHERE org_id = $1 AND keyword = $2 AND device='desktop' AND location='France' AND active=true LIMIT 1`,
         [orgId, keyword]
       );
@@ -3615,13 +3567,13 @@ async function dispatchTool(
   if (name === "remove_keyword") {
     const kwId      = (args["id"] as string).trim();
     const kwLabel   = (args["keyword"] as string | undefined) ?? kwId;
-    const snapKw    = await pool.query(`SELECT id, keyword FROM tracked_keywords WHERE id = $1 AND org_id = $2 AND active=true`, [kwId, orgId]);
+    const snapKw    = await db.query(`SELECT id, keyword FROM tracked_keywords WHERE id = $1 AND org_id = $2 AND active=true`, [kwId, orgId]);
     if (!snapKw.rows[0]) {
       return { toolCallId: logId, toolName: name, ok: false,
         content: `Mot-clé ID "${kwId}" introuvable ou déjà inactif.`, actionLogId: logId };
     }
     const kwName = String(snapKw.rows[0]["keyword"] ?? kwLabel);
-    await pool.query(`UPDATE tracked_keywords SET active=false, updated_at=NOW() WHERE id=$1 AND org_id=$2`, [kwId, orgId]);
+    await db.query(`UPDATE tracked_keywords SET active=false, updated_at=NOW() WHERE id=$1 AND org_id=$2`, [kwId, orgId]);
     store.logActivity({ type: "audit", label: `[IA] Keyword retiré : ${kwName}`, targetId: kwId, targetType: "keyword", orgId }).catch(() => {});
     await logActionLog({ id: logId, orgId, userId, conversationId, provider, model,
       tool: name, args, confirmationLevel: toolDef.confirmationLevel, result: "ok",
@@ -3633,7 +3585,7 @@ async function dispatchTool(
   // ── list_reports ──────────────────────────────────────────────────────────
   if (name === "list_reports") {
     const limit = Math.min((args["limit"] as number) ?? 10, 30);
-    const r = await pool.query(
+    const r = await db.query(
       `SELECT id, name, type, date, pages, shared, created_at
        FROM reports WHERE org_id = $1 ORDER BY created_at DESC LIMIT $2`,
       [orgId, limit]

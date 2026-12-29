@@ -1,5 +1,6 @@
 import { webhookUrlError } from "../lib/webhook-url.js";
 import { safeOutboundFetch, publicOutboundError } from "../lib/safe-outbound-fetch.js";
+import { newId } from "../lib/ids.js";
 import { Router, type Request, type RequestHandler } from "express";
 import { safeErrMsg } from "../lib/safe-error.js";
 import crypto from "crypto";
@@ -12,6 +13,7 @@ import {
 import { logger } from "../lib/logger.js";
 import { EMITTED_EVENTS, findUnsupportedEvents, normalizeAutomationEvent } from "../services/automation-capabilities.js";
 import { pool } from "@workspace/db";
+import { requestExecutor } from "../lib/rls-misc-db.js";
 
 const router = Router();
 
@@ -30,7 +32,7 @@ const orgPlan = async (req: Request): Promise<string> => {
   if (!id || id === "default") return "standard";
   try {
     const { loadBillingContext } = await import("../services/billing-context.js");
-    const ctx = await loadBillingContext(id);
+    const ctx = await loadBillingContext(id, requestExecutor(req));
     return String(ctx?.plan ?? "standard").toLowerCase();
   } catch {
     return "standard";
@@ -84,8 +86,10 @@ router.get("/integrations/stats", async (req, res) => {
 // ── GET /api/integrations/templates ────────────────────────────────────────────
 router.get("/integrations/templates", async (_req, res) => {
   try {
-    // automation_templates are global (org_id='default'); use pool to bypass per-org RLS
-    const r = await pool.query(`SELECT * FROM automation_templates WHERE active=true ORDER BY popularity DESC`);
+    // Catalogue GLOBAL (org_id='default') en lecture seule : lecture privilegiee a dessein (la RLS ne montrerait
+    // que les lignes de l'organisation courante), BORNEE aux lignes globales pour ne jamais exposer un
+    // modele propre a une autre organisation.
+    const r = await pool.query(`SELECT * FROM automation_templates WHERE active=true AND COALESCE(org_id,'default')='default' ORDER BY popularity DESC`);
     res.json({ templates: r.rows, count: r.rows.length });
   } catch {
     res.json({ templates: [], count: 0 });
@@ -397,7 +401,7 @@ router.post("/integrations/incoming-webhooks", async (req, res) => {
   };
   if (!name) { res.status(400).json({ error: "name requis" }); return; }
   const token = crypto.randomBytes(24).toString("hex");
-  const id = `iw_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const id = newId("iw");
   try {
     const r = await db(req)(
       `INSERT INTO incoming_webhooks (id, org_id, name, token, source, action, action_config, active)

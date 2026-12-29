@@ -22,26 +22,17 @@ let existingProperty: { property_id: string; property_name: string } | null = nu
 // ─── Mock DB ──────────────────────────────────────────────────────────────────
 vi.mock("@workspace/db", () => ({
   pool: {
-    connect: vi.fn(async () => ({
-      query: vi.fn(async (sql: string, params?: unknown[]) => {
-        if (sql.includes("INSERT INTO ga4_properties") || sql.includes("ON CONFLICT (org_id)")) {
-          storedRows.push({
-            id:            String(params?.[0]),
-            org_id:        String(params?.[1]),
-            property_id:   String(params?.[2]),
-            property_name: String(params?.[3]),
-            is_active:     true,
-          });
-          return { rows: [] };
-        }
-        if (sql.includes("SELECT property_id") && sql.includes("ga4_properties")) {
-          return { rows: existingProperty ? [existingProperty] : [] };
-        }
+    query: vi.fn(async (sql: string, params?: unknown[]) => {
+      if (sql.includes("INSERT INTO ga4_properties") || sql.includes("ON CONFLICT (org_id)")) {
+        storedRows.push({
+          id:            String(params?.[0]),
+          org_id:        String(params?.[1]),
+          property_id:   String(params?.[2]),
+          property_name: String(params?.[3]),
+          is_active:     true,
+        });
         return { rows: [] };
-      }),
-      release: vi.fn(),
-    })),
-    query: vi.fn(async (sql: string) => {
+      }
       if (sql.includes("SELECT property_id") && sql.includes("ga4_properties")) {
         return { rows: existingProperty ? [existingProperty] : [] };
       }

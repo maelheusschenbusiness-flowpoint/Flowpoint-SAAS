@@ -24,6 +24,22 @@ const {
 
 vi.mock("@workspace/db", () => ({
   pool: { connect: poolConnectMock, query: vi.fn() },
+  // Simulation fidele de withOrgDb : BEGIN, callback, COMMIT (ROLLBACK si erreur), release. Les assertions sur
+  // BEGIN/COMMIT/ROLLBACK et sur la liberation du client restent donc celles de la transaction reelle.
+  withOrgDb: async (_orgId: string, cb: (c: unknown) => Promise<unknown>) => {
+    const c = (await poolConnectMock()) as { query: (s: string) => Promise<unknown>; release: () => void };
+    try {
+      await c.query("BEGIN");
+      const r = await cb(c);
+      await c.query("COMMIT");
+      return r;
+    } catch (e) {
+      await c.query("ROLLBACK").catch(() => undefined);
+      throw e;
+    } finally {
+      c.release();
+    }
+  },
   db: {},
   eq: vi.fn(),
   desc: vi.fn(),

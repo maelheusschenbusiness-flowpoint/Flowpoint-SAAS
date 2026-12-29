@@ -1,5 +1,6 @@
 import { pool } from "@workspace/db";
 import { logger } from "../lib/logger.js";
+import { ensureCheckoutPostTokensSchema } from "./init-checkout-post-tokens.js";
 
 // Structural type matching pg.PoolClient — avoids importing "pg" directly
 // (pg lives in @workspace/db's private node_modules and is not hoisted).
@@ -2124,6 +2125,10 @@ export async function initDataTables(): Promise<void> {
     await run(client, `ALTER TABLE pending_signups ADD COLUMN IF NOT EXISTS stripe_customer_id TEXT`);
     // Conversion B: opaque lead id carried from the outreach email to the organization.
     await run(client, `ALTER TABLE pending_signups ADD COLUMN IF NOT EXISTS fp_lid TEXT`);
+    // Langue choisie à l'inscription (liste fermée de fp-locale.js), recopiée à l'activation dans
+    // user_prefs.settings.language. Nullable et additive : les lignes existantes restent intactes.
+    // (À reprendre dans une migration numérotée par la branche claude/mig-reconcile ; garde IF NOT EXISTS.)
+    await run(client, `ALTER TABLE pending_signups ADD COLUMN IF NOT EXISTS language TEXT`);
     await run(client, `ALTER TABLE organizations   ADD COLUMN IF NOT EXISTS fp_lid TEXT`);
 
     // ── Deduplicate & purge before creating unique index ──────────────────────
@@ -3976,30 +3981,33 @@ export async function initDataTables(): Promise<void> {
     // and the IF NOT EXISTS on CREATE POLICY.
     await run(client, `ALTER TABLE public.sellers ENABLE ROW LEVEL SECURITY`);
     await run(client, `ALTER TABLE public.seller_commissions ENABLE ROW LEVEL SECURITY`);
-    await run(client, `
-      DO $$ BEGIN
-        IF NOT EXISTS (
-          SELECT 1 FROM pg_policies
-          WHERE schemaname='public' AND tablename='sellers' AND policyname='sellers_app_user_all'
-        ) THEN
-          CREATE POLICY sellers_app_user_all ON public.sellers
-            FOR ALL TO app_user USING (true) WITH CHECK (true);
-        END IF;
-      END $$`);
-    await run(client, `
-      DO $$ BEGIN
-        IF NOT EXISTS (
-          SELECT 1 FROM pg_policies
-          WHERE schemaname='public' AND tablename='seller_commissions' AND policyname='seller_commissions_app_user_all'
-        ) THEN
-          CREATE POLICY seller_commissions_app_user_all ON public.seller_commissions
-            FOR ALL TO app_user USING (true) WITH CHECK (true);
-        END IF;
-      END $$`);
+    // Moindre privilege : sellers / seller_commissions / seller_financial_ledger ne sont lus
+    // que par le pool prive (admin, webhooks Stripe, attribution). L'ancienne politique
+    // `FOR ALL TO app_user USING (true)` ouvrait toutes les lignes a tout app_user : elle
+    // n'est plus creee et ensureRlsCoveragePolicies la supprime des bases existantes.
     await run(client, `
       ALTER TABLE public.seller_commissions
         ALTER COLUMN commission_rate_bps SET DEFAULT 3500
     `);
+
+    // ── checkout_post_tokens — jeton de premiere session apres paiement ───────
+    // Schema et policies d'isolation poses ensemble, AVANT le durcissement RLS
+    // et l'audit d'isolation de migrate (voir init-checkout-post-tokens.ts).
+    await ensureCheckoutPostTokensSchema(client);
+
+    // ── inbound_webhook_deliveries — anti-rejeu des webhooks entrants Slack / GitHub ──
+    // Additive, idempotente, sans org_id ni donnee personnelle (voir inbound-webhook-signature.ts).
+    // RLS active, acces reserve a app_user (le superuser du pool la contourne) : jamais lisible via PostgREST.
+    await run(client, `
+      CREATE TABLE IF NOT EXISTS inbound_webhook_deliveries (
+        delivery_id TEXT        PRIMARY KEY,
+        expires_at  TIMESTAMPTZ NOT NULL
+      )`);
+    await run(client, `CREATE INDEX IF NOT EXISTS inbound_webhook_deliveries_exp_idx ON inbound_webhook_deliveries(expires_at)`);
+    await run(client, `ALTER TABLE inbound_webhook_deliveries ENABLE ROW LEVEL SECURITY`);
+    // Aucune politique pour app_user (deny-all) : seul le pool prive y accede (services/inbound-webhook-signature.ts).
+    // Une ancienne politique `inbound_webhook_deliveries_app_user_all USING (true)` est retiree par
+    // ensureRlsCoveragePolicies au demarrage (moindre privilege) ; `migrate` ne supprime rien.
 
     logger.info("[init-data-tables] all tables, schema_migrations, missing-production-tables, P0-5 ALTERs, P1-2 type fixes done");
   } catch (err) {

@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Reprise Radar · FlowPoint TEST</title>
+<style>
+:root{color-scheme:light dark;font:16px/1.6 system-ui,sans-serif;--accent:#356af0;background:light-dark(#eff3fa,#0e1320);color:light-dark(#1d2939,#e8eefb)}
+*{box-sizing:border-box}main{max-width:620px;margin:9vh auto;padding:32px;background:light-dark(white,#171e2e);border:1px solid light-dark(#dce4f2,#303a50);border-radius:18px;box-shadow:0 12px 40px #0001}
+header{display:flex;align-items:center;justify-content:space-between;font-weight:700;color:var(--accent)}header span{font-size:.8rem;color:inherit}h1{font-size:clamp(1.45rem,4vw,2rem);line-height:1.2;margin:26px 0 12px}p{margin:0 0 16px}.amount{font-size:2.1rem;font-weight:750;letter-spacing:-.04em}.panel{padding:18px;border-radius:12px;background:light-dark(#f3f6fc,#222b3d);margin:18px 0}
+button,a.action{display:inline-block;width:100%;padding:13px;border:0;border-radius:10px;background:var(--accent);color:white;font:inherit;font-weight:650;text-align:center;text-decoration:none;cursor:pointer}button:disabled{opacity:.55;cursor:wait}a{color:light-dark(#2453c6,#94b6ff)}small{display:block;color:light-dark(#52647c,#aab8d2);margin-top:14px}footer{margin-top:20px;text-align:center}
+@media(max-width:680px){main{margin:14px;padding:22px}}[hidden]{display:none!important}
+</style>
+</head>
+<body><main>
+<header>FlowPoint <span>ENVIRONNEMENT TEST</span></header>
+<h1>SEO Content Decay Radar</h1>
+<p>Retrouver votre achat de test et vérifier son renouvellement. Ce parcours ne demande aucun nouveau paiement.</p>
+<div class="panel" role="status" aria-live="polite">
+<div class="amount" id="amount" hidden>12,00 € TEST</div>
+<p id="status">Recherche du paiement dans votre organisation…</p>
+<p id="renewal" hidden></p>
+</div>
+<button id="action" hidden></button>
+<a class="action" id="login" href="/login.html" hidden>Se connecter au compte de test</a>
+<small>La carte de test, si nécessaire, est autorisée sur la page sécurisée Stripe pour le prochain renouvellement. Aucun identifiant Stripe ni secret n'est affiché ici.</small>
+<footer><a href="/dashboard.html">Retour au tableau de bord</a></footer>
+</main><script>
+(function(){
+"use strict";
+const status = document.getElementById("status"), amount = document.getElementById("amount"),
+renewal = document.getElementById("renewal"), action = document.getElementById("action"), login = document.getElementById("login");
+const endpoint = "/api/billing/test-addon-recovery";
+if (location.origin !== "https://flowpoint-test-fra.onrender.com") {
+  status.textContent = "Cette page est exclusivement réservée au service TEST."; return;
+}
+const incoming = new URLSearchParams(location.search).get("session_id");
+if(incoming){
+  try{sessionStorage.setItem("fp_radar_recovery_session",incoming);}catch(e){}
+  history.replaceState(null,"",location.pathname);
+}
+let sessionId = incoming;
+try{sessionId = sessionId || sessionStorage.getItem("fp_radar_recovery_session");}catch(e){}
+function date(s){return new Date(s*1000).toLocaleString("fr-BE",{timeZone:"Europe/Brussels",dateStyle:"medium",timeStyle:"short"});}
+async function api(path, body){
+  const headers = {"Accept":"application/json"};
+  let token;try{token=sessionStorage.getItem("fp_session_token");}catch(e){}
+  if(token)headers.Authorization="Bearer "+token;
+  if(body)headers["Content-Type"]="application/json";
+  const r=await fetch(endpoint+path,{method:body?"POST":"GET",headers,credentials:"same-origin",cache:"no-store",body:body?JSON.stringify(body):undefined});
+  let data;try{data=await r.json();}catch(e){data={};}
+  if(!r.ok){const e=new Error(data.error||"recovery_unavailable");e.http=r.status;throw e;}return data;
+}
+function error(e){
+  action.hidden=true;
+  if(e.http===401||e.message==="owner_session_required"){status.textContent="Connectez-vous avec le propriétaire de l’organisation ayant réalisé l’achat.";login.hidden=false;}
+  else if(e.message==="recovery_wait_for_original_attempt"){status.textContent="La première tentative doit être définitivement terminée. Revenez après l’heure indiquée.";}
+  else if(e.message==="recovery_claim_needs_review"){status.textContent="Une tentative de reprise existe déjà. Aucun nouvel abonnement n’a été créé par cette requête. Une vérification manuelle est nécessaire.";}
+  else {status.textContent="La reprise n’a pas pu être confirmée. Ne payez pas de nouveau. Une vérification manuelle est nécessaire.";}
+}
+function button(label, fn){action.hidden=false;action.disabled=false;action.textContent=label;action.onclick=async()=>{action.disabled=true;try{await fn();}catch(e){error(e);}};}
+async function complete(){
+  const data=await api("/complete",{confirm:true,sessionId:sessionId||undefined});
+  if(data.status!=="verified")throw new Error("unverified");
+  try{sessionStorage.removeItem("fp_radar_recovery_session");}catch(e){}
+  action.hidden=true;amount.hidden=false;
+  status.textContent="Paiement d’origine et abonnement de renouvellement vérifiés. Radar est activé.";
+  renewal.hidden=false;renewal.textContent="Prochain renouvellement TEST : "+date(data.renewalAt)+".";
+}
+async function inspect(){
+  const data=await api("");
+  if(data.status==="no_payment"){status.textContent="Aucun achat Radar éligible trouvé pour cette organisation. Ne lancez pas un autre paiement.";return;}
+  amount.hidden=false;renewal.hidden=false;renewal.textContent="Renouvellement prévu : "+date(data.renewalAt)+".";
+  if(data.status==="renewal_found"){status.textContent="Le paiement et son renouvellement existent. Réconciliez l’accès sans nouveau débit.";button("Vérifier et réconcilier l’accès",complete);}
+  else if(data.status==="wait"){status.textContent="Paiement d’origine vérifié. Par sécurité, la reprise sera possible à partir du "+date(data.eligibleAt)+".";button("Actualiser",inspect);}
+  else if(data.status==="setup_required"&&sessionId){status.textContent="Terminez la vérification de l’autorisation de carte et du renouvellement.";button("Vérifier et terminer la reprise",complete);}
+  else if(data.status==="setup_required"){status.textContent="Paiement d’origine vérifié. Aucun renouvellement associé n’a été trouvé. Autorisez une carte TEST pour les échéances suivantes, sans repayer les 12 €.";button("Autoriser une carte TEST sans paiement",async()=>{const d=await api("/setup",{confirm:true});if(typeof d.url!=="string"||!d.url.startsWith("https://checkout.stripe.com/"))throw new Error("invalid_url");location.assign(d.url);});}
+  else throw new Error("unverified");
+}
+inspect().catch(error);
+})();
+</script></body></html>

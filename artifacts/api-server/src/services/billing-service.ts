@@ -1,4 +1,4 @@
-import { getStripeKey as getResolvedStripeKey } from "./stripe-factory.js";
+import { getStripeKey as getResolvedStripeKey, createStripeClient, isStripeTestMode } from "./stripe-factory.js";
 import { pool } from "@workspace/db";
 import { store } from "./store.js";
 import { logger } from "../lib/logger.js";
@@ -499,8 +499,8 @@ export async function getSubscriptionAnalytics(orgId = "default") {
 export async function startTrial(plan: string = "pro", days: number = 14, orgId = "default") {
   const stripeKey = getResolvedStripeKey();
   if (!stripeKey) {
-    if (process.env["NODE_ENV"] === "production") {
-      throw new Error("STRIPE_LIVE_API_KEY is required in production — cannot activate trial");
+    if (process.env["NODE_ENV"] === "production" || isStripeTestMode()) {
+      throw new Error("Stripe key for the selected mode is required — cannot activate trial");
     }
     const trialEnd = new Date(Date.now() + days * 86400000).toISOString();
     store.broadcastPlanUpdate(plan, orgId);
@@ -509,11 +509,13 @@ export async function startTrial(plan: string = "pro", days: number = 14, orgId 
   }
 
   try {
-    const { default: Stripe } = await import("stripe");
-    const stripe = new Stripe(stripeKey, { apiVersion: "2026-04-22.dahlia" });
+    const stripe = await createStripeClient(stripeKey);
 
     const planPriceId = getPlanPriceId(plan, stripeKey); // prix du mode de la cle uniquement
     if (!planPriceId) {
+      if (isStripeTestMode()) {
+        throw new Error(`No test-mode Stripe price configured for plan: ${plan}`);
+      }
       const trialEnd = new Date(Date.now() + days * 86400000).toISOString();
       store.broadcastPlanUpdate(plan, orgId);
       return { ok: true, trialEndsAt: trialEnd, plan, noPrice: true };
@@ -566,7 +568,7 @@ export async function validateCoupon(code: string): Promise<{
 }> {
   const stripeKey = getResolvedStripeKey();
   if (!stripeKey) {
-    if (process.env["NODE_ENV"] === "production") {
+    if (process.env["NODE_ENV"] === "production" || isStripeTestMode()) {
       return { valid: false, error: "Payment service not configured" };
     }
     if (code === "FLOWPOINT20") return { valid: true, discount: 20, type: "percent", name: "Demo coupon (dev)", mock: true };
@@ -574,8 +576,7 @@ export async function validateCoupon(code: string): Promise<{
   }
 
   try {
-    const { default: Stripe } = await import("stripe");
-    const stripe = new Stripe(stripeKey, { apiVersion: "2026-04-22.dahlia" });
+    const stripe = await createStripeClient(stripeKey);
     const coupon = await stripe.coupons.retrieve(code);
 
     if (!coupon.valid) return { valid: false, error: "Code expiré ou invalide" };
@@ -618,12 +619,23 @@ export async function getInvoices(limit: number = 20, stripeCustomerId?: string)
   }
 
   try {
-    const { default: Stripe } = await import("stripe");
-    const stripe = new Stripe(stripeKey, { apiVersion: "2026-04-22.dahlia" });
+    const stripe = await createStripeClient(stripeKey);
     const invoices = await stripe.invoices.list({ customer: customerId, limit });
 
     return {
-      invoices: invoices.data.map(inv => ({
+      invoices: invoices.data.map((inv: {
+        id: string;
+        number: string | null;
+        amount_paid: number | null;
+        amount_due: number;
+        currency: string;
+        status: string | null;
+        created: number;
+        invoice_pdf: string | null;
+        hosted_invoice_url: string | null;
+        period_start: number | null;
+        period_end: number | null;
+      }) => ({
         id: inv.id,
         number: inv.number,
         amount: (inv.amount_paid || inv.amount_due) / 100,

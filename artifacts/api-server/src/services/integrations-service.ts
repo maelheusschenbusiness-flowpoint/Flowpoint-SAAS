@@ -1,5 +1,6 @@
 import { webhookUrlError } from "../lib/webhook-url.js";
 import { safeOutboundFetch, SafeFetchError, publicOutboundError } from "../lib/safe-outbound-fetch.js";
+import { newId } from "../lib/ids.js";
 import { pool, withOrgDb } from "@workspace/db";
 import { logger } from "../lib/logger.js";
 import crypto from "crypto";
@@ -47,8 +48,8 @@ export async function createIntegration(
   }
 ): Promise<Record<string, unknown>> {
   const limit = getIntegrationLimit(plan);
-  const client = await pool.connect();
-  try {
+  // Sous RLS : decompte du quota, insertion et relecture dans UNE transaction liee a l'organisation.
+  return withOrgDb(orgId, async (client) => {
     // Check plan limit
     const countRes = await client.query(
       `SELECT COUNT(*) AS cnt FROM automation_integrations WHERE org_id=$1 AND active=true`,
@@ -57,7 +58,7 @@ export async function createIntegration(
     const current = Number((countRes.rows[0] as Record<string, unknown>)["cnt"] ?? 0);
     if (current >= limit) throw new Error(`Limite du plan atteinte (${current}/${limit})`);
 
-    const id = `intg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const id = newId("intg");
     const endpointUrl = data.endpointUrl || data.webhookUrl || "";
     const platform = data.platform || "custom";
     const events = data.events ?? [];
@@ -84,9 +85,7 @@ export async function createIntegration(
     );
     const row = res.rows[0] as Record<string, unknown>;
     return { ...row, secretKey };
-  } finally {
-    client.release();
-  }
+  });
 }
 
 // ── dispatchEvent ─────────────────────────────────────────────────────────────
@@ -116,7 +115,7 @@ export async function dispatchEvent(
 
     for (const intg of subscribed) {
       const startedAt = Date.now();
-      const runId = `run_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
+      const runId = newId("run");
       try {
         const delivery = await _deliverWebhook(intg, event, payload);
         const ok = delivery.ok;
@@ -367,7 +366,7 @@ export async function testIntegration(
        WHERE id=$3`,
       [ok ? 1 : 0, ok ? 0 : 1, id]
     );
-    const runId = `run_test_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
+    const runId = newId("run_test");
     await client.query(
       `INSERT INTO automation_runs
          (id, org_id, integration_id, event_type, payload, status, attempt, duration_ms, http_status, triggered_at, created_at)
@@ -427,11 +426,11 @@ export async function processIncomingWebhook(
   body: Record<string, unknown>
 ): Promise<{ processed: boolean; action?: string; message?: string }> {
   // This is a public endpoint: the opaque token is the routing credential.
-  // Look up only its org first, then perform all subsequent work in that org's
-  // RLS-scoped transaction.
-  const client = await pool.connect();
-  try {
-    const res = await client.query(
+  // Look up only its org first (PRIVILEGIE a dessein : aucune organisation n'est connue avant le jeton),
+  // then perform all subsequent work in that org's RLS-scoped transaction. La connexion privilegiee est
+  // rendue AVANT d'ouvrir la transaction liee (pas de deux connexions par requete).
+  {
+    const res = await pool.query(
       `SELECT org_id FROM incoming_webhooks WHERE token=$1 AND active=true LIMIT 1`,
       [token]
     );
@@ -486,8 +485,6 @@ export async function processIncomingWebhook(
     // Default: log
       return { processed: true, action: "log", message: "Webhook reçu et enregistré" };
     });
-  } finally {
-    client.release();
   }
 }
 
@@ -497,10 +494,10 @@ export async function dispatchEventToAllOrgs(
   event: SupportedEvent,
   payload: Record<string, unknown>
 ): Promise<void> {
-  const client = await pool.connect();
   try {
-    // Get distinct orgs with active integrations for this event
-    const res = await client.query(
+    // Balayage INTER-organisations (PRIVILEGIE a dessein : liste des organisations ayant des integrations
+    // actives) ; chaque distribution s'execute ensuite sous RLS via dispatchEvent -> withOrgDb(orgId).
+    const res = await pool.query(
       `SELECT DISTINCT org_id FROM automation_integrations WHERE active=true`
     );
     for (const row of res.rows as Array<{ org_id: string }>) {
@@ -510,8 +507,6 @@ export async function dispatchEventToAllOrgs(
     }
   } catch (err) {
     logger.warn({ err, event }, "[integrations] dispatchEventToAllOrgs failed");
-  } finally {
-    client.release();
   }
 }
 
@@ -536,7 +531,7 @@ async function writeAutomationLog(
   client: { query: (sql: string, values?: unknown[]) => Promise<unknown> },
   entry: { orgId: string; integrationId?: string; runId?: string; level: string; message: string; metadata?: Record<string, unknown> }
 ): Promise<void> {
-  const id = `alog_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const id = newId("alog");
   await client.query(
     `INSERT INTO automation_logs (id, run_id, org_id, integration_id, level, message, metadata, created_at)
      VALUES ($1,$2,$3,$4,$5,$6,$7,NOW())`,

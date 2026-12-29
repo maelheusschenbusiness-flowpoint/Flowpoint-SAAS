@@ -43,23 +43,28 @@ vi.mock("../services/org-settings.js", () => ({
 }));
 
 // ─── @workspace/db mock — mirrors the transaction used by atomic reservation ──
-vi.mock("@workspace/db", () => ({
-  pool: {
-    connect: vi.fn(async () => ({
-      query: vi.fn(async (sql: string) => {
-        if (/FROM team_members/.test(sql) && /status = 'active'/.test(sql)) {
-          return { rows: [{ n: activeMembers }] };
-        }
-        if (/FROM team_invitations/.test(sql) && /status = 'pending'/.test(sql) && /expires_at/.test(sql)) {
-          return { rows: [{ n: pendingInvites }] };
-        }
-        return { rows: [] };
-      }),
-      release: vi.fn(),
-    })),
-    query: vi.fn(async () => ({ rows: [] })),
-  },
-}));
+vi.mock("@workspace/db", () => {
+  const makeClient = () => ({
+    query: vi.fn(async (sql: string) => {
+      if (/FROM team_members/.test(sql) && /status = 'active'/.test(sql)) {
+        return { rows: [{ n: activeMembers }] };
+      }
+      if (/FROM team_invitations/.test(sql) && /status = 'pending'/.test(sql) && /expires_at/.test(sql)) {
+        return { rows: [{ n: pendingInvites }] };
+      }
+      return { rows: [] };
+    }),
+    release: vi.fn(),
+  });
+  return {
+    pool: {
+      connect: vi.fn(async () => makeClient()),
+      query: vi.fn(async () => ({ rows: [] })),
+    },
+    // La reservation de siege s'execute SOUS RLS (withOrgDb) : meme transaction simulee.
+    withOrgDb: vi.fn(async (_orgId: string, cb: (c: ReturnType<typeof makeClient>) => unknown) => cb(makeClient())),
+  };
+});
 
 // ─── seat-entitlement resolver mock — the authoritative source ────────────────
 type SeatMock = { value?: { limit: number; plan: string }; throwUnavailable?: boolean };

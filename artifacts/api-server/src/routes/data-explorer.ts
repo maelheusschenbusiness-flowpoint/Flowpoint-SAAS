@@ -3,7 +3,6 @@ import { requireAuth } from "../middlewares/requireAuth.js";
 import { queryDataExplorer, AVAILABLE_SOURCES, type DESource } from "../services/data-explorer-service.js";
 import { logger } from "../lib/logger.js";
 import { randomBytes } from "crypto";
-import { pool } from "@workspace/db";
 
 const router = Router();
 router.use(requireAuth);
@@ -102,7 +101,7 @@ router.get("/export", async (req: Request, res: Response) => {
 router.get("/dashboards", async (req: Request, res: Response) => {
   const orgId = org(req);
   try {
-    const r = await pool.query(
+    const r = await req.orgDb(
       `SELECT id, name, description, widgets, icon, color, created_at, updated_at
        FROM custom_dashboards WHERE org_id=$1 ORDER BY created_at DESC LIMIT 100`,
       [orgId]
@@ -131,7 +130,7 @@ router.post("/dashboards", async (req: Request, res: Response) => {
   const id = randomBytes(12).toString("hex");
   const now = new Date().toISOString();
   try {
-    await pool.query(
+    await req.orgDb(
       `INSERT INTO custom_dashboards (id, org_id, name, description, icon, color, widgets, created_at, updated_at)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
       [
@@ -160,7 +159,7 @@ router.post("/dashboards", async (req: Request, res: Response) => {
 router.delete("/dashboards/:id", async (req: Request, res: Response) => {
   const orgId = org(req);
   try {
-    const r = await pool.query(
+    const r = await req.orgDb(
       `DELETE FROM custom_dashboards WHERE id=$1 AND org_id=$2 RETURNING id`,
       [req.params["id"], orgId]
     );
