@@ -443,6 +443,8 @@ export default defineConfig({
        "src/tests/seller-financial-ledger.test.ts",
       // Seller admin: scoped SELLER_ADMIN_KEY, canonical fp_ref link, exact list totals
       "src/tests/seller-admin-routes.test.ts",
+      "src/tests/sso-frontend-honesty.test.ts",
+      "src/tests/diagnostics-platform-admin.test.ts",
       "src/tests/seller-list-totals.db.test.ts",
       // P0 fixes: org_members legacy + email-as-UUID guard
       "src/tests/p0-org-members-legacy.test.ts",
