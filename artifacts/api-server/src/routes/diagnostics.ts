@@ -7,7 +7,13 @@ import { getCronStatus } from "../workers/cron-scheduler.js";
 import { store } from "../services/store.js";
 import { resolveOpenAIConnection } from "../lib/openai-client.js";
 
+import { requirePlatformDiagnostics } from "../middlewares/requirePlatformDiagnostics.js";
+
 const router = Router();
+
+// Platform-wide diagnostics contain cross-tenant aggregates and provider state.
+// This path-scoped guard complements (not replaces) requireAuth and orgContext.
+router.use("/diagnostics", requirePlatformDiagnostics);
 
 // ── Shared probe helper ───────────────────────────────────────────────────────
 interface ProbeResult {

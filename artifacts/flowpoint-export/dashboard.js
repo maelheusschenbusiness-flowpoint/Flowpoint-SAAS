@@ -9822,8 +9822,8 @@ function renderBilling() {
     // fallback canonical (identique au backend)
     return [
       { id:'standard', name:'Standard', priceEur:29, badge:'Démarrage', tagline:'Pour les indépendants et PME', color:'#2563EB', features:['30 audits','10 monitors','30 rapports PDF','1 utilisateur','100 000 AI credits','1 workspace','Rétention 30 jours','Support email 48h','White-label'], locked:['API Access','Analytics concurrents','Multi-workspace','SSO SAML','Onboarding dédié','SLA garanti 99.9%','Agency Lab'], limits:{audits:30,monitors:10,reports:30,exports:30,teamMembers:1,workspaces:1,retention:30}, aiCredits:100000 },
-      { id:'pro',      name:'Pro',      priceEur:79, badge:'Recommandé', tagline:'Pour les agences et équipes growth', color:'#2563EB', features:['300 audits','50 monitors','300 rapports PDF','5 utilisateurs','500 000 AI credits','5 workspaces','Rétention 90 jours','Support prioritaire 4h','White-label'], locked:['Multi-workspace (5 max)','SSO SAML','Onboarding dédié','SLA garanti 99.9%'], limits:{audits:300,monitors:50,reports:300,exports:300,teamMembers:5,workspaces:5,retention:90}, aiCredits:500000 },
-      { id:'ultra',    name:'Ultra',    priceEur:149, badge:'Ultra', tagline:'Pour les grandes agences et entreprises', color:'#2563EB', features:['1000 audits','300 monitors','1000 rapports PDF','10 utilisateurs','10M AI credits','10 workspaces','Rétention 365 jours','Support dédié <1h','SLA 99.9%','SSO SAML','White-label portail'], locked:[], limits:{audits:1000,monitors:300,reports:1000,exports:1000,teamMembers:10,workspaces:10,retention:365}, aiCredits:10000000 },
+      { id:'pro',      name:'Pro',      priceEur:79, badge:'Recommandé', tagline:'Pour les agences et équipes growth', color:'#2563EB', features:['300 audits','50 monitors','300 rapports PDF','5 utilisateurs','500 000 AI credits','5 workspaces','Rétention 90 jours','Support prioritaire 4h','White-label'], locked:['Multi-workspace (5 max)','Onboarding dédié','SLA garanti 99.9%'], limits:{audits:300,monitors:50,reports:300,exports:300,teamMembers:5,workspaces:5,retention:90}, aiCredits:500000 },
+      { id:'ultra',    name:'Ultra',    priceEur:149, badge:'Ultra', tagline:'Pour les grandes agences et entreprises', color:'#2563EB', features:['1000 audits','300 monitors','1000 rapports PDF','10 utilisateurs','10M AI credits','10 workspaces','Rétention 365 jours','Support dédié <1h','SLA 99.9%','White-label portail'], locked:[], limits:{audits:1000,monitors:300,reports:1000,exports:1000,teamMembers:10,workspaces:10,retention:365}, aiCredits:10000000 },
     ];
   })();
   const _getDef = (id) => _planDefs.find(p => p.id === id) || _planDefs[1];
@@ -10152,8 +10152,8 @@ function renderBilling() {
                   ]},
                   { group:'Ultra', rows:[
                     ['Multi-workspace', '—', '—', '✓'],
-                    ['SSO SAML', '—', '—', '✓'],
-                    ['Custom domain', '—', '—', '✓'],
+                    ['SSO SAML (add-on)', '—', '49 €/mois', '49 €/mois'],
+                    ['Custom domain', '—', '—', 'Bientôt'],
                     ['Facturation client', '—', '—', '✓'],
                     ['Onboarding dédié', '—', '—', '✓'],
                     ['SLA garanti', '—', '—', '99.9%'],
@@ -10276,7 +10276,7 @@ function renderBilling() {
       { key:'zapierIntegration', cat:'Integrations & Enterprise', name:'Zapier / Make', icon:'⚙️', color:'#14b8a6', active:!!(me.addons?.zapierIntegration), tag:'No-code',         roi:'1000+ intégrations',    desc:'Connectez FlowPoint à 1000+ applications. CRM, Slack, Notion, HubSpot, et plus.', features:['1000+ apps disponibles (Zapier + Make)','Triggers sur audits, alertes, rapports','Actions : créer tâche, envoyer email, notifier','Templates de zaps prêts à l\'emploi','Support no-code dédié'] },
       { key:'crmIntegration', cat:'Integrations & Enterprise', name:'Intégration CRM', icon:'🏢', color:'#14b8a6', active:!!(me.addons?.crmIntegration), tag:'Lecture seule', roi:'Contacts HubSpot', desc:'Connexion HubSpot en lecture seule (contacts). Les autres CRM ne sont pas encore disponibles.', features:['Connexion HubSpot par OAuth (lecture seule)','Synchronisation manuelle des contacts','Mise à jour via webhooks HubSpot signés','Salesforce, Pipedrive, Zoho, Monday, Airtable, Notion, Close : bientôt'] },
       { key:'customDomain', cat:'Integrations & Enterprise', name:'Custom Domain',  icon:'🌐', color:'#6366f1', active:me.addons?.customDomain, tag:'Ultra inclus', roi:'portal.votreagence.fr', desc:'Portail client sur votre propre domaine. SSL via votre hébergeur/proxy (Cloudflare, Caddy, Nginx).', features:['Sous-domaine personnalisé (portal.votreagence.fr)','Vérification DNS TXT incluse','Page de connexion aux couleurs de votre agence','URL partageable pour vos clients','SSL via Cloudflare, Caddy ou Let\'s Encrypt (configuration manuelle)'] },
-      { key:'ssoEnterprise', cat:'Integrations & Enterprise', name:'SSO Enterprise', icon:'🔑', color:'#6366f1', active:!!(me.addons?.ssoEnterprise), tag:'Enterprise',     roi:'SAML 2.0 / OIDC', desc:'Single Sign-On enterprise. Compatible SAML 2.0, OIDC, Azure AD, et Okta.', features:['SSO SAML 2.0 et OIDC natif','Compatible Azure AD, Okta, Google Workspace','Provisioning/déprovisioning automatique (SCIM)','Logs de connexion centralisés','Support dédié configuration SSO'] },
+      { key:'ssoEnterprise', cat:'Integrations & Enterprise', name:'SSO Enterprise', icon:'🔑', color:'#6366f1', active:!!(me.addons?.ssoEnterprise), tag:'Enterprise',     roi:'SAML 2.0', desc:'Connexion entreprise SAML 2.0 (bêta), initiée depuis FlowPoint.', features:['SSO SAML 2.0','Domaine e-mail vérifié','Création optionnelle des comptes à la connexion (selon les sièges)','Logs de connexion centralisés'] },
     ];
 
     // ── Additional Usage Packs : les 4 packs de quotas existants (mêmes clés, prix et droits), listés dans
@@ -11218,7 +11218,7 @@ function renderBilling() {
               </div>
             </div>
             <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:8px;margin-bottom:14px">
-              ${['🏢 Multi-workspace','🔑 SSO SAML','🌐 Custom domain','🎨 Portail white-label','🧾 Facturation client','📋 Audit log RGPD','🚀 Onboarding dédié','🛡️ SLA 99.9% garanti'].map(f => `<div style="font-size:11px;padding:8px 12px;background:var(--fp-inner-card);border-radius:8px;border:1px solid rgba(255,255,255,0.07);color:var(--fp-text-soft)">${f}</div>`).join('')}
+              ${['🏢 Multi-workspace','🎨 Portail white-label','🧾 Facturation client','📋 Audit log RGPD','🚀 Onboarding dédié','🛡️ SLA 99.9% garanti'].map(f => `<div style="font-size:11px;padding:8px 12px;background:var(--fp-inner-card);border-radius:8px;border:1px solid rgba(255,255,255,0.07);color:var(--fp-text-soft)">${f}</div>`).join('')}
             </div>
             <button class="fp-btn fp-btn-primary" onclick="fpUpgradeCta('ultra')" style="width:100%;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Débloquer Agency Lab → Passer Ultra (${fpPlanPriceLabel('ultra')})</button>
           </div>`
@@ -22529,7 +22529,7 @@ function bindGlobalEvents() {
     "Comparaison de périodes GSC": "GSC period comparison",
     "Comparaison vs concurrents sur la carte": "Comparison vs competitors on the map",
     "Comparaisons temporelles dans le dashboard": "Time comparisons in the dashboard",
-    "Compatible Azure AD, Okta, Google Workspace": "Compatible with Azure AD, Okta, Google Workspace",
+    "Domaine e-mail vérifié": "Verified email domain",
     "Confiance indiquée pour chaque signal": "Confidence shown for each signal",
     "Connectez FlowPoint à 1000+ applications. CRM, Slack, Notion, HubSpot, et plus.": "Connect FlowPoint to 1000+ applications. CRM, Slack, Notion, HubSpot, and more.",
     "Conservez 90 jours d'historique pour tous vos audits, monitors, et rapports.": "Keep 90 days of history for all your audits, monitors and reports.",
@@ -22642,7 +22642,7 @@ function bindGlobalEvents() {
     "Pro inclus": "Pro included",
     "Projection de trafic à partir de Search Console": "Traffic projection from Search Console",
     "Projection statistique du trafic (clics Search Console) sur 90 jours en trois scénarios. Conversions et revenu projetés uniquement avec au moins 14 jours GA4 mesurés.": "Statistical traffic projection (Search Console clicks) over 90 days in three scenarios. Conversions and revenue are projected only with at least 14 days of measured GA4.",
-    "Provisioning/déprovisioning automatique (SCIM)": "Automatic provisioning/deprovisioning (SCIM)",
+    "Création optionnelle des comptes à la connexion (selon les sièges)": "Optional account creation at sign-in (subject to seat limits)",
     "Prédictif": "Predictive",
     "Publication de posts GBP automatisée": "Automated GBP post publishing",
     "Publication sur Google uniquement si l’API est accessible : sinon échec explicite, jamais marqué publié": "Publishing to Google only if the API is reachable: otherwise an explicit failure, never marked as published",
@@ -22680,13 +22680,13 @@ function bindGlobalEvents() {
     "Rôles Admin / Editor / Viewer": "Admin / Editor / Viewer roles",
     "Rôles par défaut : Administrateur, Membre, Observateur": "Default roles: Administrator, Member, Observer",
     "Rôles personnalisés avec permissions par section": "Custom roles with per-section permissions",
-    "SAML 2.0 / OIDC": "SAML 2.0 / OIDC",
+    "SAML 2.0": "SAML 2.0",
     "SEO": "SEO",
     "SERP gap par article ciblé": "SERP gap per targeted article",
     "SLA tracking automatique par client": "Automatic SLA tracking per client",
     "SSL via Cloudflare, Caddy ou Let's Encrypt (configuration manuelle)": "SSL via Cloudflare, Caddy or Let's Encrypt (manual configuration)",
     "SSO SAML": "SAML SSO",
-    "SSO SAML 2.0 et OIDC natif": "SAML 2.0 and native OIDC SSO",
+    "SSO SAML 2.0": "SAML 2.0 SSO",
     "Sauvegarde persistante dans Rapports + PDF": "Persistent saving in Reports + PDF",
     "Score complétude fiche en temps réel": "Real-time listing completeness score",
     "Score de pertinence avant publication": "Relevance score before publishing",
@@ -22700,7 +22700,7 @@ function bindGlobalEvents() {
     "Sessions et conversions GA4 mesurées": "Measured GA4 sessions and conversions",
     "Seuils de sessions configurables": "Configurable session thresholds",
     "Signaux de friction mesurés sur vos visiteurs": "Friction signals measured on your visitors",
-    "Single Sign-On enterprise. Compatible SAML 2.0, OIDC, Azure AD, et Okta.": "Enterprise Single Sign-On. Compatible with SAML 2.0, OIDC, Azure AD and Okta.",
+    "Connexion entreprise SAML 2.0 (bêta), initiée depuis FlowPoint.": "Enterprise SAML 2.0 sign-in (beta), initiated from FlowPoint.",
     "Snippet de collecte à installer sur votre site": "Collection snippet to install on your site",
     "Sous-domaine personnalisé (portal.votreagence.fr)": "Custom subdomain (portal.youragency.com)",
     "Starter": "Starter",
@@ -26651,7 +26651,7 @@ function bindGlobalEvents() {
     "Comparaison vs concurrents sur la carte": "Comparación con los competidores en el mapa",
     "Comparaisons temporelles dans le dashboard": "Comparaciones temporales en el panel",
     "Comparez les variations réellement mesurées entre audits SEO terminés.": "Compara las variaciones realmente medidas entre auditorías SEO terminadas.",
-    "Compatible Azure AD, Okta, Google Workspace": "Compatible con Azure AD, Okta, Google Workspace",
+    "Domaine e-mail vérifié": "Dominio de correo electrónico verificado",
     "Confiance indiquée pour chaque signal": "Confianza indicada para cada señal",
     "Connectez FlowPoint à 1000+ applications. CRM, Slack, Notion, HubSpot, et plus.": "Conecta FlowPoint con más de 1000 aplicaciones. CRM, Slack, Notion, HubSpot y más.",
     "Conservez 90 jours d'historique pour tous vos audits, monitors, et rapports.": "Conserva 90 días de historial de todas tus auditorías, monitores e informes.",
@@ -26767,7 +26767,7 @@ function bindGlobalEvents() {
     "Pro inclus": "Incluido en Pro",
     "Projection de trafic à partir de Search Console": "Proyección de tráfico a partir de Search Console",
     "Projection statistique du trafic (clics Search Console) sur 90 jours en trois scénarios. Conversions et revenu projetés uniquement avec au moins 14 jours GA4 mesurés.": "Proyección estadística del tráfico (clics de Search Console) a 90 días en tres escenarios. Las conversiones y los ingresos solo se proyectan con al menos 14 días de GA4 medidos.",
-    "Provisioning/déprovisioning automatique (SCIM)": "Aprovisionamiento y desaprovisionamiento automáticos (SCIM)",
+    "Création optionnelle des comptes à la connexion (selon les sièges)": "Creación opcional de cuentas al iniciar sesión (según plazas disponibles)",
     "Prédictif": "Predictivo",
     "Publication de posts GBP automatisée": "Publicación automatizada de publicaciones de GBP",
     "Publication sur Google uniquement si l’API est accessible : sinon échec explicite, jamais marqué publié": "Publicación en Google solo si la API es accesible: de lo contrario, fallo explícito, nunca marcada como publicada",
@@ -26805,14 +26805,14 @@ function bindGlobalEvents() {
     "Rôles Admin / Editor / Viewer": "Roles Admin / Editor / Viewer",
     "Rôles par défaut : Administrateur, Membre, Observateur": "Roles predeterminados: Administrador, Miembro, Observador",
     "Rôles personnalisés avec permissions par section": "Roles personalizados con permisos por sección",
-    "SAML 2.0 / OIDC": "SAML 2.0 / OIDC",
+    "SAML 2.0": "SAML 2.0",
     "SEO": "SEO",
     "SEO Change Impact": "SEO Change Impact",
     "SERP gap par article ciblé": "Brecha de SERP por artículo objetivo",
     "SLA tracking automatique par client": "Seguimiento automático del SLA por cliente",
     "SSL via Cloudflare, Caddy ou Let's Encrypt (configuration manuelle)": "SSL mediante Cloudflare, Caddy o Let's Encrypt (configuración manual)",
     "SSO SAML": "SSO SAML",
-    "SSO SAML 2.0 et OIDC natif": "SSO SAML 2.0 y OIDC nativo",
+    "SSO SAML 2.0": "SSO SAML 2.0",
     "Sauvegarde persistante dans Rapports + PDF": "Guardado persistente en Informes + PDF",
     "Score complétude fiche en temps réel": "Puntuación de integridad de la ficha en tiempo real",
     "Score de pertinence avant publication": "Puntuación de relevancia antes de publicar",
@@ -26826,7 +26826,7 @@ function bindGlobalEvents() {
     "Sessions et conversions GA4 mesurées": "Sesiones y conversiones de GA4 medidas",
     "Seuils de sessions configurables": "Umbrales de sesiones configurables",
     "Signaux de friction mesurés sur vos visiteurs": "Señales de fricción medidas en tus visitantes",
-    "Single Sign-On enterprise. Compatible SAML 2.0, OIDC, Azure AD, et Okta.": "Single Sign-On empresarial. Compatible con SAML 2.0, OIDC, Azure AD y Okta.",
+    "Connexion entreprise SAML 2.0 (bêta), initiée depuis FlowPoint.": "Inicio de sesión empresarial SAML 2.0 (beta), iniciado en FlowPoint.",
     "Snippet de collecte à installer sur votre site": "Snippet de recopilación que instalar en tu sitio",
     "Sous-domaine personnalisé (portal.votreagence.fr)": "Subdominio personalizado (portal.tuagencia.com)",
     "Starter": "Starter",
