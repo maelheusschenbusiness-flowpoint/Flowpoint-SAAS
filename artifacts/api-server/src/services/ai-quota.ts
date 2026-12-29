@@ -22,7 +22,7 @@ export function buildQuotaGuidance(
     ctaUrl = "/settings?tab=billing&addon=ai_credits";
   } else if (p === "pro") {
     action = "upgrade_plan";
-    ctaLabel = "Passer en Ultra pour des crédits illimités";
+    ctaLabel = "Passer en Ultra pour plus de crédits IA";
     ctaUrl = "/settings?tab=billing";
   } else {
     action = "upgrade_plan";

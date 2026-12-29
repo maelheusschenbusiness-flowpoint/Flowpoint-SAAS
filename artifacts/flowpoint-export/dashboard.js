@@ -9823,7 +9823,7 @@ function renderBilling() {
     return [
       { id:'standard', name:'Standard', priceEur:29, badge:'Démarrage', tagline:'Pour les indépendants et PME', color:'#2563EB', features:['30 audits','10 monitors','30 rapports PDF','1 utilisateur','100 000 AI credits','1 workspace','Rétention 30 jours','Support email 48h','White-label'], locked:['API Access','Analytics concurrents','Multi-workspace','SSO SAML','Onboarding dédié','SLA garanti 99.9%','Agency Lab'], limits:{audits:30,monitors:10,reports:30,exports:30,teamMembers:1,workspaces:1,retention:30}, aiCredits:100000 },
       { id:'pro',      name:'Pro',      priceEur:79, badge:'Recommandé', tagline:'Pour les agences et équipes growth', color:'#2563EB', features:['300 audits','50 monitors','300 rapports PDF','5 utilisateurs','500 000 AI credits','5 workspaces','Rétention 90 jours','Support prioritaire 4h','White-label'], locked:['Multi-workspace (5 max)','SSO SAML','Onboarding dédié','SLA garanti 99.9%'], limits:{audits:300,monitors:50,reports:300,exports:300,teamMembers:5,workspaces:5,retention:90}, aiCredits:500000 },
-      { id:'ultra',    name:'Ultra',    priceEur:149, badge:'Ultra', tagline:'Pour les grandes agences et entreprises', color:'#2563EB', features:['1000 audits','300 monitors','1000 rapports PDF','10 utilisateurs','∞ AI credits','10 workspaces','Rétention 365 jours','Support dédié <1h','SLA 99.9%','SSO SAML','White-label portail'], locked:[], limits:{audits:1000,monitors:300,reports:1000,exports:1000,teamMembers:10,workspaces:10,retention:365}, aiCredits:10000000 },
+      { id:'ultra',    name:'Ultra',    priceEur:149, badge:'Ultra', tagline:'Pour les grandes agences et entreprises', color:'#2563EB', features:['1000 audits','300 monitors','1000 rapports PDF','10 utilisateurs','10M AI credits','10 workspaces','Rétention 365 jours','Support dédié <1h','SLA 99.9%','SSO SAML','White-label portail'], locked:[], limits:{audits:1000,monitors:300,reports:1000,exports:1000,teamMembers:10,workspaces:10,retention:365}, aiCredits:10000000 },
     ];
   })();
   const _getDef = (id) => _planDefs.find(p => p.id === id) || _planDefs[1];
@@ -10134,7 +10134,7 @@ function renderBilling() {
                 const _pd = _planDefs;
                 const _fmtNum = n => n >= 1000000 ? (n/1000000).toFixed(0)+' M' : n >= 1000 ? Math.round(n/1000).toLocaleString(getLocale())+' k' : n.toLocaleString(getLocale());
                 const _val = (id, key, fallback) => _pd.find(p=>p.id===id)?.limits?.[key] ?? fallback;
-                const _ai = (id) => { const c=_pd.find(p=>p.id===id)?.aiCredits; return c>=10000000?'∞':_fmtNum(c); };
+                const _ai = (id) => { const c=_pd.find(p=>p.id===id)?.aiCredits; return _fmtNum(c); };
                 return [
                   { group:'Core', rows:[
                     ['Audits / mois',  _val('standard','audits',30),  _val('pro','audits',300),  _val('ultra','audits',1000)],
@@ -10997,7 +10997,7 @@ function renderBilling() {
               <span style="font-size:14px;font-weight:800;color:var(--fp-text)">AI Credits</span>
               <span style="font-size:10px;font-weight:700;padding:1px 8px;background:rgba(37,99,235,0.12);border:1px solid rgba(37,99,235,0.3);border-radius:20px;color:#2563EB">IA Performante</span>
             </div>
-            <div style="font-size:11px;color:var(--fp-text-faint)">${STATE.aiCredits ? (function(){var u=STATE.aiCredits,t=(u.limit||0)+(u.extra||0),iu=t>=10000000,fk=n=>n>=1000000?(n/1000000).toFixed(1)+'M':n>=1000?Math.round(n/1000)+'k':String(n);return iu?'\u221e '+fpT('AI Credits consomm\u00e9s ce mois'):fk(u.used)+' / '+fk(t)+' '+fpT('AI Credits consomm\u00e9s ce mois');})() : fpT('Chargement des cr\u00e9dits IA\u2026')} \u00b7 ${fpT('R\u00e9initialisation le')} ${(function(){var d=STATE.aiCredits?.resetDate?new Date(STATE.aiCredits.resetDate):null;if(!d||Number.isNaN(d.getTime()))d=new Date(new Date().getFullYear(),new Date().getMonth()+1,1);return d.toLocaleDateString(getLocale(),{day:'2-digit',month:'2-digit',year:'numeric'});}())}</div>
+            <div style="font-size:11px;color:var(--fp-text-faint)">${STATE.aiCredits ? (function(){var u=STATE.aiCredits,t=(u.limit||0)+(u.extra||0),fk=n=>n>=1000000?(n/1000000).toFixed(1)+'M':n>=1000?Math.round(n/1000)+'k':String(n);return fk(u.used)+' / '+fk(t)+' '+fpT('AI Credits consomm\u00e9s ce mois');})() : fpT('Chargement des cr\u00e9dits IA\u2026')} \u00b7 ${fpT('R\u00e9initialisation le')} ${(function(){var d=STATE.aiCredits?.resetDate?new Date(STATE.aiCredits.resetDate):null;if(!d||Number.isNaN(d.getTime()))d=new Date(new Date().getFullYear(),new Date().getMonth()+1,1);return d.toLocaleDateString(getLocale(),{day:'2-digit',month:'2-digit',year:'numeric'});}())}</div>
           </div>
           <button class="fp-btn fp-btn-ghost fp-btn-sm" onclick="navigate('ai');setTimeout(()=>navigateSub('usage'),50)">Voir d\u00e9tails complets \u2192</button>
         </div>
@@ -11006,7 +11006,7 @@ function renderBilling() {
         </div>
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px">
           <span style="font-size:10px;color:var(--fp-text-faint)">${STATE.aiCredits ? (function(){var u=STATE.aiCredits,p=u.used/Math.max((u.limit||0)+(u.extra||0),1)*100;return (p>0&&p<1?Math.max(p,0.1).toFixed(1):Math.round(p))+'% '+fpT('utilis\u00e9');}()) : '\u2026% '+fpT('utilis\u00e9')}</span>
-          <span style="font-size:10px;font-weight:700;color:#2563EB">${STATE.aiCredits ? (function(){var u=STATE.aiCredits,t=(u.limit||0)+(u.extra||0),iu=t>=10000000,fk=n=>n>=1000?Math.round(n/1000)+'k':String(n);return (iu?'\u221e':fk(Math.max(0,t-u.used)))+' '+fpT('AI Credits restants');}()) : '\u2026'}</span>
+          <span style="font-size:10px;font-weight:700;color:#2563EB">${STATE.aiCredits ? (function(){var u=STATE.aiCredits,t=(u.limit||0)+(u.extra||0),fk=n=>n>=1000?Math.round(n/1000)+'k':String(n);return fk(Math.max(0,t-u.used))+' '+fpT('AI Credits restants');}()) : '\u2026'}</span>
         </div>
         <div>
           <span style="font-size:11px;color:var(--fp-text-muted);font-weight:600;display:block;margin-bottom:8px">${fpT('Acheter des AI Credits')} :</span>
@@ -13220,7 +13220,7 @@ function renderSettings() {
       <div class="fp-stat-row fp-mb-20">
         ${(()=>{ const _unlocked=aiModules.filter(m=>!((m.plan==='Pro'&&isStd)||(m.plan==='Ultra'&&!isUltra))); const _on=_unlocked.filter(m=>m.active).length; return statCard('Modules IA actifs', _on + '/' + _unlocked.length, _unlocked.length<aiModules.length ? (aiModules.length-_unlocked.length)+' verrouillés (plan)' : 'modules configurés', _on>0?'up':'neutral'); })()}
         ${statCard('Intensité IA', _savedIntensity, 'recommandations mesurées', 'up')}
-        ${statCard('AI Credits', STATE.aiCredits ? (function(){var u=STATE.aiCredits,t=(u.limit||0)+(u.extra||0),fk=n=>n>=1000?Math.round(n/1000)+'k':String(n);return t>=10000000?'∞':fk(u.used)+'/'+fk(t);}()) : '…/…', PREVIEW_MODE ? '41% utilisés ce mois' : (STATE.aiCredits ? (function(){var u=STATE.aiCredits,t=(u.limit||0)+(u.extra||0),p=u.used/Math.max(t,1)*100;return t>=10000000?'∞ AI Credits':(p>0&&p<1?Math.max(p,0.1).toFixed(1):Math.round(p))+'% utilisés';}()) : 'Chargement…'), 'neutral')}
+        ${statCard('AI Credits', STATE.aiCredits ? (function(){var u=STATE.aiCredits,t=(u.limit||0)+(u.extra||0),fk=n=>n>=1000?Math.round(n/1000)+'k':String(n);return fk(u.used)+'/'+fk(t);}()) : '…/…', PREVIEW_MODE ? '41% utilisés ce mois' : (STATE.aiCredits ? (function(){var u=STATE.aiCredits,t=(u.limit||0)+(u.extra||0),p=u.used/Math.max(t,1)*100;return (p>0&&p<1?Math.max(p,0.1).toFixed(1):Math.round(p))+'% utilisés';}()) : 'Chargement…'), 'neutral')}
         ${statCard('Précision IA', displayStat(null, PREVIEW_MODE ? '87%' : '—'), PREVIEW_MODE ? '87% recommandations pertinentes' : 'Analyse en cours', 'neutral')}
       </div>
 
@@ -14002,8 +14002,6 @@ function renderAI() {
       return _fallbackCredits[id] || 100000;
     };
     const maxCredits   = _getCredits(plan.toLowerCase());
-    // Ultra cap is 10M internally but displayed as ∞ / Illimité to the user.
-    const isUnlimited  = maxCredits >= 10_000_000;
     const fmtNum = n => n >= 1_000_000
       ? (Number.isInteger(n / 1_000_000) ? (n / 1_000_000) + 'M' : (n / 1_000_000).toFixed(1) + 'M')
       : n >= 1_000 ? Math.round(n / 1_000) + 'k' : String(n);
@@ -14011,10 +14009,8 @@ function renderAI() {
     const liveCredits  = STATE.aiCredits;
     const usedCredits  = liveCredits ? liveCredits.used  : 0;
     const maxCreditsDB = liveCredits ? (liveCredits.limit + (liveCredits.extra || 0)) : maxCredits;
-    const remaining    = isUnlimited ? maxCredits - usedCredits : Math.max(0, maxCreditsDB - usedCredits);
-    const pctRaw       = isUnlimited
-      ? usedCredits / Math.max(maxCredits, 1) * 100
-      : usedCredits / Math.max(maxCreditsDB, 1) * 100;
+    const remaining    = Math.max(0, maxCreditsDB - usedCredits);
+    const pctRaw       = usedCredits / Math.max(maxCreditsDB, 1) * 100;
     // Jamais « 0% » quand des crédits ont été consommés : 0 < x < 1 → une décimale
     // (ex. « 0.2% »). Les valeurs ≥ 1 restent arrondies à l'entier comme avant.
     const pct          = Math.round(pctRaw);
@@ -14066,10 +14062,10 @@ function renderAI() {
       <div class="fp-section-header" data-fp-anchor="ai-usage">
         <div><h1 style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
           🤖 AI Credits — Usage
-          ${isUnlimited ? `<span style="font-size:10px;font-weight:700;padding:2px 10px;background:rgba(139,92,246,0.12);border:1px solid rgba(139,92,246,0.3);border-radius:20px;color:#8b5cf6">Ultra · Usage prioritaire</span>` : ''}
+          ${isUltra ? `<span style="font-size:10px;font-weight:700;padding:2px 10px;background:rgba(139,92,246,0.12);border:1px solid rgba(139,92,246,0.3);border-radius:20px;color:#8b5cf6">Ultra · Usage prioritaire</span>` : ''}
         </h1>
-        <div class="fp-section-sub">Plan ${plan} · ${fpT('R\u00e9initialisation le')} ${resetDate} · ${isUnlimited ? fpT('Cr\u00e9dits illimit\u00e9s') + ' (prioritaire)' : fmtNum(remaining) + ' ' + fpT('AI Credits restants')}</div></div>
-        ${!isUnlimited ? `<div class="fp-section-actions">
+        <div class="fp-section-sub">Plan ${plan} · ${fpT('R\u00e9initialisation le')} ${resetDate} · ${fmtNum(remaining) + ' ' + fpT('AI Credits restants')}</div></div>
+        ${!isUltra ? `<div class="fp-section-actions">
           <button class="fp-btn fp-btn-primary fp-btn-sm" onclick="navigate('billing');setTimeout(function(){navigateSub('plans');},50)">Upgrader le plan \u2192</button>
         </div>` : ''}
       </div>
@@ -14079,9 +14075,7 @@ function renderAI() {
       <!-- STAT CARDS -->
       <div class="fp-stat-row fp-mb-20">
         ${statCard(fpT('AI Credits utilis\u00e9s'), fmtNum(usedCredits), fpT('ce mois'), 'up')}
-        ${isUnlimited
-          ? statCard('AI Credits', '\u221e', fpT('Illimit\u00e9'), 'up')
-          : statCard(fpT('AI Credits restants'), fmtNum(remaining), fpT('sur') + ' ' + fmtNum(maxCreditsDB) + ' ' + fpT('disponibles'), remaining < 20000 ? 'down' : 'up')}
+        ${statCard(fpT('AI Credits restants'), fmtNum(remaining), fpT('sur') + ' ' + fmtNum(maxCreditsDB) + ' ' + fpT('disponibles'), remaining < 20000 ? 'down' : 'up')}
         ${statCard(fpT('Statut IA'), fpT('Performante'), fpT('Haute qualit\u00e9 \u00b7 Prioritaire'), 'up')}
         ${statCard(fpT('Consommation'), pctLabel, fpT('du quota mensuel'), pct > 70 ? 'down' : 'neutral')}
       </div>
@@ -14090,11 +14084,11 @@ function renderAI() {
       <div class="fp-card fp-mb-16" style="padding:20px 22px">
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;flex-wrap:wrap;gap:8px">
           <div>
-            <div style="font-size:14px;font-weight:800;color:var(--fp-text)">${fpT('Quota mensuel \u2014 Cr\u00e9dits IA inclus')}${isUnlimited ? ' \u00b7 ' + fpT('Cr\u00e9dits illimit\u00e9s') : ''}</div>
-            <div style="font-size:11px;color:var(--fp-text-faint);margin-top:2px">${fpT('R\u00e9initialisation automatique le 1er de chaque mois')}${isUnlimited ? ' \u00b7 ' + fpT('Usage raisonnable appliqu\u00e9') : ''}</div>
+            <div style="font-size:14px;font-weight:800;color:var(--fp-text)">${fpT('Quota mensuel \u2014 Cr\u00e9dits IA inclus')}</div>
+            <div style="font-size:11px;color:var(--fp-text-faint);margin-top:2px">${fpT('R\u00e9initialisation automatique le 1er de chaque mois')}${isUltra ? ' \u00b7 ' + fpT('Usage raisonnable appliqu\u00e9') : ''}</div>
           </div>
           <div style="text-align:right">
-            <div style="font-size:22px;font-weight:900;color:${pc};font-family:var(--fp-font-head)">${fmtNum(usedCredits)} <span style="font-size:13px;font-weight:500;color:var(--fp-text-faint)">/ ${isUnlimited ? '∞' : fmtNum(maxCreditsDB)}</span></div>
+            <div style="font-size:22px;font-weight:900;color:${pc};font-family:var(--fp-font-head)">${fmtNum(usedCredits)} <span style="font-size:13px;font-weight:500;color:var(--fp-text-faint)">/ ${fmtNum(maxCreditsDB)}</span></div>
             <div style="font-size:11px;color:${pc};font-weight:700">${pctLabel} ${fpT('consommé')}</div>
           </div>
         </div>
@@ -14107,7 +14101,7 @@ function renderAI() {
           <span>0</span>
           <span style="color:#f59e0b">⚡ Alerte 70%</span>
           <span style="color:#ef4444">🚨 Alerte 90%</span>
-          <span>${isUnlimited ? '∞' : fmtNum(maxCreditsDB)}</span>
+          <span>${fmtNum(maxCreditsDB)}</span>
         </div>
       </div>
 
@@ -14154,7 +14148,7 @@ function renderAI() {
           ${!isUltra ? `<div style="margin-top:12px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.06);text-align:center">
             <div style="font-size:10px;color:var(--fp-text-faint);margin-bottom:8px">${fpT("Passer au plan supérieur pour plus d'AI Credits inclus")}</div>
             <button class="fp-btn fp-btn-primary fp-btn-sm" style="width:100%" onclick="navigate('billing');setTimeout(function(){navigateSub('plans');},50)">
-              ${plan === 'Pro' ? 'Passer Ultra — Crédits illimités →' : 'Passer Pro — 500k AI Credits/mois →'}
+              ${plan === 'Pro' ? 'Passer Ultra — 10M AI Credits/mois →' : 'Passer Pro — 500k AI Credits/mois →'}
             </button>
           </div>` : ''}
         </div>
@@ -14186,7 +14180,7 @@ function renderAI() {
           ${[
             { name:'Standard', credits:'100k',    price:'29€',  color:'#22c55e', current: plan === 'Standard', features:['IA Performante'] },
             { name:'Pro',      credits:'500k',    price:'79€',  color:'#2563EB', current: plan === 'Pro',      features:['IA Performante'] },
-            { name:'Ultra',    credits:'∞',       price:'149€', color:'#8b5cf6', current: isUltra,             features:['IA Prioritaire'] },
+            { name:'Ultra',    credits:fmtNum(_getCredits('ultra')),       price:'149€', color:'#8b5cf6', current: isUltra,             features:['IA Prioritaire'] },
           ].map(p => `
             <div style="padding:14px;border-radius:12px;border:2px solid ${p.current?p.color+'66':'var(--fp-border)'};background:${p.current?p.color+'0d':'var(--fp-inner-card)'};text-align:center">
               <div style="font-size:12px;font-weight:800;color:${p.color};margin-bottom:4px">${p.name}</div>
@@ -14198,7 +14192,7 @@ function renderAI() {
             </div>
           `).join('')}
         </div>
-        ${isUnlimited ? `<div style="margin-top:12px;padding:8px 14px;background:rgba(139,92,246,0.06);border:1px solid rgba(139,92,246,0.15);border-radius:var(--fp-radius-md);font-size:11px;color:var(--fp-text-muted)">* Ultra : Usage raisonnable appliqué. En cas d\'utilisation exceptionnellement élevée, le système optimise automatiquement la sélection du modèle IA.</div>` : ''}
+        ${isUltra ? `<div style="margin-top:12px;padding:8px 14px;background:rgba(139,92,246,0.06);border:1px solid rgba(139,92,246,0.15);border-radius:var(--fp-radius-md);font-size:11px;color:var(--fp-text-muted)">* Ultra : Usage raisonnable appliqué. En cas d\'utilisation exceptionnellement élevée, le système optimise automatiquement la sélection du modèle IA.</div>` : ''}
       </div>
     `;
   }
@@ -14251,8 +14245,8 @@ function renderAI() {
     <!-- USAGE STRIP -->
     <div style="display:flex;align-items:center;gap:16px;padding:8px 14px;border-radius:10px;background:var(--fp-inner-card);border:1px solid rgba(255,255,255,0.05);margin-bottom:16px;flex-wrap:wrap">
       ${[
-        {l:'Requêtes',      v:STATE.aiCredits?(function(){var u=STATE.aiCredits,t=(u.limit||0)+(u.extra||0),fk=n=>n>=1000?Math.round(n/1000)+'k':String(n);return t>=10000000?'∞':fk(u.used)+'/'+fk(t);}()):(PREVIEW_MODE?'47/100':'—')},
-        {l:'AI Credits',    v:STATE.aiCredits?(function(){var u=STATE.aiCredits,t=(u.limit||0)+(u.extra||0),fk=n=>n>=1000?Math.round(n/1000)+'k':String(n);return t>=10000000?'∞':fk(u.used)+'/'+fk(t);}()):(PREVIEW_MODE?'47k/100k':'—')},
+        {l:'Requêtes',      v:STATE.aiCredits?(function(){var u=STATE.aiCredits,t=(u.limit||0)+(u.extra||0),fk=n=>n>=1000?Math.round(n/1000)+'k':String(n);return fk(u.used)+'/'+fk(t);}()):(PREVIEW_MODE?'47/100':'—')},
+        {l:'AI Credits',    v:STATE.aiCredits?(function(){var u=STATE.aiCredits,t=(u.limit||0)+(u.extra||0),fk=n=>n>=1000?Math.round(n/1000)+'k':String(n);return fk(u.used)+'/'+fk(t);}()):(PREVIEW_MODE?'47k/100k':'—')},
         {l:'Temps moyen',   v:PREVIEW_MODE?'2.4s':'—'},
         {l:'Satisfaction',  v:PREVIEW_MODE?'94%':'—'},
       ].map(k => `<div style="display:flex;align-items:center;gap:6px"><span style="font-size:10px;color:var(--fp-text-faint)">${escHtml(k.l)} :</span><span style="font-size:11px;font-weight:700;color:var(--fp-text)">${escHtml(k.v)}</span></div>`).join('<span style="color:rgba(255,255,255,0.1)">|</span>')}
