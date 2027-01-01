@@ -1574,8 +1574,8 @@ function openNewWorkflowPanel(tplName, tplIcon, tplDesc) {
             if (window.FP_DATA && window.FP_DATA.automation) window.FP_DATA.automation.workflows.unshift(created);
             render();
           } else {
-            // Fallback: reload from server
-            return window.FP_AUTOMATION_API.load().then(() => {
+            // Fallback: reload from server (rechargement explicite : jamais mutualise avec un chargement en cours)
+            return window.FP_AUTOMATION_API.load({ force: true }).then(() => {
               STATE.workflows = (window.FP_DATA && window.FP_DATA.automation && window.FP_DATA.automation.workflows) || STATE.workflows || [];
               render();
             });
@@ -12304,10 +12304,10 @@ function renderSettings() {
   // SUB: AUTOMATIONS & WORKFLOWS
   // ══════════════════════════════════════════════════════════
   if (sub === 'automations') {
-    // Lazy-load persisted workflows the first time this page is opened
-    if (!PREVIEW_MODE && (!window.FP_DATA || !window.FP_DATA.automation) && window.FP_AUTOMATION_API) {
-      window.FP_AUTOMATION_API.load().then(() => { try { render(); } catch(e) {} });
-    }
+    // Lazy-load persisted workflows the first time this page is opened — la garde attend les droits add-on
+    // et rend l'etat verrouille plutot que d'appeler une route gardee (402).
+    const _automationGate = PREVIEW_MODE ? '' : fpAutomationPanelGate();
+    if (_automationGate) return _automationGate;
     const MOCK_WORKFLOWS = [
       {
         name:'Rapport mensuel automatique',   icon:'📄', color:'#2563EB', active:true,
@@ -74580,16 +74580,53 @@ window.FP_INTEGRATIONS_API = {
 };
 
 window.FP_AUTOMATION_API = {
-  async load() {
+  // /api/automation/* est garde par requireAddon('aiWorkflows') : appeler la route sans le droit renvoie 402.
+  // Les droits (me.addons) ne sont connus qu'apres /api/me, donc on attend leur disponibilite
+  // (fpWhenMeReady) avant toute requete, puis on enregistre l'etat « verrouille » sans appel reseau,
+  // exactement comme Market Intelligence. Les chargements concurrents (demarrage + ouverture du panneau)
+  // partagent la meme promesse et un etat deja charge n'est jamais rechargé : jamais deux GET.
+  _pending: null,
+
+  load(opts) {
+    const force = !!(opts && opts.force);
+    if (!force) {
+      if (window.FP_DATA && window.FP_DATA.automation) return Promise.resolve();
+      if (this._pending) return this._pending;
+    }
+    const p = this._load();
+    if (!force) {
+      this._pending = p;
+      const _clear = () => { if (this._pending === p) this._pending = null; };
+      p.then(_clear, _clear);
+    }
+    return p;
+  },
+
+  async _load() {
+    window.FP_DATA = window.FP_DATA || {};
+    const entitled = await new Promise((resolve) => {
+      // fpWhenMeReady n'appelle son callback qu'une fois me.addons disponible et abandonne ensuite :
+      // droits toujours inconnus => aucune requete, un rendu ulterieur reessaiera.
+      fpWhenMeReady(() => resolve(fpAddonEntitled('aiWorkflows')));
+      setTimeout(() => resolve(null), 21000);
+    });
+    if (entitled === null) return;
+    if (!entitled) {
+      window.FP_DATA.automation = { workflows: [], status: 'locked', loadedAt: Date.now() };
+      try { (window.STATE || STATE).workflows = window.FP_DATA.automation.workflows; } catch(e) {}
+      return;
+    }
+    let wfs = [];
+    let status = 'ok';
     try {
       const data = await apiFetch('/api/automation/workflows').catch(() => null);
-      window.FP_DATA = window.FP_DATA || {};
-      // Always set automation (even empty) so renderers know the load completed
-      const wfs = data ? (data.workflows || data || []) : [];
-      window.FP_DATA.automation = { workflows: Array.isArray(wfs) ? wfs : [] };
-      // Keep the global workflow counter (Command Center) in sync
-      try { (window.STATE || STATE).workflows = window.FP_DATA.automation.workflows; } catch(e) {}
-    } catch(e) { console.warn('[FP_AUTOMATION_API] load error:', e); }
+      const raw = data ? (data.workflows || data || []) : [];
+      if (Array.isArray(raw)) wfs = raw;
+    } catch(e) { console.warn('[FP_AUTOMATION_API] load error:', e); status = 'error'; }
+    // Always set automation (even empty) so renderers know the load completed
+    window.FP_DATA.automation = { workflows: wfs, status, loadedAt: Date.now() };
+    // Keep the global workflow counter (Command Center) in sync
+    try { (window.STATE || STATE).workflows = window.FP_DATA.automation.workflows; } catch(e) {}
   },
 
   async toggle(workflowId, enabled) {
@@ -74611,7 +74648,7 @@ window.FP_AUTOMATION_API = {
       const r = await apiFetch(`/api/automation/workflows/${encodeURIComponent(workflowId)}/run`, { method: 'POST' });
       if (r?.ok !== false) {
         showToast('success', fpT('Workflow exécuté avec succès'));
-        await this.load();
+        await this.load({ force: true });
         render();
       }
       else showToast('error', r?.error || 'Erreur d\'exécution');
@@ -74631,13 +74668,31 @@ window.FP_AUTOMATION_API = {
       try {
         const r = await apiFetch(`/api/automation/workflows/${encodeURIComponent(workflowId)}`, { method: 'DELETE' });
         if (r?.ok === false) { showToast('error', r?.error || 'Suppression impossible'); return; }
-        await this.load();
+        await this.load({ force: true });
         render();
         showToast('success', fpT('Workflow supprimé'));
       } catch(e) { showToast('error', String(e)); }
     }, 'Supprimer le workflow');
   },
 };
+
+// Panneau « Automations & Workflows » : le chargement differe attend les droits (aucun GET /api/automation/workflows
+// sans aiWorkflows, donc plus aucun 402 au chargement) et l'etat verrouille est rendu des que les droits sont connus.
+// Renvoie '' quand le panneau normal doit s'afficher (droits inconnus ou add-on possede).
+// Garde propre a Automation : volontairement hors du bloc d'aide partage par les deux copies de dashboard.js.
+function fpAutomationPanelGate() {
+  var api = window.FP_AUTOMATION_API;
+  // load() mutualise les appels concurrents et ne recharge pas un etat deja connu : un seul GET au maximum.
+  if (api && !(window.FP_DATA && window.FP_DATA.automation)) {
+    api.load().then(function () { try { render(); } catch (e) {} }, function () {});
+  }
+  if (!fpAddonEntitled('aiWorkflows')) {
+    return fpAddonLockedCard('aiWorkflows', 'AI Automation Workflows', {
+      title: fpT('Automations & Workflows — add-on AI Automation Workflows requis'),
+    });
+  }
+  return '';
+}
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // FP ADDONS API — Real Add-ons Marketplace client
@@ -74791,7 +74846,8 @@ window.fpTrackUsage = async function(kind) {
     // SaaS engine integrations — load silently in background, re-render if data arrives
     const _reloadIfData = (key) => () => {
       const has = key === 'automation'
-        ? window.FP_DATA?.automation?.workflows?.length > 0
+        // Etat connu (charge, vide ou verrouille) : le panneau doit le refleter meme sans aucun workflow.
+        ? !!window.FP_DATA?.automation
         : window.FP_DATA?.[key] && (Array.isArray(window.FP_DATA[key]) ? window.FP_DATA[key].length > 0 : true);
       if (has) render();
     };
@@ -74805,8 +74861,11 @@ window.fpTrackUsage = async function(kind) {
       ])).catch(() => {});
       window.FP_FORECAST_API.load().then(_reloadIfData('forecast')).catch(() => {});
       window.FP_GBP_POSTS_API.load().then(_reloadIfData('gbpPosts')).catch(() => {});
+      // /api/automation/* est garde par requireAddon('aiWorkflows') : jamais avant de connaitre les droits.
+      window.FP_AUTOMATION_API.load().then(_reloadIfData('automation')).catch(() => {});
     });
-    window.FP_AUTOMATION_API.load().then(_reloadIfData('automation')).catch(() => {});
+    // /api/addons reste hors de l'attente : c'est la source des definitions/quotas, jamais gardee par un add-on,
+    // et les helpers de droits lisent STATE.me.addons (issu de /api/me), pas cette reponse.
     window.FP_ADDONS_API.load().then(_reloadIfData('addons')).catch(() => {});
     window.FP_INTEGRATIONS_API.load().then(_reloadIfData('integrations')).catch(() => {});
     window.FP_CRM_API.load().then(_reloadIfData('crm')).catch(() => {});

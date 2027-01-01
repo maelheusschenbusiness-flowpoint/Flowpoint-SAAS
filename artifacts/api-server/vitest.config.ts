@@ -363,6 +363,8 @@ export default defineConfig({
       "src/services/forecasting-service.test.ts", "src/routes/forecast.test.ts", "src/tests/forecast-addon-panel.test.ts",
       // Lot V1 : panneaux IA & analytics (droits add-on, site actif, etats honnetes)
       "src/tests/ai-analytics-panels-v1.test.ts",
+      // Beta 2 defaut 1 (volet Automation) : aucun GET /api/automation/workflows sans le droit aiWorkflows
+      "src/tests/automation-workflows-entitlement.test.ts",
       "src/services/ga4-property-discovery.test.ts",
       "src/routes/chat-notifications.test.ts",
       "src/routes/team-chat-reliability.test.ts",
