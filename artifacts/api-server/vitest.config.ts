@@ -398,6 +398,8 @@ export default defineConfig({
       // Add-on entitlement: plan inclusion + org_addons gate logic
       "src/routes/addon-entitlement.test.ts",
       "src/routes/permissions-enterprise-gate.test.ts",
+      // Anomalie beta 2 n°2 : le modal « Créer un rôle » survit aux re-renders du panneau Permissions.
+      "src/tests/permissions-role-modal.test.ts",
       "src/routes/permissions-roles-validation.test.ts",
       "src/services/role-permissions.test.ts",
       "src/services/permissions-roles-db.test.ts",

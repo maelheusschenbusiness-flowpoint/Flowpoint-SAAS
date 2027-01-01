@@ -16582,6 +16582,8 @@ function _doRender() {
 
   window.__fpAnimationsInitialized = false;
   page.innerHTML = `<div class="fp-page-animated">${html}</div>`;
+  // Anomalie beta 2 n°2 : remet en place le modal « Créer un rôle » reste ouvert (cf. _fpDetachOpenRoleModal).
+  _fpRestoreOpenRoleModal();
   requestAnimationFrame(() => { _fpApplyLayout(); initPageAnimations(STATE.route, STATE.subRoute); });
 
   // Inject sub-nav after section header if route has sub-pages
@@ -75835,7 +75837,27 @@ function renderMarketIntelligence() {
 // ═══════════════════════════════════════════════════════════════════════════════
 // RENDER: PERMISSIONS
 // ═══════════════════════════════════════════════════════════════════════════════
+// Anomalie beta 2 n°2 : #fp-role-modal fait partie du HTML du panneau, donc chaque
+// re-render (reponse de /api/permissions, journal d'acces, assignation…) le recreait
+// vide et effacait le formulaire « Créer un rôle » ouvert. On detache le noeud ouvert
+// avant le remplacement du contenu, puis on le reinsere a la place du conteneur neuf.
+function _fpDetachOpenRoleModal() {
+  if (typeof document === 'undefined') return;
+  const el = document.getElementById('fp-role-modal');
+  if (!el || el.style.display === 'none' || !el.parentNode) return;
+  window._fpOpenRoleModalNode = el;
+  el.parentNode.removeChild(el);
+}
+function _fpRestoreOpenRoleModal() {
+  const kept = window._fpOpenRoleModalNode;
+  if (!kept) return;
+  window._fpOpenRoleModalNode = null;
+  if (typeof document === 'undefined') return;
+  const fresh = document.getElementById('fp-role-modal');
+  if (fresh && fresh.parentNode) fresh.parentNode.replaceChild(kept, fresh);
+}
 function renderPermissions() {
+  _fpDetachOpenRoleModal();
   const plan = STATE.me?.plan || 'Pro';
   const isStd = plan === 'Standard';
   // Enterprise Permissions est inclus Pro/Ultra (jamais achetable) : le droit vient de l'entitlement serveur, pas du forfait Ultra.
