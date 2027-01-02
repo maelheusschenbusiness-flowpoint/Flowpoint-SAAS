@@ -74805,6 +74805,7 @@ window.fpTrackUsage = async function(kind) {
       ])).catch(() => {});
       window.FP_FORECAST_API.load().then(_reloadIfData('forecast')).catch(() => {});
       window.FP_GBP_POSTS_API.load().then(_reloadIfData('gbpPosts')).catch(() => {});
+      window.FP_LOCAL_MAPS_API.load().then(_reloadIfData('localMaps')).catch(() => {});
     });
     window.FP_AUTOMATION_API.load().then(_reloadIfData('automation')).catch(() => {});
     window.FP_ADDONS_API.load().then(_reloadIfData('addons')).catch(() => {});
@@ -74813,7 +74814,6 @@ window.fpTrackUsage = async function(kind) {
     window.FP_MARKET_INTEL_API.load().then(_reloadIfData('marketIntel')).catch(() => {});
     window.FP_PERMISSIONS_API.load().then(_reloadIfData('permissions')).catch(() => {});
     window.FP_REVIEW_INTEL_API.load().then(_reloadIfData('reviewIntel')).catch(() => {});
-    window.FP_LOCAL_MAPS_API.load().then(_reloadIfData('localMaps')).catch(() => {});
     window.FP_SSO_API.load().then(_reloadIfData('sso')).catch(() => {});
     window.FP_AI_CREDITS_API.load().then(_reloadIfData('aiCredits')).catch(() => {});
 
@@ -76505,13 +76505,20 @@ window._fpDeleteGBPPost = async function(postId) {
 // ═══════════════════════════════════════════════════════════════════════════════
 window.FP_LOCAL_MAPS_API = {
   async load() {
+    window.FP_DATA = window.FP_DATA || {};
+    // Add-on non actif pour cette organisation : état « verrouillé » sans appel réseau (évite un 402 inutile).
+    // Droits encore inconnus (/api/me pas arrivé) : on laisse passer, le serveur reste l'autorité.
+    const _addons = STATE.me && STATE.me.addons;
+    if (_addons && typeof _addons === 'object' && !_addons.localDominationMaps) {
+      window.FP_DATA.localMaps = { status: 'locked', loadedAt: Date.now() };
+      return;
+    }
     try {
       const [data, competitors] = await Promise.all([
         apiFetch('/api/local-maps').catch(() => null),
         apiFetch('/api/local-maps/competitors').catch(() => null),
       ]);
       if (!data) return;
-      window.FP_DATA = window.FP_DATA || {};
       window.FP_DATA.localMaps = { ...data, competitors: competitors?.competitors || [], loadedAt: Date.now() };
     } catch(e) { console.warn('[FP_LOCAL_MAPS_API]', e); }
   },
@@ -76662,6 +76669,8 @@ window._fpSamlAction = async function(action) {
 // RENDER: LOCAL DOMINATION MAPS (renderLocalSEOMap replacement)
 // ═══════════════════════════════════════════════════════════════════════════════
 function renderLocalDominationMaps() {
+  // Add-on non actif : aucune action protégée, aucune requête — uniquement l'état verrouillé.
+  if (!fpAddonEntitled('localDominationMaps')) return fpAddonLockedCard('localDominationMaps', 'Local Domination Maps');
   const plan = STATE.me?.plan || 'Pro';
   const isStd = plan === 'Standard';
   const isUltra = plan === 'Agency' || plan === 'Ultra';
@@ -76996,6 +77005,8 @@ function renderLocalDominationMaps() {
 // RENDER: COMPETITOR MAP (renderCompetitorsMap replacement)
 // ═══════════════════════════════════════════════════════════════════════════════
 function renderLocalCompetitorMap() {
+  // Add-on non actif : aucune action protégée, aucune requête — uniquement l'état verrouillé.
+  if (!fpAddonEntitled('localDominationMaps')) return fpAddonLockedCard('localDominationMaps', 'Local Domination Maps');
   const mapsData = window.FP_DATA?.localMaps || {};
   const competitors = mapsData.competitors || [];
   const isUltra = (STATE.me?.plan === 'Agency' || STATE.me?.plan === 'Ultra');
