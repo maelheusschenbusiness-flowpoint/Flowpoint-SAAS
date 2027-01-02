@@ -484,6 +484,8 @@ export default defineConfig({
       "src/tests/crm-hub-ui.test.ts",
       // Lot V4 : garde d'acces des panneaux d'add-ons, cache d'ecriture, etats honnetes (deux copies de dashboard.js).
       "src/tests/v4-addon-panels-ui.test.ts",
+      // Local Domination Maps : aucune requete /api/local-maps* avant connaissance des droits ni add-on inactif (402).
+      "src/tests/local-maps-addon-gate.test.ts",
       "src/services/sla-compliance.test.ts",
       "src/services/global-monitoring.test.ts",
       "src/services/global-monitoring-postgres.test.ts",

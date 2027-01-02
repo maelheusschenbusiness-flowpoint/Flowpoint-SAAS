@@ -74806,6 +74806,23 @@ window.fpTrackUsage = async function(kind) {
       window.FP_FORECAST_API.load().then(_reloadIfData('forecast')).catch(() => {});
       window.FP_GBP_POSTS_API.load().then(_reloadIfData('gbpPosts')).catch(() => {});
     });
+
+    // Local Maps : fpWhenMeReady abandonne au bout de ~20 s, or /api/me peut arriver plus tard (reseau lent,
+    // session restauree). Ce relais attend les droits sans limite de temps — 250 ms pendant les 20 premieres
+    // secondes puis 2 s — et ne declenche qu'une seule fois les deux GET, meme s'il est rappele.
+    window.fpLocalMapsAutoLoad = function () {
+      if (window._fpLocalMapsAutoLoadStarted) return;
+      const _lmAddons = STATE.me && STATE.me.addons;
+      if (!_lmAddons || typeof _lmAddons !== 'object') {
+        window._fpLocalMapsAutoLoadWaits = (window._fpLocalMapsAutoLoadWaits || 0) + 1;
+        setTimeout(window.fpLocalMapsAutoLoad, window._fpLocalMapsAutoLoadWaits > 80 ? 2000 : 250);
+        return;
+      }
+      window._fpLocalMapsAutoLoadStarted = true;
+      window.FP_LOCAL_MAPS_API.load().then(_reloadIfData('localMaps')).catch(() => {});
+    };
+    window.fpLocalMapsAutoLoad();
+
     window.FP_AUTOMATION_API.load().then(_reloadIfData('automation')).catch(() => {});
     window.FP_ADDONS_API.load().then(_reloadIfData('addons')).catch(() => {});
     window.FP_INTEGRATIONS_API.load().then(_reloadIfData('integrations')).catch(() => {});
@@ -74813,7 +74830,6 @@ window.fpTrackUsage = async function(kind) {
     window.FP_MARKET_INTEL_API.load().then(_reloadIfData('marketIntel')).catch(() => {});
     window.FP_PERMISSIONS_API.load().then(_reloadIfData('permissions')).catch(() => {});
     window.FP_REVIEW_INTEL_API.load().then(_reloadIfData('reviewIntel')).catch(() => {});
-    window.FP_LOCAL_MAPS_API.load().then(_reloadIfData('localMaps')).catch(() => {});
     window.FP_SSO_API.load().then(_reloadIfData('sso')).catch(() => {});
     window.FP_AI_CREDITS_API.load().then(_reloadIfData('aiCredits')).catch(() => {});
 
@@ -76505,13 +76521,22 @@ window._fpDeleteGBPPost = async function(postId) {
 // ═══════════════════════════════════════════════════════════════════════════════
 window.FP_LOCAL_MAPS_API = {
   async load() {
+    window.FP_DATA = window.FP_DATA || {};
+    const _addons = STATE.me && STATE.me.addons;
+    // Droits pas encore connus (/api/me pas arrivé) : aucune requête et aucun verrouillage prématuré.
+    // Le relais fpLocalMapsAutoLoad rappellera load() dès que me.addons sera connu.
+    if (!_addons || typeof _addons !== 'object') return;
+    // Add-on non actif pour cette organisation : état « verrouillé » sans appel réseau (évite un 402 inutile).
+    if (!_addons.localDominationMaps) {
+      window.FP_DATA.localMaps = { status: 'locked', loadedAt: Date.now() };
+      return;
+    }
     try {
       const [data, competitors] = await Promise.all([
         apiFetch('/api/local-maps').catch(() => null),
         apiFetch('/api/local-maps/competitors').catch(() => null),
       ]);
       if (!data) return;
-      window.FP_DATA = window.FP_DATA || {};
       window.FP_DATA.localMaps = { ...data, competitors: competitors?.competitors || [], loadedAt: Date.now() };
     } catch(e) { console.warn('[FP_LOCAL_MAPS_API]', e); }
   },
@@ -76662,6 +76687,8 @@ window._fpSamlAction = async function(action) {
 // RENDER: LOCAL DOMINATION MAPS (renderLocalSEOMap replacement)
 // ═══════════════════════════════════════════════════════════════════════════════
 function renderLocalDominationMaps() {
+  // Add-on non actif : aucune action protégée, aucune requête — uniquement l'état verrouillé.
+  if (!fpAddonEntitled('localDominationMaps')) return fpAddonLockedCard('localDominationMaps', 'Local Domination Maps');
   const plan = STATE.me?.plan || 'Pro';
   const isStd = plan === 'Standard';
   const isUltra = plan === 'Agency' || plan === 'Ultra';
@@ -76996,6 +77023,8 @@ function renderLocalDominationMaps() {
 // RENDER: COMPETITOR MAP (renderCompetitorsMap replacement)
 // ═══════════════════════════════════════════════════════════════════════════════
 function renderLocalCompetitorMap() {
+  // Add-on non actif : aucune action protégée, aucune requête — uniquement l'état verrouillé.
+  if (!fpAddonEntitled('localDominationMaps')) return fpAddonLockedCard('localDominationMaps', 'Local Domination Maps');
   const mapsData = window.FP_DATA?.localMaps || {};
   const competitors = mapsData.competitors || [];
   const isUltra = (STATE.me?.plan === 'Agency' || STATE.me?.plan === 'Ultra');
