@@ -2336,7 +2336,8 @@ async function loadData(options = {}) {
         window.FP_DATA.croApi = r;
       }
     }).catch(() => {}),
-    (fpAddonEntitled('revenueLeak') ? apiFetch('/api/revenue-leak') : Promise.resolve(null)).then(r => {
+    // Add-on payant : aucune requete tant que me.addons n'est pas connu ni si l'add-on est inactif (sinon 402).
+    (fpRevenueLeakEntitled() ? apiFetch('/api/revenue-leak') : Promise.resolve(null)).then(r => {
       if (r && typeof r === 'object') {
         if (!window.FP_DATA) window.FP_DATA = {};
         const opportunities = Array.isArray(r.opportunities) ? r.opportunities : [];
@@ -74393,10 +74394,34 @@ window.FP_CRO_API = {
 // FP REVENUE LEAK API — Real Revenue Leak Detector client
 // ═══════════════════════════════════════════════════════════════════════════════
 
+// Revenue Leak est un add-on payant : /api/revenue-leak repond 402 sans droit. fpAddonEntitled() reste
+// optimiste tant que /api/me n'a pas repondu (le serveur fait autorite) ; pour cette route on exige en plus
+// que les droits soient reellement connus, sinon le demarrage du tableau de bord declenche un 402 inutile.
+function fpRevenueLeakAddonsKnown() {
+  var a = window.STATE && window.STATE.me && window.STATE.me.addons;
+  return !!(a && typeof a === 'object');
+}
+function fpRevenueLeakEntitled() {
+  return fpRevenueLeakAddonsKnown() && fpAddonEntitled('revenueLeak');
+}
+
 window.FP_REVENUE_LEAK_API = {
+  // Droits pas encore connus : un seul chargement est mis en attente de /api/me (evite les appels concurrents
+  // du demarrage). Si les droits n'arrivent jamais, aucune requete n'est emise — c'est le comportement voulu.
+  _awaitingMe: false,
   async load(siteUrl) {
-    siteUrl = siteUrl || fpActiveSiteUrl();
+    if (!fpRevenueLeakAddonsKnown()) {
+      if (!window.FP_REVENUE_LEAK_API._awaitingMe) {
+        window.FP_REVENUE_LEAK_API._awaitingMe = true;
+        fpWhenMeReady(function () {
+          window.FP_REVENUE_LEAK_API._awaitingMe = false;
+          window.FP_REVENUE_LEAK_API.load(siteUrl);
+        });
+      }
+      return;
+    }
     if (!fpAddonEntitled('revenueLeak')) return;
+    siteUrl = siteUrl || fpActiveSiteUrl();
     try {
       const url = siteUrl ? `/api/revenue-leak?siteUrl=${encodeURIComponent(siteUrl)}` : '/api/revenue-leak';
       const data = await apiFetch(url);
@@ -74429,6 +74454,7 @@ window.FP_REVENUE_LEAK_API = {
 
   async detect(siteUrl) {
     if (!siteUrl) { showToast('error', fpT('siteUrl requis')); return; }
+    if (!fpRevenueLeakEntitled()) return; // add-on inactif ou droits inconnus : le panneau affiche deja le verrou.
     showToast('info', fpT('Analyse des fuites de revenus en cours…'));
     try {
       const r = await apiFetch('/api/revenue-leak/detect', { method: 'POST', body: JSON.stringify({ siteUrl }) });
@@ -74448,6 +74474,7 @@ window.FP_REVENUE_LEAK_API = {
 
   async resolve(leakId, button) {
     if (!leakId) return;
+    if (!fpRevenueLeakEntitled()) return; // idem : aucune action reseau sans droit confirme.
     if (button) button.disabled = true;
     try {
       const result = await apiFetch(`/api/revenue-leak/${encodeURIComponent(leakId)}/resolve`, { method: 'PATCH' });
