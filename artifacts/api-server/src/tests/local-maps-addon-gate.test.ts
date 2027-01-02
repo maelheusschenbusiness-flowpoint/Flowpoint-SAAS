@@ -46,6 +46,7 @@ interface Harness {
   renders: () => number;
   advance: (ms: number) => Promise<void>;
   loadDirect: () => Promise<void>;
+  relaunchAutoLoad: () => Promise<void>;
 }
 
 /** Demarre le bloc de chargement automatique reel avec des temporisateurs controles. */
@@ -100,6 +101,7 @@ function boot(me: Record<string, unknown> | null): Harness {
     renders: () => renders,
     advance,
     loadDirect: async () => { await win["FP_LOCAL_MAPS_API"].load(); await drain(); },
+    relaunchAutoLoad: async () => { win["fpLocalMapsAutoLoad"](); await drain(); },
   };
 }
 
@@ -148,6 +150,18 @@ describe("Local Maps : droits en attente (/api/me pas encore arrive)", () => {
     expect(h.window["FP_DATA"].localMaps).toBeUndefined();
   });
 
+  it("un appel direct a load() pendant l'attente ne declenche aucune requete ni verrouillage", async () => {
+    const h = boot(null);
+    await h.advance(3000);
+    await h.loadDirect();
+    expect(h.localMapsCalls).toEqual([]);
+    expect(h.window["FP_DATA"].localMaps).toBeUndefined();
+    // L'appel direct ne consomme pas le chargement automatique : il part bien a l'arrivee des droits.
+    h.STATE["me"] = { addons: { localDominationMaps: true } };
+    await h.advance(1000);
+    expect(h.localMapsCalls.sort()).toEqual(["/api/local-maps", "/api/local-maps/competitors"]);
+  });
+
   it("le chargement automatique part des que les droits arrivent et que l'add-on est actif", async () => {
     const h = boot(null);
     await h.advance(3000);
@@ -156,6 +170,40 @@ describe("Local Maps : droits en attente (/api/me pas encore arrive)", () => {
     await h.advance(1000);
     expect(h.localMapsCalls.sort()).toEqual(["/api/local-maps", "/api/local-maps/competitors"]);
     expect(h.window["FP_DATA"].localMaps.heatmaps).toEqual(HEATMAPS);
+  });
+
+  // fpWhenMeReady abandonne apres 80 essais de 250 ms (~20 s) : le relais Local Maps doit survivre a cette
+  // expiration, sinon un /api/me lent laisse la vue vide jusqu'a un rechargement manuel.
+  it.each([[30_000], [120_000], [600_000]])("droits arrivant apres %i ms : le chargement automatique part quand meme", async (delay) => {
+    const h = boot(null);
+    await h.advance(delay);
+    expect(h.localMapsCalls).toEqual([]);
+    expect(h.window["FP_DATA"].localMaps).toBeUndefined();
+    h.STATE["me"] = { addons: { localDominationMaps: true } };
+    await h.advance(5000);
+    expect(h.localMapsCalls.sort()).toEqual(["/api/local-maps", "/api/local-maps/competitors"]);
+    expect(h.window["FP_DATA"].localMaps.heatmaps).toEqual(HEATMAPS);
+  });
+
+  it("droits arrivant tardivement et add-on inactif : toujours zero requete, etat verrouille", async () => {
+    const h = boot(null);
+    await h.advance(60_000);
+    h.STATE["me"] = { addons: { marketIntelligence: true } };
+    await h.advance(5000);
+    expect(h.localMapsCalls).toEqual([]);
+    expect(h.window["FP_DATA"].localMaps).toMatchObject({ status: "locked" });
+  });
+
+  it("aucun doublon : le relais rappele ne declenche jamais une seconde paire de requetes", async () => {
+    const h = boot(null);
+    await h.advance(30_000);
+    await h.relaunchAutoLoad();
+    h.STATE["me"] = { addons: { localDominationMaps: true } };
+    await h.advance(5000);
+    await h.relaunchAutoLoad();
+    await h.advance(30_000);
+    expect(h.calls.filter((p) => p === "/api/local-maps")).toHaveLength(1);
+    expect(h.calls.filter((p) => p === "/api/local-maps/competitors")).toHaveLength(1);
   });
 
   it("les deux vues ne verrouillent pas pendant l'attente des droits", () => {
@@ -229,10 +277,22 @@ describe("Local Maps : add-on actif", () => {
 });
 
 describe("Local Maps : structure du chargement automatique", () => {
-  it("le chargement Local Maps est declare a l'interieur du bloc fpWhenMeReady", () => {
+  it("un seul declencheur, le relais dedie : jamais dans la liste non gardee du demarrage", () => {
+    expect(autoLoadSource.match(/FP_LOCAL_MAPS_API\.load\(\)/g)).toHaveLength(1);
+    const relay = autoLoadSource.slice(autoLoadSource.indexOf("window.fpLocalMapsAutoLoad = function"));
+    expect(relay).toContain("window.FP_LOCAL_MAPS_API.load()");
+    // Le relais se re-arme tant que les droits sont inconnus : aucune limite d'essais.
+    expect(relay).toContain("setTimeout(window.fpLocalMapsAutoLoad");
+  });
+
+  it("les autres modules gardes passent toujours par fpWhenMeReady, laisse inchange", () => {
     const block = autoLoadSource.slice(autoLoadSource.indexOf("fpWhenMeReady(() => {"));
     const inside = block.slice(0, block.indexOf("\n    });"));
-    expect(inside).toContain("window.FP_LOCAL_MAPS_API.load()");
-    expect(autoLoadSource.match(/FP_LOCAL_MAPS_API\.load\(\)/g)).toHaveLength(1);
+    for (const api of ["FP_BEHAVIORAL_API", "FP_CRO_API", "FP_REVENUE_LEAK_API", "FP_FORECAST_API", "FP_GBP_POSTS_API"]) {
+      expect(inside, api).toContain(`window.${api}.load()`);
+    }
+    expect(inside).not.toContain("FP_LOCAL_MAPS_API");
+    // fpWhenMeReady garde son abandon apres 80 essais (~20 s) : c'est la raison d'etre du relais dedie.
+    expect(whenMeReadySource).toContain("if (tries > 80) return;");
   });
 });

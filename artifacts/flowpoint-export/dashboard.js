@@ -74805,8 +74805,24 @@ window.fpTrackUsage = async function(kind) {
       ])).catch(() => {});
       window.FP_FORECAST_API.load().then(_reloadIfData('forecast')).catch(() => {});
       window.FP_GBP_POSTS_API.load().then(_reloadIfData('gbpPosts')).catch(() => {});
-      window.FP_LOCAL_MAPS_API.load().then(_reloadIfData('localMaps')).catch(() => {});
     });
+
+    // Local Maps : fpWhenMeReady abandonne au bout de ~20 s, or /api/me peut arriver plus tard (reseau lent,
+    // session restauree). Ce relais attend les droits sans limite de temps — 250 ms pendant les 20 premieres
+    // secondes puis 2 s — et ne declenche qu'une seule fois les deux GET, meme s'il est rappele.
+    window.fpLocalMapsAutoLoad = function () {
+      if (window._fpLocalMapsAutoLoadStarted) return;
+      const _lmAddons = STATE.me && STATE.me.addons;
+      if (!_lmAddons || typeof _lmAddons !== 'object') {
+        window._fpLocalMapsAutoLoadWaits = (window._fpLocalMapsAutoLoadWaits || 0) + 1;
+        setTimeout(window.fpLocalMapsAutoLoad, window._fpLocalMapsAutoLoadWaits > 80 ? 2000 : 250);
+        return;
+      }
+      window._fpLocalMapsAutoLoadStarted = true;
+      window.FP_LOCAL_MAPS_API.load().then(_reloadIfData('localMaps')).catch(() => {});
+    };
+    window.fpLocalMapsAutoLoad();
+
     window.FP_AUTOMATION_API.load().then(_reloadIfData('automation')).catch(() => {});
     window.FP_ADDONS_API.load().then(_reloadIfData('addons')).catch(() => {});
     window.FP_INTEGRATIONS_API.load().then(_reloadIfData('integrations')).catch(() => {});
@@ -76506,10 +76522,12 @@ window._fpDeleteGBPPost = async function(postId) {
 window.FP_LOCAL_MAPS_API = {
   async load() {
     window.FP_DATA = window.FP_DATA || {};
-    // Add-on non actif pour cette organisation : état « verrouillé » sans appel réseau (évite un 402 inutile).
-    // Droits encore inconnus (/api/me pas arrivé) : on laisse passer, le serveur reste l'autorité.
     const _addons = STATE.me && STATE.me.addons;
-    if (_addons && typeof _addons === 'object' && !_addons.localDominationMaps) {
+    // Droits pas encore connus (/api/me pas arrivé) : aucune requête et aucun verrouillage prématuré.
+    // Le relais fpLocalMapsAutoLoad rappellera load() dès que me.addons sera connu.
+    if (!_addons || typeof _addons !== 'object') return;
+    // Add-on non actif pour cette organisation : état « verrouillé » sans appel réseau (évite un 402 inutile).
+    if (!_addons.localDominationMaps) {
       window.FP_DATA.localMaps = { status: 'locked', loadedAt: Date.now() };
       return;
     }
